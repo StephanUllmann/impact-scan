@@ -94,32 +94,70 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     let offStores: string | null = null;
 
     if (!product || forceRefresh) {
-      const offRes = await new OpenFoodFactsClient(
-        c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
-        c.env.OFF_USER_AGENT || 'impact-scan/0.4 (private grocery lookup)',
-        fetchFn
-      ).fetchProduct(gtinCheck.gtin);
-      if (offRes.status === 'found') {
-        offBrandOwner = offRes.brandOwner;
-        offStores = offRes.stores;
-        await repo.saveOpenFoodFactsProduct({
-          gtin: offRes.gtin,
-          name: offRes.name,
-          brandText: offRes.brandText,
-          validMarks: offRes.validMarks,
-          ignoredCodes: offRes.ignoredCodes,
-          lastModifiedAt: offRes.lastModifiedAt,
-          sourceUrl: offRes.sourceUrl,
-          nowIso,
-        });
-        data = await repo.loadFullSnapshotData();
-        product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
+      const wait = await repo.reserveOffRequest(nowDate.getTime());
+      if (wait !== null) {
+        if (!product) {
+          c.header('Retry-After', String(wait));
+          return c.json(
+            {
+              error: 'off_rate_limited',
+              message:
+                'Open Food Facts ist vorübergehend gedrosselt. Bitte später erneut versuchen.',
+              retryAfterSeconds: wait,
+            },
+            429
+          );
+        }
+      } else {
+        const offRes = await new OpenFoodFactsClient(
+          c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
+          c.env.OFF_USER_AGENT || 'impact-scan/0.4 (private grocery lookup)',
+          fetchFn
+        ).fetchProduct(gtinCheck.gtin);
+        if (offRes.status === 'found') {
+          offBrandOwner = offRes.brandOwner;
+          offStores = offRes.stores;
+          await repo.saveOpenFoodFactsProduct({
+            gtin: offRes.gtin,
+            name: offRes.name,
+            brandText: offRes.brandText,
+            validMarks: offRes.validMarks,
+            ignoredCodes: offRes.ignoredCodes,
+            lastModifiedAt: offRes.lastModifiedAt,
+            sourceUrl: offRes.sourceUrl,
+            nowIso,
+          });
+          data = await repo.loadFullSnapshotData();
+          product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
+        } else if (offRes.status === 'not_found') {
+          await repo.saveCatalogMiss(gtinCheck.gtin, nowIso);
+        } else {
+          await repo.deferCatalogLookup(
+            gtinCheck.gtin,
+            new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
+            offRes.status === 'rate_limited'
+          );
+          if (!product) {
+            c.header('Retry-After', String(offRes.retryAfterSeconds));
+            return c.json(
+              {
+                error: offRes.status === 'rate_limited' ? 'off_rate_limited' : offRes.errorCode,
+                message: 'Open Food Facts ist vorübergehend nicht erreichbar oder gedrosselt.',
+                retryAfterSeconds: offRes.retryAfterSeconds,
+              },
+              offRes.status === 'rate_limited' ? 429 : 503
+            );
+          }
+        }
       }
     }
 
     if (!product) {
       return c.json(
-        { error: 'product_not_found', message: 'Produkt weder im Bestand noch bei Open Food Facts gefunden.' },
+        {
+          error: 'product_not_found',
+          message: 'Produkt weder im Bestand noch bei Open Food Facts gefunden.',
+        },
         404
       );
     }
@@ -189,8 +227,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     const req = parsed.data;
-    const userAgent =
-      c.env.OFF_USER_AGENT || 'impact-scan/0.3 (private grocery lookup)';
+    const userAgent = c.env.OFF_USER_AGENT || 'impact-scan/0.3 (private grocery lookup)';
     const results: Array<{ scope: string; job: ResearchJob; details?: unknown }> = [];
 
     for (const scope of req.scopes) {
@@ -286,7 +323,8 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
               sourceVersion: null,
               resultSummary: 'Wikidata vorübergehend nicht erreichbar – später erneut versuchen.',
               resultPayload: null,
-              errorCode: wdRes.status === 'rate_limited' ? 'wikidata_rate_limited' : wdRes.errorCode,
+              errorCode:
+                wdRes.status === 'rate_limited' ? 'wikidata_rate_limited' : wdRes.errorCode,
               retryAfterSeconds: wdRes.retryAfterSeconds,
               nowIso: doneIso,
             });
@@ -505,7 +543,10 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const repo = new ResearchRepository(c.env.DB);
     const job = await repo.getResearchJob(id);
     if (!job) {
-      return c.json({ error: 'research_job_not_found', message: 'Recherche-Auftrag nicht gefunden.' }, 404);
+      return c.json(
+        { error: 'research_job_not_found', message: 'Recherche-Auftrag nicht gefunden.' },
+        404
+      );
     }
     return c.json({ job }, 200);
   });
@@ -528,7 +569,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const parsed = DipImportBatchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { error: 'validation_error', message: 'Ungültiger DIP-Import.', issues: parsed.error.issues },
+        {
+          error: 'validation_error',
+          message: 'Ungültiger DIP-Import.',
+          issues: parsed.error.issues,
+        },
         400
       );
     }
@@ -540,7 +585,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     });
     if (!result.ok) {
       return c.json(
-        { error: 'import_rejected', message: result.errors.join(' '), importRunId: result.importRunId },
+        {
+          error: 'import_rejected',
+          message: result.errors.join(' '),
+          importRunId: result.importRunId,
+        },
         422
       );
     }
@@ -561,7 +610,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const parsed = PrtrImportBatchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { error: 'validation_error', message: 'Ungültiger PRTR-Import.', issues: parsed.error.issues },
+        {
+          error: 'validation_error',
+          message: 'Ungültiger PRTR-Import.',
+          issues: parsed.error.issues,
+        },
         400
       );
     }
@@ -573,7 +626,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     });
     if (!result.ok) {
       return c.json(
-        { error: 'import_rejected', message: result.errors.join(' '), importRunId: result.importRunId },
+        {
+          error: 'import_rejected',
+          message: result.errors.join(' '),
+          importRunId: result.importRunId,
+        },
         422
       );
     }
@@ -610,7 +667,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     });
     if (!result.ok) {
       return c.json(
-        { error: 'import_rejected', message: result.errors.join(' '), importRunId: result.importRunId },
+        {
+          error: 'import_rejected',
+          message: result.errors.join(' '),
+          importRunId: result.importRunId,
+        },
         422
       );
     }
@@ -888,6 +949,9 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     const snap = await new ImpactScanRepository(c.env.DB).getSnapshotMetaRow();
-    return c.json({ ok: true, newEvidenceId: res.newEvidenceId, snapshotVersion: snap.version }, 200);
+    return c.json(
+      { ok: true, newEvidenceId: res.newEvidenceId, snapshotVersion: snap.version },
+      200
+    );
   });
 }

@@ -17,6 +17,7 @@ export type VertexCompanyAnalysisResult =
   | {
       ok: false;
       errorCode:
+        | 'no_approved_sources'
         | 'vertex_timeout'
         | 'vertex_rate_limited'
         | 'vertex_auth_failed'
@@ -28,6 +29,24 @@ export type VertexCompanyAnalysisResult =
       latencyMs: number;
     };
 
+export type AiSourceApprovalCategory =
+  | 'wikidata_cc0'
+  | 'gleif_cc0'
+  | 'bundestag_official'
+  | 'unapproved_external';
+
+const AI_APPROVED_CATEGORIES = new Set<AiSourceApprovalCategory>([
+  'wikidata_cc0',
+  'gleif_cc0',
+  'bundestag_official',
+]);
+
+const AI_APPROVED_SOURCE_NAMES = new Set([
+  'Wikidata',
+  'GLEIF LEI-Register',
+  'Deutscher Bundestag – Großspenden',
+]);
+
 export interface OpenDataSourceItem {
   sourceName: string;
   url: string;
@@ -35,6 +54,21 @@ export interface OpenDataSourceItem {
   documentVersion?: string | null;
   publishedAt?: string | null;
   usageRestriction: string;
+  approvalCategory?: AiSourceApprovalCategory;
+  summaryText?: string | null;
+}
+
+export function isAiApprovedSource(source: OpenDataSourceItem): boolean {
+  if (source.approvalCategory) {
+    return AI_APPROVED_CATEGORIES.has(source.approvalCategory);
+  }
+  if (!AI_APPROVED_SOURCE_NAMES.has(source.sourceName)) {
+    return false;
+  }
+  if (/wikipedia|yale|lobbyregister/i.test(source.url)) {
+    return false;
+  }
+  return true;
 }
 
 export interface CompanyResearchDossier {
@@ -47,22 +81,19 @@ export interface CompanyResearchDossier {
   sources: OpenDataSourceItem[];
 }
 
-const COMPANY_ANALYSIS_SYSTEM_PROMPT = `Du wertest ausschließlich die im Nutzer-Prompt vorgelegten, frei verfügbaren offenen Quellen (Open Food Facts, Wikidata, Wikipedia, GLEIF, Yale CELI Russia List, Deutscher Bundestag Großspenden, Lobbyregister) für ein gescanntes Lebensmittelprodukt aus.
+const COMPANY_ANALYSIS_SYSTEM_PROMPT = `Du wertest ausschließlich die im Nutzer-Prompt vorgelegten, ausdrücklich für die KI-Verarbeitung freigegebenen offenen Quellen (Wikidata CC0, GLEIF LEI-Register CC0, Deutscher Bundestag Großspenden gemäß § 25 Abs. 3 PartG) für ein gescanntes Lebensmittelprodukt aus.
 
 Strikte Regeln:
-1. FAKTENBINDUNG: Nutze NUR Angaben, die wörtlich oder eindeutig in den vorgelegten Quellen stehen. Erfinde NIEMALS Firmen, Q-IDs, LEIs, Urteile, Spenden oder URLs. Jede sourceUrl MUSS exakt eine der oben aufgelisteten Quellen-URLs sein.
+1. FAKTENBINDUNG: Nutze NUR Angaben, die wörtlich oder eindeutig in den vorgelegten Quellen stehen. Erfinde NIEMALS Firmen, Q-IDs, LEIs, Urteile, Spenden, Daten oder URLs. Jede sourceUrl MUSS exakt eine der oben aufgelisteten Quellen-URLs sein.
 2. FIRMENZUORDNUNG (brandOwner & parentGroup):
-   - Ordne das Produkt direkt dem maßgeblichen Markeninhaber / Unternehmen zu (z. B. KitKat -> Nestlé S.A. als brandOwner; Lidl-Eigenmarken wie Vemondo/Solevita/Bellarom/Alesto -> Lidl als brandOwner und Schwarz-Gruppe als parentGroup, sofern in den Quellen belegt).
-   - Setze linkConfidence auf "high" NUR wenn die Marke/Handelsmarke in den vorgelegten Quellen eindeutig diesem Unternehmen zugeordnet ist. Sonst "medium" oder "low" (oder null, wenn kein seriöser Treffer vorliegt).
-   - Wenn parentGroup angegeben wird, gib möglichst validFrom als YYYY-MM-DD (z. B. Gründungs- oder Übernahmejahr als "1973-01-01") aus den Quellen an.
+   - Ordne das Produkt direkt dem maßgeblichen Markeninhaber / Unternehmen zu, sofern in den vorgelegten Quellen belegt.
+   - Alle KI-Zuordnungen werden zunächst als prüfbedürftige Kandidaten gespeichert; wähle linkConfidence ehrlich ("high" nur bei eindeutigem Quellenbeleg, sonst "medium" oder "low", oder null wenn unklar).
+   - Wenn parentGroup angegeben wird, gib validFrom als YYYY-MM-DD NUR an, wenn das genaue Datum/Jahr in den Quellen steht; sonst null. Erfinde NIEMALS ein Datum.
 3. THEMEN & BEFUNDE (findings):
-   - topic_russia_war: NUR wenn die Quellen belegen, dass der Konzern nach Februar 2022 weiterhin in Russland tätig bleibt (z. B. Yale CELI "Digging In" [F], "Buying Time" [D], "Scaling Back" [C] oder belegte fortgesetzte Russland-Geschäfte in Wikipedia). Setze proceduralStatus="official_disclosure", periodStart="2022-02-24", periodEnd=null. Falls Yale CELI "Withdrawal" (A) oder "Suspension" (B) nennt, NICHT als topic_russia_war werten, höchstens als neutrales "info".
-   - topic_petro: NUR für Konzerne mit Kerngeschäft Erdöl-/Erdgasförderung oder Raffinerie (nicht für normale Lebensmittelhersteller). Setze proceduralStatus="official_disclosure" und periodStart.
-   - topic_far_right / political_donation: NUR bei in den Quellen belegten Parteispenden oder dokumentierter Unterstützung rechtsextremer Parteien (z. B. Bundestag Großspenden). Wenn es ein beherrschender Eigentümer privat war, setze isOwnerAct=true, donorKind="private_individual"; bei Unternehmensspenden isOwnerAct=false, donorKind="legal_entity".
-   - environment / labor: Nutze final_ruling oder confirmed_violation NUR für in den Quellen konkret genannte Urteile, Bußgelder oder behördlich bestätigte Verstöße mit Datum (occurredOn). Bloße Kritik, Kontroversen oder unbestätigte Vorwürfe MÜSSEN proceduralStatus="allegation" erhalten (sie werden dann neutral als Hinweis angezeigt, nicht als Warnung).
-   - lobbying: Aktiver Eintrag im Bundestag-Lobbyregister mit proceduralStatus="neutral_registry".
-   - info: Weitere sachliche, belegte Zusatzinfos ohne Wertung (z. B. Konzernhintergrund, dokumentierte Kontroversen mit proceduralStatus="allegation" oder "neutral_registry").
-4. SPRACHE & KÜRZE: Alle Titel, Zusammenfassungen und Fundstellen (citationLocator) auf klarem, nüchternem Deutsch. Titel kurz und prägnant (max. ~90 Zeichen), damit er direkt auf der Scan-Karte lesbar ist (z. B. "Weiterhin in Russland aktiv (Yale CELI: Scaling Back)").
+   - topic_far_right / political_donation: NUR bei in den vorgelegten Bundestag-Großspenden belegten Parteispenden. Gib occurredOn NUR an, wenn das Datum in der Quelle steht; sonst null. Bei Unternehmensspenden isOwnerAct=false, donorKind="legal_entity"; bei beherrschendem Eigentümer privat isOwnerAct=true, donorKind="private_individual".
+   - topic_russia_war / topic_petro / environment / labor: NUR wenn ausdrücklich in den vorgelegten freigegebenen Quellen belegt, mit echtem Datum aus der Quelle (sonst null). Bloße Kritik oder unbestätigte Vorwürfe MÜSSEN proceduralStatus="allegation" erhalten.
+   - Gib niemals Befunde mit actorTarget="parent_group" aus, wenn parentGroup null ist.
+4. SPRACHE & KÜRZE: Alle Titel, Zusammenfassungen und Fundstellen (citationLocator) auf klarem, nüchternem Deutsch.
 5. PRÜFSTATUS (checkedCriteria): Trage nur Kriterien ein, die anhand der vorgelegten Quellen tatsächlich geprüft wurden. Nenne offen fehlende Prüfungen in gaps.`;
 
 const COMPANY_ANALYSIS_RESPONSE_SCHEMA = {
@@ -102,7 +133,14 @@ const COMPANY_ANALYSIS_RESPONSE_SCHEMA = {
         linkConfidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
         linkRationale: { type: 'STRING' },
       },
-      required: ['name', 'kind', 'companySize', 'relationshipRole', 'linkConfidence', 'linkRationale'],
+      required: [
+        'name',
+        'kind',
+        'companySize',
+        'relationshipRole',
+        'linkConfidence',
+        'linkRationale',
+      ],
     },
     findings: {
       type: 'ARRAY',
@@ -142,7 +180,11 @@ const COMPANY_ANALYSIS_RESPONSE_SCHEMA = {
           periodEnd: { type: 'STRING', nullable: true },
           donationRecipient: { type: 'STRING', nullable: true },
           donationAmountCents: { type: 'INTEGER', nullable: true },
-          donorKind: { type: 'STRING', nullable: true, enum: ['legal_entity', 'private_individual'] },
+          donorKind: {
+            type: 'STRING',
+            nullable: true,
+            enum: ['legal_entity', 'private_individual'],
+          },
           sourceName: { type: 'STRING' },
           sourceUrl: { type: 'STRING' },
           citationLocator: { type: 'STRING' },
@@ -213,6 +255,18 @@ export class VertexCompanyAnalyzer {
   async analyzeOpenSources(dossier: CompanyResearchDossier): Promise<VertexCompanyAnalysisResult> {
     const startMs = this.now().getTime();
 
+    const approvedSources = dossier.sources.filter(isAiApprovedSource);
+    if (approvedSources.length === 0) {
+      return {
+        ok: false,
+        errorCode: 'no_approved_sources',
+        message: 'Keine für die KI-Auswertung ausdrücklich freigegebenen Quellen vorhanden.',
+        retryable: false,
+        retryAfterSeconds: null,
+        latencyMs: Math.max(0, this.now().getTime() - startMs),
+      };
+    }
+
     let accessToken: string;
     try {
       accessToken = await this.tokenProvider.getAccessToken();
@@ -230,21 +284,30 @@ export class VertexCompanyAnalyzer {
       };
     }
 
-    const sourceListText = dossier.sources
+    const sourceListText = approvedSources
       .map((s, idx) => `${idx + 1}. ${s.sourceName}: ${s.url}`)
       .join('\n');
+
+    const approvedDataText = approvedSources
+      .map((s) => {
+        if (s.summaryText && s.summaryText.trim().length > 0) {
+          return s.summaryText.trim();
+        }
+        return `- ${s.sourceName}${s.datasetId ? ` (${s.datasetId})` : ''}\n  URL: ${s.url}`;
+      })
+      .join('\n\n');
 
     const userPrompt = [
       `Produkt: ${dossier.productName} (GTIN: ${dossier.gtin})`,
       `Marken (Open Food Facts): ${dossier.brandText ?? 'unbekannt'}`,
       dossier.brandOwnerHint ? `Brand Owner (OFF): ${dossier.brandOwnerHint}` : null,
-      dossier.storesHint ? `Handel / Filialen (OFF): ${dossier.storesHint}` : null,
+      dossier.storesHint ? `Handel / Filialen (OFF, nur Kontext): ${dossier.storesHint}` : null,
       '',
-      'Erlaubte Quellen-URLs (nur diese dürfen in sourceUrl verwendet werden):',
-      sourceListText || '(keine)',
+      'Erlaubte Quellen-URLs (nur diese dürfen exakt in sourceUrl verwendet werden):',
+      sourceListText,
       '',
-      '--- ABGERUFENE OFFENE DATEN ---',
-      dossier.dossierText,
+      '--- FREIGEGEBENE OFFENE DATEN ---',
+      approvedDataText,
     ]
       .filter((line) => line !== null)
       .join('\n');
@@ -407,17 +470,14 @@ export class VertexCompanyAnalyzer {
       };
     }
 
-    // Grounding check: retain only findings backed by an URL actually fetched in Way A
-    const allowedUrls = new Set(dossier.sources.map((s) => s.url));
+    // Strict grounding check: retain ONLY findings backed by an exact approved source URL fetched in Way A.
+    const allowedSourcesByUrl = new Map(approvedSources.map((s) => [s.url, s]));
     const groundedFindings = validated.data.findings
-      .map((f) => {
-        if (allowedUrls.has(f.sourceUrl)) return f;
-        const fallback = dossier.sources.find(
-          (s) => s.sourceName.toLowerCase() === f.sourceName.toLowerCase()
-        );
-        return fallback ? { ...f, sourceUrl: fallback.url, sourceName: fallback.sourceName } : null;
-      })
-      .filter((f): f is AnalyzedFinding => f !== null);
+      .filter((f) => allowedSourcesByUrl.has(f.sourceUrl))
+      .map((f) => ({
+        ...f,
+        sourceName: allowedSourcesByUrl.get(f.sourceUrl)!.sourceName,
+      }));
 
     const meta = rawJson.usageMetadata;
     const promptTokens = Math.max(0, Math.trunc(meta?.promptTokenCount ?? 0));

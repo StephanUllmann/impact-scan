@@ -5,6 +5,7 @@ import {
   deduplicateDipDonations,
   evaluateProduct,
   evaluateWikidataClaims,
+  isPrimaryLinkEvidence,
   validateImportBatch,
   type SnapshotData,
 } from '../src/index.js';
@@ -267,10 +268,30 @@ describe('Phase 3 per-category coverage visibility', () => {
         },
       ],
       statementEvidence: [
-        { statementType: 'product_actor_link', statementId: 'pal1', evidenceId: 'ev1', stance: 'supports' },
-        { statementType: 'event', statementId: 'ev-lobby-1', evidenceId: 'ev1', stance: 'supports' },
-        { statementType: 'check_record', statementId: 'chk-env', evidenceId: 'ev1', stance: 'supports' },
-        { statementType: 'check_record', statementId: 'chk-lab', evidenceId: 'ev1', stance: 'supports' },
+        {
+          statementType: 'product_actor_link',
+          statementId: 'pal1',
+          evidenceId: 'ev1',
+          stance: 'supports',
+        },
+        {
+          statementType: 'event',
+          statementId: 'ev-lobby-1',
+          evidenceId: 'ev1',
+          stance: 'supports',
+        },
+        {
+          statementType: 'check_record',
+          statementId: 'chk-env',
+          evidenceId: 'ev1',
+          stance: 'supports',
+        },
+        {
+          statementType: 'check_record',
+          statementId: 'chk-lab',
+          evidenceId: 'ev1',
+          stance: 'supports',
+        },
       ],
       checkRecords: [
         {
@@ -318,5 +339,39 @@ describe('Phase 3 per-category coverage visibility', () => {
     const snapCoverage = computeSnapshotCategoryCoverage(data, '2026-12-20T10:00:00Z');
     // Three default topics plus the four fixed categories
     expect(snapCoverage).toHaveLength(7);
+  });
+
+  it('rejects AI synthesis, automated brand-reuse, and research lists as primary link evidence', () => {
+    expect(
+      isPrimaryLinkEvidence({
+        sourceName: 'KI-gestützte Quellenauswertung (Gemini)',
+        citationLocator: 'Markenzuordnung für Produkt (Konfidenz: high)',
+        url: 'https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28',
+      })
+    ).toBe(false);
+
+    expect(
+      isPrimaryLinkEvidence({
+        sourceName: 'Automatisierte Marken-Zuordnung',
+        citationLocator: 'Marke dem bereits geprüften Unternehmen zugeordnet.',
+        url: null,
+      })
+    ).toBe(false);
+
+    expect(
+      isPrimaryLinkEvidence({
+        sourceName: 'Yale CELI Russia List',
+        citationLocator: 'Scaling Back: Nestle',
+        url: 'https://som.yale.edu/story/2022/over-1000-companies-have-curtailed-operations-russia-some-remain',
+      })
+    ).toBe(false);
+
+    expect(
+      isPrimaryLinkEvidence({
+        sourceName: 'GLEIF LEI-Register',
+        citationLocator: 'LEI KY37LUS27QQX7BB93L28 — Nestlé S.A.',
+        url: 'https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28',
+      })
+    ).toBe(true);
   });
 });
