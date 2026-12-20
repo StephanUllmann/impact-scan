@@ -1,0 +1,366 @@
+import { useEffect, useRef, useState } from 'react';
+import { ExternalLink, X } from 'lucide-react';
+import {
+  formatRoleDe,
+  parseHealthMark,
+  type EvaluationStatus,
+  type PersonalDecision,
+} from '@impact-scan/shared';
+import type { LocalScanEntry } from '../storage/db.js';
+import { getEvaluationDisplay, StatusBadge } from './StatusBadge.js';
+
+interface DetailSheetProps {
+  entry: LocalScanEntry;
+  existingOverride: PersonalDecision | null;
+  onClose: () => void;
+  onSubmitMark: (gtin: string, rawMark: string) => Promise<void>;
+  onSaveOverride: (gtin: string, status: EvaluationStatus, note: string) => Promise<void>;
+  onRemoveOverride: (decisionId: string) => Promise<void>;
+}
+
+const OVERRIDE_OPTIONS: Array<{ value: EvaluationStatus; label: string }> = [
+  { value: 'avoid', label: 'Meiden' },
+  { value: 'concern', label: 'Bedenken' },
+  { value: 'unknown', label: 'Unbekannt' },
+  { value: 'clear', label: 'Unauffällig' },
+];
+
+export function DetailSheet({
+  entry,
+  existingOverride,
+  onClose,
+  onSubmitMark,
+  onSaveOverride,
+  onRemoveOverride,
+}: DetailSheetProps) {
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [markInput, setMarkInput] = useState(entry.rawMark ?? '');
+  const [markError, setMarkError] = useState<string | null>(null);
+  const [submittingMark, setSubmittingMark] = useState(false);
+
+  const [overrideStatus, setOverrideStatus] = useState<EvaluationStatus>(
+    existingOverride?.overrideStatus ?? 'clear'
+  );
+  const [overrideNote, setOverrideNote] = useState(existingOverride?.note ?? '');
+  const [savingDecision, setSavingDecision] = useState(false);
+
+  useEffect(() => {
+    closeBtnRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const ev = entry.evaluation;
+
+  async function handleMarkSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed = parseHealthMark(markInput);
+    if (!parsed.ok) {
+      setMarkError(parsed.reason);
+      return;
+    }
+    setMarkError(null);
+    setSubmittingMark(true);
+    try {
+      await onSubmitMark(entry.gtin, parsed.mark.raw);
+    } finally {
+      setSubmittingMark(false);
+    }
+  }
+
+  async function handleSaveDecision(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingDecision(true);
+    try {
+      await onSaveOverride(entry.gtin, overrideStatus, overrideNote.trim());
+    } finally {
+      setSavingDecision(false);
+    }
+  }
+
+  return (
+    <div
+      className="sheet-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="detail-sheet-title"
+      onClick={onClose}
+    >
+      <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="row-between">
+          <div>
+            <h2 id="detail-sheet-title" className="card-title" style={{ marginBottom: '0.125rem' }}>
+              {entry.productName ?? `Produkt ${entry.gtin}`}
+            </h2>
+            <p className="muted mono" style={{ margin: 0, fontSize: '0.8125rem' }}>
+              GTIN {entry.gtin}
+              {entry.rawMark ? ` · Oval: ${entry.rawMark}` : ''}
+            </p>
+          </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="btn btn--sm"
+            onClick={onClose}
+            aria-label="Detailansicht schließen"
+          >
+            <X size={18} aria-hidden="true" />
+            Schließen
+          </button>
+        </div>
+
+        {/* Status Summary */}
+        <section className="stack" aria-label="Bewertungsübersicht">
+          <div className="row-between">
+            <StatusBadge
+              evaluationStatus={ev?.effectiveStatus ?? null}
+              syncState={entry.syncState}
+              isPersonalOverride={ev?.isPersonalOverride}
+            />
+            {ev && (
+              <span className="muted" style={{ fontSize: '0.75rem' }}>
+                Regelstand {ev.ruleVersion} · geprüft {ev.evaluatedAt.slice(0, 10)}
+              </span>
+            )}
+          </div>
+
+          {ev && <p style={{ margin: 0 }}>{ev.primaryReason}</p>}
+
+          {ev?.isPersonalOverride && (
+            <div className="banner banner--warn" role="status">
+              <div>
+                <strong>Deine Einschätzung aktiv</strong>
+                {ev.personalOverrideNote && <div>Notiz: {ev.personalOverrideNote}</div>}
+                <div style={{ marginTop: '0.25rem' }}>
+                  Automatische Einschätzung bleibt sichtbar:{' '}
+                  <strong>{getEvaluationDisplay(ev.automaticStatus).label}</strong> – {ev.primaryReason}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {ev?.stalePriorStatus && (
+            <div className="banner">
+              <div>
+                <strong>Frühere Einschätzung:</strong>{' '}
+                {getEvaluationDisplay(ev.stalePriorStatus).label}
+                {ev.staleLastCheckedAt && ` (Stand ${ev.staleLastCheckedAt.slice(0, 10)})`}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Optional Manual Health Mark Entry */}
+        <section className="card" aria-label="Identitätskennzeichen eingeben">
+          <form onSubmit={handleMarkSubmit} noValidate>
+            <label htmlFor="detail-mark-input" className="section-heading" style={{ display: 'block' }}>
+              Identitätskennzeichen (Oval) dieser Packung erfassen (optional)
+            </label>
+            <div className="input-row">
+              <input
+                id="detail-mark-input"
+                type="text"
+                className="text-input mono"
+                placeholder="z. B. DE BY-901 EG"
+                value={markInput}
+                onChange={(e) => {
+                  setMarkInput(e.target.value);
+                  if (markError) setMarkError(null);
+                }}
+              />
+              <button type="submit" className="btn btn--primary" disabled={submittingMark}>
+                Übernehmen
+              </button>
+            </div>
+            {markError && (
+              <p className="field-error" role="alert">
+                {markError}
+              </p>
+            )}
+            <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
+              Gilt nur für diese Packung – frühere Beobachtungen anderer Packungen bleiben getrennt.
+            </p>
+          </form>
+        </section>
+
+        {/* Hits & Notes */}
+        {ev && ev.hits.length > 0 && (
+          <section aria-label="Treffer">
+            <h3 className="section-heading">Auslösende Treffer</h3>
+            <ul className="detail-list">
+              {ev.hits.map((hit, idx) => (
+                <li key={`${hit.ruleId}-${hit.eventId ?? idx}`}>
+                  <strong>{hit.summary}</strong>
+                  <div className="muted">
+                    Akteur: {hit.actorName} ({formatRoleDe(hit.directRole)})
+                    {hit.eventDate ? ` · Datum: ${hit.eventDate.slice(0, 10)}` : ''}
+                  </div>
+                  {hit.path.length > 0 && (
+                    <div className="muted">
+                      Pfad: {hit.path.map((p) => `${p.actorName} (${formatRoleDe(p.role)})`).join(' → ')}
+                    </div>
+                  )}
+                  {hit.remediationNote && (
+                    <div style={{ marginTop: '0.25rem' }}>
+                      <strong>Abhilfe dokumentiert:</strong> {hit.remediationNote}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {ev && ev.infoNotes.length > 0 && (
+          <section aria-label="Sachliche Hinweise">
+            <h3 className="section-heading">Sachliche Hinweise (ohne Warnfarbe)</h3>
+            <ul className="detail-list">
+              {ev.infoNotes.map((note, idx) => (
+                <li key={`${note.ruleId}-${note.eventId ?? idx}`}>
+                  <strong>{note.actorName}:</strong> {note.summary}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Involved Actors */}
+        {ev && ev.involvedActors.length > 0 && (
+          <section aria-label="Beteiligte Akteure">
+            <h3 className="section-heading">Beteiligte Akteure & Rollen</h3>
+            <ul className="detail-list">
+              {ev.involvedActors.map((a, idx) => (
+                <li key={`${a.actorId}-${a.role}-${idx}`}>
+                  <strong>{a.actorName}</strong> · {formatRoleDe(a.role)}
+                  <div className="muted">
+                    Status: {a.isHistoricalOnly ? 'historisch (nicht mehr aktiv)' : a.evidenceStatus}
+                    {a.companySize !== 'unknown' ? ` · Größe: ${a.companySize}` : ''}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Gaps & Scope */}
+        {ev && (
+          <section aria-label="Prüfumfang und Lücken">
+            <h3 className="section-heading">Prüfumfang & offene Lücken</h3>
+            <p className="muted" style={{ margin: '0 0 0.5rem 0' }}>
+              Aktive Kriterien:{' '}
+              {ev.checkedScope.length > 0 ? ev.checkedScope.join(', ') : 'keine aktiviert'}
+              {ev.earliestExpiry ? ` · nächste Prüfung bis ${ev.earliestExpiry.slice(0, 10)}` : ''}
+            </p>
+            {ev.gaps.length > 0 ? (
+              <ul className="detail-list">
+                {ev.gaps.map((gap, idx) => (
+                  <li key={idx}>{gap}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>
+                Keine offenen Lücken im gewählten Prüfumfang.
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Evidence / Quellenansicht */}
+        <section aria-label="Belege und Quellen">
+          <h3 className="section-heading">Belege & Quellen ({entry.evidence.length})</h3>
+          {entry.evidence.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Noch keine verknüpften Belege für diesen Eintrag geladen.
+            </p>
+          ) : (
+            <ul className="detail-list">
+              {entry.evidence.map((item) => (
+                <li key={item.id}>
+                  <div className="row-between">
+                    <strong>{item.sourceName}</strong>
+                    <span className="muted" style={{ fontSize: '0.75rem' }}>
+                      Abruf {item.retrievedAt.slice(0, 10)}
+                    </span>
+                  </div>
+                  <div>{item.citationLocator}</div>
+                  {item.usageRestriction && (
+                    <div className="muted" style={{ marginTop: '0.25rem' }}>
+                      Lizenz / Hinweis: {item.usageRestriction}
+                    </div>
+                  )}
+                  {item.url && (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        marginTop: '0.25rem',
+                        fontSize: '0.8125rem',
+                      }}
+                    >
+                      Quelle öffnen <ExternalLink size={13} aria-hidden="true" />
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Personal Decision ("Deine Einschätzung", A17) */}
+        <section className="card" aria-label="Eigene Einschätzung">
+          <form onSubmit={handleSaveDecision} className="stack">
+            <h3 className="section-heading" style={{ marginBottom: 0 }}>
+              Deine Einschätzung & Notiz
+            </h3>
+            <div className="input-row">
+              <label htmlFor="override-select" className="muted" style={{ alignSelf: 'center' }}>
+                Status:
+              </label>
+              <select
+                id="override-select"
+                className="text-input"
+                value={overrideStatus}
+                onChange={(e) => setOverrideStatus(e.target.value as EvaluationStatus)}
+              >
+                {OVERRIDE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              type="text"
+              className="text-input"
+              aria-label="Persönliche Notiz"
+              placeholder="Eigene Notiz (bleibt bei Daten-Updates erhalten)"
+              value={overrideNote}
+              onChange={(e) => setOverrideNote(e.target.value)}
+            />
+            <div className="row-between">
+              <button type="submit" className="btn btn--primary btn--sm" disabled={savingDecision}>
+                Einschätzung speichern
+              </button>
+              {existingOverride && (
+                <button
+                  type="button"
+                  className="btn btn--danger btn--sm"
+                  onClick={() => void onRemoveOverride(existingOverride.id)}
+                >
+                  Aufheben (Automatik wiederherstellen)
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  );
+}

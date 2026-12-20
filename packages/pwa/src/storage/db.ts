@@ -1,0 +1,341 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import {
+  DEFAULT_RULE_PROFILE,
+  SnapshotPayloadSchema,
+  computeSnapshotDataHash,
+  type EvaluationResult,
+  type EvidenceRecord,
+  type PersonalDecision,
+  type ReadMethod,
+  type RuleProfile,
+  type SnapshotPayload,
+} from '@impact-scan/shared';
+
+export type ScanSyncState =
+  | 'local_resolved'
+  | 'pending_upload'
+  | 'syncing'
+  | 'synced'
+  | 'auth_required'
+  | 'retry_scheduled'
+  | 'error';
+
+export interface LocalScanEntry {
+  id: string; // Stable client-generated UUID (Auftrags-ID)
+  gtin: string;
+  scannedAt: string;
+  rawMark: string | null;
+  readMethod: ReadMethod;
+  syncState: ScanSyncState;
+  productName: string | null;
+  evaluation: EvaluationResult | null;
+  evidence: EvidenceRecord[];
+  catalogLookupStatus: 'local_hit' | 'off_hit' | 'off_not_found' | 'off_deferred' | 'skipped';
+  attempts: number;
+  nextRetryAt: string | null;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+interface ImpactScanDbSchema extends DBSchema {
+  meta: {
+    key: string;
+    value: { key: string; value: unknown };
+  };
+  snapshots: {
+    key: string;
+    value: SnapshotPayload;
+  };
+  scan_history: {
+    key: string;
+    value: LocalScanEntry;
+    indexes: { 'by-scannedAt': string; 'by-gtin': string };
+  };
+  personal_decisions: {
+    key: string;
+    value: PersonalDecision;
+  };
+}
+
+export class StorageWriteError extends Error {
+  constructor(message: string, public readonly cause?: unknown) {
+    super(message);
+    this.name = 'StorageWriteError';
+  }
+}
+
+export class SnapshotIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SnapshotIntegrityError';
+  }
+}
+
+const DB_NAME = 'impact-scan-local';
+const DB_VERSION = 1;
+
+let dbPromise: Promise<IDBPDatabase<ImpactScanDbSchema>> | null = null;
+
+export function getLocalDb(dbName: string = DB_NAME): Promise<IDBPDatabase<ImpactScanDbSchema>> {
+  if (dbName === DB_NAME && dbPromise) {
+    return dbPromise;
+  }
+  const opened = openDB<ImpactScanDbSchema>(dbName, DB_VERSION, {
+    upgrade(db) {
+      if (!db.objectStoreNames.contains('meta')) {
+        db.createObjectStore('meta', { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains('snapshots')) {
+        db.createObjectStore('snapshots', { keyPath: 'meta.version' });
+      }
+      if (!db.objectStoreNames.contains('scan_history')) {
+        const store = db.createObjectStore('scan_history', { keyPath: 'id' });
+        store.createIndex('by-scannedAt', 'scannedAt');
+        store.createIndex('by-gtin', 'gtin');
+      }
+      if (!db.objectStoreNames.contains('personal_decisions')) {
+        db.createObjectStore('personal_decisions', { keyPath: 'id' });
+      }
+    },
+  });
+  if (dbName === DB_NAME) {
+    dbPromise = opened;
+  }
+  return opened;
+}
+
+export function resetDbHandleForTests(): void {
+  dbPromise = null;
+}
+
+function wrapStorageError(err: unknown): never {
+  const isQuota =
+    err instanceof DOMException &&
+    (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+  if (isQuota) {
+    throw new StorageWriteError(
+      'Speichern fehlgeschlagen – lokaler Speicher ist voll. Vorherige Daten bleiben erhalten.',
+      err
+    );
+  }
+  throw new StorageWriteError(
+    'Speichern fehlgeschlagen – lokaler Zugriff auf den Gerätespeicher nicht möglich.',
+    err
+  );
+}
+
+export async function getActiveSnapshot(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<SnapshotPayload | null> {
+  const conn = db ?? (await getLocalDb());
+  const activeMeta = await conn.get('meta', 'activeSnapshotVersion');
+  const version = typeof activeMeta?.value === 'string' ? activeMeta.value : null;
+  if (!version) return null;
+  return (await conn.get('snapshots', version)) ?? null;
+}
+
+export async function getLastSyncAt(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<string | null> {
+  const conn = db ?? (await getLocalDb());
+  const rec = await conn.get('meta', 'lastSyncAt');
+  return typeof rec?.value === 'string' ? rec.value : null;
+}
+
+/**
+ * Verifies schema AND SHA-256 hash BEFORE atomically installing a new snapshot.
+ * If validation fails or storage throws QuotaExceededError, the previous valid snapshot,
+ * scan history, and personal decisions remain completely untouched (A05).
+ */
+export async function installVerifiedSnapshot(
+  rawPayload: unknown,
+  nowIso: string = new Date().toISOString(),
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<SnapshotPayload> {
+  const parsed = SnapshotPayloadSchema.safeParse(rawPayload);
+  if (!parsed.success) {
+    throw new SnapshotIntegrityError(
+      'Neuer Offline-Stand ist unvollständig oder ungültig – vorheriger Stand bleibt aktiv.'
+    );
+  }
+
+  const snapshot = parsed.data;
+  const computedHash = await computeSnapshotDataHash(snapshot.data);
+  if (computedHash !== snapshot.meta.sha256) {
+    throw new SnapshotIntegrityError(
+      'Prüfsumme des neuen Offline-Stands stimmt nicht – vorheriger Stand bleibt aktiv.'
+    );
+  }
+
+  const conn = db ?? (await getLocalDb());
+  try {
+    const tx = conn.transaction(['snapshots', 'meta'], 'readwrite');
+    const snapStore = tx.objectStore('snapshots');
+    const metaStore = tx.objectStore('meta');
+
+    await snapStore.put(snapshot);
+    await metaStore.put({ key: 'activeSnapshotVersion', value: snapshot.meta.version });
+    await metaStore.put({ key: 'lastSyncAt', value: nowIso });
+
+    // Remove superseded snapshots only inside the atomic commit after activating the new one
+    const allKeys = await snapStore.getAllKeys();
+    for (const key of allKeys) {
+      if (key !== snapshot.meta.version) {
+        await snapStore.delete(key);
+      }
+    }
+
+    await tx.done;
+    return snapshot;
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+export async function getRuleProfile(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<RuleProfile> {
+  const conn = db ?? (await getLocalDb());
+  const rec = await conn.get('meta', 'ruleProfile');
+  if (rec?.value && typeof rec.value === 'object') {
+    return {
+      ...DEFAULT_RULE_PROFILE,
+      ...(rec.value as Partial<RuleProfile>),
+    };
+  }
+  return { ...DEFAULT_RULE_PROFILE };
+}
+
+export async function saveRuleProfile(
+  profile: RuleProfile,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  try {
+    await conn.put('meta', { key: 'ruleProfile', value: profile });
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+export async function listLocalDecisions(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<PersonalDecision[]> {
+  const conn = db ?? (await getLocalDb());
+  const all = await conn.getAll('personal_decisions');
+  return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export async function saveLocalDecision(
+  decision: PersonalDecision,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  try {
+    await conn.put('personal_decisions', decision);
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+export async function deleteLocalDecision(
+  id: string,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  try {
+    await conn.delete('personal_decisions', id);
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+export async function listScanHistory(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<LocalScanEntry[]> {
+  const conn = db ?? (await getLocalDb());
+  const entries = await conn.getAll('scan_history');
+  return entries.sort((a, b) => b.scannedAt.localeCompare(a.scannedAt));
+}
+
+export async function getScanEntry(
+  id: string,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<LocalScanEntry | null> {
+  const conn = db ?? (await getLocalDb());
+  return (await conn.get('scan_history', id)) ?? null;
+}
+
+export async function saveScanEntry(
+  entry: LocalScanEntry,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  try {
+    await conn.put('scan_history', entry);
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+/**
+ * Creates a new local scan entry OR reuses an already open pending entry
+ * for the same GTIN + rawMark so scanning an unknown product twice offline
+ * produces exactly ONE queued job and ONE history entry (A02).
+ */
+export async function createOrReusePendingScan(
+  entry: LocalScanEntry,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<{ entry: LocalScanEntry; reused: boolean }> {
+  const conn = db ?? (await getLocalDb());
+  const openStates = new Set<ScanSyncState>([
+    'pending_upload',
+    'syncing',
+    'retry_scheduled',
+    'auth_required',
+  ]);
+
+  if (openStates.has(entry.syncState)) {
+    const existingForGtin = await conn.getAllFromIndex('scan_history', 'by-gtin', entry.gtin);
+    const matchingOpen = existingForGtin.find(
+      (e) =>
+        openStates.has(e.syncState) &&
+        (e.rawMark ?? null) === (entry.rawMark ?? null)
+    );
+    if (matchingOpen) {
+      return { entry: matchingOpen, reused: true };
+    }
+  }
+
+  try {
+    await conn.put('scan_history', entry);
+    return { entry, reused: false };
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+/**
+ * Clears all local IndexedDB data and browser caches ("Gerät leeren").
+ */
+export async function clearAllLocalData(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  const tx = conn.transaction(
+    ['meta', 'snapshots', 'scan_history', 'personal_decisions'],
+    'readwrite'
+  );
+  await Promise.all([
+    tx.objectStore('meta').clear(),
+    tx.objectStore('snapshots').clear(),
+    tx.objectStore('scan_history').clear(),
+    tx.objectStore('personal_decisions').clear(),
+    tx.done,
+  ]);
+
+  if (typeof caches !== 'undefined') {
+    const cacheNames = await caches.keys();
+    await Promise.all(cacheNames.map((name) => caches.delete(name)));
+  }
+}
