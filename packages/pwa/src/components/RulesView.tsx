@@ -30,8 +30,16 @@ interface RulesViewProps {
 const MAJOR_DONATIONS = 'political_donation:major_35k';
 
 const EXTRA_CRITERIA = [
-  { id: 'environment', label: 'Umweltverstöße', description: 'Rechtskräftig festgestellte Verstöße.' },
-  { id: 'labor', label: 'Arbeitsrechtsverstöße', description: 'Rechtskräftig festgestellte Verstöße.' },
+  {
+    id: 'environment',
+    label: 'Umweltverstöße',
+    description: 'Rechtskräftig festgestellte Verstöße.',
+  },
+  {
+    id: 'labor',
+    label: 'Arbeitsrechtsverstöße',
+    description: 'Rechtskräftig festgestellte Verstöße.',
+  },
 ];
 
 const TOPIC_DESCRIPTIONS: Record<string, string> = {
@@ -185,6 +193,7 @@ export function RulesView({
       <input
         type="checkbox"
         role="switch"
+        aria-checked={ruleProfile.activeCriteria.includes(criterion)}
         checked={ruleProfile.activeCriteria.includes(criterion)}
         onChange={() => toggleCriterion(criterion)}
       />
@@ -200,12 +209,15 @@ export function RulesView({
 
       <ul className="topics">
         {ruleProfile.topics.map((topic) => {
-          const factCount = topic.actorIds.length +
-            events.filter((ev) => supportedTopicId(ev) === topic.id || topicReason(ev, topic)).length;
+          const factCount =
+            topic.actorIds.length +
+            events.filter((ev) => supportedTopicId(ev) === topic.id || topicReason(ev, topic))
+              .length;
           return (
             <li key={topic.id}>
               {topicSwitch(
-                topicCriterion(topic.id), topic.label,
+                topicCriterion(topic.id),
+                topic.label,
                 TOPIC_DESCRIPTIONS[topic.id] ?? 'Dein eigenes Thema.'
               )}
               <details
@@ -217,7 +229,11 @@ export function RulesView({
                 }}
               >
                 <summary>
-                  <span>{factCount ? `${factCount} ${factCount === 1 ? 'Eintrag' : 'Einträge'} im Bestand` : 'Noch keine Daten im Bestand'}</span>
+                  <span>
+                    {factCount
+                      ? `${factCount} ${factCount === 1 ? 'Eintrag' : 'Einträge'} im Bestand`
+                      : 'Noch keine Daten im Bestand'}
+                  </span>
                   <span className="topic-edit-label">
                     Anpassen<span className="sr-only">: {topic.label}</span>
                   </span>
@@ -227,13 +243,19 @@ export function RulesView({
                   topic={topic}
                   actors={actors}
                   onChange={(change) => changeTopic(topic, change)}
-                  onRemove={DEFAULT_TOPICS.some((t) => t.id === topic.id) ? undefined : () => removeTopic(topic)}
+                  onRemove={
+                    DEFAULT_TOPICS.some((t) => t.id === topic.id)
+                      ? undefined
+                      : () => removeTopic(topic)
+                  }
                 />
               </details>
             </li>
           );
         })}
-        {EXTRA_CRITERIA.map((c) => <li key={c.id}>{topicSwitch(c.id, c.label, c.description)}</li>)}
+        {EXTRA_CRITERIA.map((c) => (
+          <li key={c.id}>{topicSwitch(c.id, c.label, c.description)}</li>
+        ))}
       </ul>
 
       {ruleProfile.activeCriteria.length === 0 && (
@@ -243,7 +265,9 @@ export function RulesView({
       )}
 
       <form onSubmit={handleAddTopic}>
-        <label htmlFor="new-topic" className="field-label">Eigenes Thema</label>
+        <label htmlFor="new-topic" className="field-label">
+          Eigenes Thema
+        </label>
         <div className="input-row">
           <input
             id="new-topic"
@@ -283,242 +307,264 @@ export function RulesView({
           <ChevronDown size={20} aria-hidden="true" />
         </summary>
         <div className="fold-body">
-      <section className="rule-group" aria-label="Persönliche Konzern- und Unternehmensausschlüsse">
-        <h2>Einzelne Firmen meiden</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Produkte dieser Firmen und ihrer belegten Töchter ergeben immer „Ja“.
-        </p>
+          <section
+            className="rule-group"
+            aria-label="Persönliche Konzern- und Unternehmensausschlüsse"
+          >
+            <h2>Einzelne Firmen meiden</h2>
+            <p className="muted" style={{ marginTop: 0 }}>
+              Produkte dieser Firmen und ihrer belegten Töchter ergeben immer „Ja“.
+            </p>
 
-        {actors.length > 0 ? (
-          <form onSubmit={handleAddExclusion} className="stack">
-            <label htmlFor="exclude-actor-select" className="section-heading" style={{ marginBottom: 0 }}>
-              Akteur ausschließen
-            </label>
-            <select
-              id="exclude-actor-select"
-              className="text-input"
-              value={selectedActorId || actors[0]?.id || ''}
-              onChange={(e) => setSelectedActorId(e.target.value)}
-            >
-              {actors.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-            <div className="input-row">
-              <input
-                type="text"
-                className="text-input"
-                aria-label="Begründung für den Ausschluss"
-                placeholder="Optionale eigene Notiz"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
-              <button type="submit" className="btn btn--primary">
-                Ausschließen
-              </button>
-            </div>
-          </form>
-        ) : (
-          <p className="muted">
-            Erst Offline-Stand laden, um Unternehmen aus dem Datenbestand auszuwählen.
-          </p>
-        )}
-
-        {actorExclusions.length > 0 && (
-          <ul className="plain-list" style={{ marginTop: '0.75rem' }}>
-            {actorExclusions.map((dec) => (
-              <li key={dec.id} className="row-between">
-                <div>
-                  <strong>{actorMap.get(dec.targetId)?.name ?? dec.targetId}</strong>
-                  {dec.note && <div className="muted">{dec.note}</div>}
-                </div>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  aria-label="Ausschluss entfernen"
-                  onClick={() => void onRemoveDecision(dec.id)}
+            {actors.length > 0 ? (
+              <form onSubmit={handleAddExclusion} className="stack">
+                <label
+                  htmlFor="exclude-actor-select"
+                  className="section-heading"
+                  style={{ marginBottom: 0 }}
                 >
-                  <Trash2 size={15} aria-hidden="true" />
-                  Entfernen
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="rule-group" aria-label="Persönliche Spenden-Ausschlussregeln">
-        <h2>Spendenregeln</h2>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={ruleProfile.activeCriteria.includes(MAJOR_DONATIONS)}
-            onChange={() => toggleCriterion(MAJOR_DONATIONS)}
-          />
-          Für „Nein“ auch eine Prüfung auf Großspenden über 35.000 € verlangen
-        </label>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Veröffentlichte Unternehmensspenden (Bundestag DIP) sind zunächst sachliche Hinweise.
-          Hier legst du Empfänger, Mindestbetrag, Zeitraum und Rolle genauer fest als im Thema.
-          Private Spenden zählen hier nicht. Ein reiner Großspenden-Check deckt nur Mindestbeträge
-          über 35.000 € und den jeweils geprüften Zeitraum ab.
-        </p>
-
-        {onAddDonationExclusion && (
-          <form onSubmit={handleAddDonationRule} className="stack" noValidate>
-            <div className="input-row">
-              <input
-                type="text"
-                className="text-input"
-                aria-label="Spendenempfänger"
-                placeholder="Empfänger / Partei (z. B. Partei A)"
-                value={recipient}
-                onChange={(e) => {
-                  setRecipient(e.target.value);
-                  if (donationError) setDonationError(null);
-                }}
-              />
-            </div>
-            <div className="input-row">
-              <label style={{ flex: 1 }}>
-                <span className="muted" style={{ display: 'block', fontSize: '0.8125rem' }}>
-                  Mindestbetrag (€)
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  className="text-input mono"
-                  aria-label="Mindestbetrag in Euro"
-                  value={minAmountEur}
-                  onChange={(e) => setMinAmountEur(e.target.value)}
-                />
-              </label>
-              <label style={{ flex: 1 }}>
-                <span className="muted" style={{ display: 'block', fontSize: '0.8125rem' }}>
-                  Rückschau (Monate)
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={240}
-                  className="text-input mono"
-                  aria-label="Rückschau in Monaten"
-                  value={donationLookbackMonths}
-                  onChange={(e) => setDonationLookbackMonths(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <div>
-              <span className="muted" style={{ display: 'block', fontSize: '0.8125rem', marginBottom: '0.25rem' }}>
-                Rollen einschränken (leer = alle bestätigten Rollen):
-              </span>
-              <div className="chip-grid">
-                {SELECTABLE_ROLES.map((role) => {
-                  const active = selectedRoles.includes(role);
-                  return (
-                    <button
-                      key={role}
-                      type="button"
-                      className={`chip`}
-                      aria-pressed={active}
-                      onClick={() => toggleDonationRole(role)}
-                    >
-                      {formatRoleDe(role)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="input-row">
-              <input
-                type="text"
-                className="text-input"
-                aria-label="Notiz zur Spendenregel"
-                placeholder="Optionale eigene Notiz"
-                value={donationNote}
-                onChange={(e) => setDonationNote(e.target.value)}
-              />
-              <button type="submit" className="btn btn--primary">
-                Regel hinzufügen
-              </button>
-            </div>
-            {donationError && (
-              <p className="field-error" role="alert">
-                {donationError}
+                  Akteur ausschließen
+                </label>
+                <select
+                  id="exclude-actor-select"
+                  className="text-input"
+                  value={selectedActorId || actors[0]?.id || ''}
+                  onChange={(e) => setSelectedActorId(e.target.value)}
+                >
+                  {actors.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="input-row">
+                  <input
+                    type="text"
+                    className="text-input"
+                    aria-label="Begründung für den Ausschluss"
+                    placeholder="Optionale eigene Notiz"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn--primary">
+                    Ausschließen
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="muted">
+                Erst Offline-Stand laden, um Unternehmen aus dem Datenbestand auszuwählen.
               </p>
             )}
-          </form>
-        )}
 
-        {donationExclusions.length > 0 && (
-          <ul className="plain-list" style={{ marginTop: '0.75rem' }}>
-            {donationExclusions.map((dec) => {
-              const rule = dec.donationRule!;
-              const eur = (rule.minAmountCents / 100).toLocaleString('de-DE', {
-                maximumFractionDigits: 2,
-              });
-              return (
-                <li key={dec.id} className="row-between">
-                  <div>
-                    <strong>{rule.recipient}</strong> · ab {eur} € · letzte {rule.lookbackMonths} Monate
-                    {rule.roles && rule.roles.length > 0 && (
-                      <div className="muted">
-                        Rollen: {rule.roles.map((r) => formatRoleDe(r)).join(', ')}
-                      </div>
-                    )}
-                    {dec.note && <div className="muted">{dec.note}</div>}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    aria-label={`Spendenregel ${rule.recipient} entfernen`}
-                    onClick={() => void onRemoveDecision(dec.id)}
-                  >
-                    <Trash2 size={15} aria-hidden="true" />
-                    Entfernen
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+            {actorExclusions.length > 0 && (
+              <ul className="plain-list" style={{ marginTop: '0.75rem' }}>
+                {actorExclusions.map((dec) => (
+                  <li key={dec.id} className="row-between">
+                    <div>
+                      <strong>{actorMap.get(dec.targetId)?.name ?? dec.targetId}</strong>
+                      {dec.note && <div className="muted">{dec.note}</div>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      aria-label="Ausschluss entfernen"
+                      onClick={() => void onRemoveDecision(dec.id)}
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                      Entfernen
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-      {productOverrides.length > 0 && (
-        <section className="rule-group" aria-label="Eigene Produkteinschätzungen">
-          <h2>Eigene Produkteinschätzungen ({productOverrides.length})</h2>
-          <ul className="plain-list">
-            {productOverrides.map((dec) => (
-              <li key={dec.id} className="row-between">
-                <div>
-                  <strong className="mono">GTIN {dec.targetId}</strong> ·{' '}
-                  <strong>{dec.overrideStatus === 'clear' ? 'Nein' : dec.overrideStatus === 'unknown' || dec.overrideStatus === 'stale' ? 'Unklar' : 'Ja'}</strong>
-                  {dec.note && <div className="muted">{dec.note}</div>}
+          <section className="rule-group" aria-label="Persönliche Spenden-Ausschlussregeln">
+            <h2>Spendenregeln</h2>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={ruleProfile.activeCriteria.includes(MAJOR_DONATIONS)}
+                onChange={() => toggleCriterion(MAJOR_DONATIONS)}
+              />
+              Für „Nein“ auch eine Prüfung auf Großspenden über 35.000 € verlangen
+            </label>
+            <p className="muted" style={{ marginTop: 0 }}>
+              Veröffentlichte Unternehmensspenden (Bundestag DIP) sind zunächst sachliche Hinweise.
+              Hier legst du Empfänger, Mindestbetrag, Zeitraum und Rolle genauer fest als im Thema.
+              Private Spenden zählen hier nicht. Ein reiner Großspenden-Check deckt nur
+              Mindestbeträge über 35.000 € und den jeweils geprüften Zeitraum ab.
+            </p>
+
+            {onAddDonationExclusion && (
+              <form onSubmit={handleAddDonationRule} className="stack" noValidate>
+                <div className="input-row">
+                  <input
+                    type="text"
+                    className="text-input"
+                    aria-label="Spendenempfänger"
+                    placeholder="Empfänger / Partei (z. B. Partei A)"
+                    value={recipient}
+                    onChange={(e) => {
+                      setRecipient(e.target.value);
+                      if (donationError) setDonationError(null);
+                    }}
+                  />
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => void onRemoveDecision(dec.id)}
-                >
-                  Aufheben
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                <div className="input-row">
+                  <label style={{ flex: 1 }}>
+                    <span className="muted" style={{ display: 'block', fontSize: '0.8125rem' }}>
+                      Mindestbetrag (€)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      className="text-input mono"
+                      aria-label="Mindestbetrag in Euro"
+                      value={minAmountEur}
+                      onChange={(e) => setMinAmountEur(e.target.value)}
+                    />
+                  </label>
+                  <label style={{ flex: 1 }}>
+                    <span className="muted" style={{ display: 'block', fontSize: '0.8125rem' }}>
+                      Rückschau (Monate)
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={240}
+                      className="text-input mono"
+                      aria-label="Rückschau in Monaten"
+                      value={donationLookbackMonths}
+                      onChange={(e) => setDonationLookbackMonths(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div>
+                  <span
+                    className="muted"
+                    style={{ display: 'block', fontSize: '0.8125rem', marginBottom: '0.25rem' }}
+                  >
+                    Rollen einschränken (leer = alle bestätigten Rollen):
+                  </span>
+                  <div className="chip-grid">
+                    {SELECTABLE_ROLES.map((role) => {
+                      const active = selectedRoles.includes(role);
+                      return (
+                        <button
+                          key={role}
+                          type="button"
+                          className={`chip`}
+                          aria-pressed={active}
+                          onClick={() => toggleDonationRole(role)}
+                        >
+                          {formatRoleDe(role)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="input-row">
+                  <input
+                    type="text"
+                    className="text-input"
+                    aria-label="Notiz zur Spendenregel"
+                    placeholder="Optionale eigene Notiz"
+                    value={donationNote}
+                    onChange={(e) => setDonationNote(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn--primary">
+                    Regel hinzufügen
+                  </button>
+                </div>
+                {donationError && (
+                  <p className="field-error" role="alert">
+                    {donationError}
+                  </p>
+                )}
+              </form>
+            )}
+
+            {donationExclusions.length > 0 && (
+              <ul className="plain-list" style={{ marginTop: '0.75rem' }}>
+                {donationExclusions.map((dec) => {
+                  const rule = dec.donationRule!;
+                  const eur = (rule.minAmountCents / 100).toLocaleString('de-DE', {
+                    maximumFractionDigits: 2,
+                  });
+                  return (
+                    <li key={dec.id} className="row-between">
+                      <div>
+                        <strong>{rule.recipient}</strong> · ab {eur} € · letzte{' '}
+                        {rule.lookbackMonths} Monate
+                        {rule.roles && rule.roles.length > 0 && (
+                          <div className="muted">
+                            Rollen: {rule.roles.map((r) => formatRoleDe(r)).join(', ')}
+                          </div>
+                        )}
+                        {dec.note && <div className="muted">{dec.note}</div>}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        aria-label={`Spendenregel ${rule.recipient} entfernen`}
+                        onClick={() => void onRemoveDecision(dec.id)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                        Entfernen
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {productOverrides.length > 0 && (
+            <section className="rule-group" aria-label="Eigene Produkteinschätzungen">
+              <h2>Eigene Produkteinschätzungen ({productOverrides.length})</h2>
+              <ul className="plain-list">
+                {productOverrides.map((dec) => (
+                  <li key={dec.id} className="row-between">
+                    <div>
+                      <strong className="mono">GTIN {dec.targetId}</strong> ·{' '}
+                      <strong>
+                        {dec.overrideStatus === 'clear'
+                          ? 'Nein'
+                          : dec.overrideStatus === 'unknown' || dec.overrideStatus === 'stale'
+                            ? 'Unklar'
+                            : 'Ja'}
+                      </strong>
+                      {dec.note && <div className="muted">{dec.note}</div>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => void onRemoveDecision(dec.id)}
+                    >
+                      Aufheben
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       </details>
     </div>
   );
 }
 
-function TopicEditor({ topic, actors, onChange, onRemove }: {
+function TopicEditor({
+  topic,
+  actors,
+  onChange,
+  onRemove,
+}: {
   topic: Topic;
   actors: Actor[];
   onChange: (change: Partial<Topic>) => void;
@@ -548,10 +594,14 @@ function TopicEditor({ topic, actors, onChange, onRemove }: {
   return (
     <div className="topic-editor">
       <form onSubmit={addRecipient}>
-        <label htmlFor={`recipient-${topic.id}`} className="field-label">Spenden an diese Empfänger zählen</label>
+        <label htmlFor={`recipient-${topic.id}`} className="field-label">
+          Spenden an diese Empfänger zählen
+        </label>
         <ul className="chips">
           {topic.donationRecipients.map((name) =>
-            chip(name, name, () => onChange({ donationRecipients: topic.donationRecipients.filter((r) => r !== name) }))
+            chip(name, name, () =>
+              onChange({ donationRecipients: topic.donationRecipients.filter((r) => r !== name) })
+            )
           )}
         </ul>
         <div className="input-row">
@@ -563,15 +613,21 @@ function TopicEditor({ topic, actors, onChange, onRemove }: {
             placeholder="Partei oder Organisation"
             onChange={(e) => setRecipient(e.target.value)}
           />
-          <button type="submit" className="btn">Hinzufügen</button>
+          <button type="submit" className="btn">
+            Hinzufügen
+          </button>
         </div>
       </form>
 
       <div>
-        <label htmlFor={`actor-${topic.id}`} className="field-label">Diese Firmen zählen immer</label>
+        <label htmlFor={`actor-${topic.id}`} className="field-label">
+          Diese Firmen zählen immer
+        </label>
         <ul className="chips">
           {topic.actorIds.map((id) =>
-            chip(id, actorMap.get(id) ?? id, () => onChange({ actorIds: topic.actorIds.filter((a) => a !== id) }))
+            chip(id, actorMap.get(id) ?? id, () =>
+              onChange({ actorIds: topic.actorIds.filter((a) => a !== id) })
+            )
           )}
         </ul>
         <select
@@ -584,9 +640,13 @@ function TopicEditor({ topic, actors, onChange, onRemove }: {
           }}
         >
           <option value="">{actors.length ? 'Firma auswählen' : 'Erst Daten laden'}</option>
-          {actors.filter((a) => !topic.actorIds.includes(a.id)).map((a) => (
-            <option key={a.id} value={a.id}>{a.name}</option>
-          ))}
+          {actors
+            .filter((a) => !topic.actorIds.includes(a.id))
+            .map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
         </select>
       </div>
 

@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Camera, Check, ChevronDown, Edit3, ExternalLink, RefreshCw, Trash2, X } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  Edit3,
+  ExternalLink,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   computeProductCategoryCoverage,
   formatCriterionDe,
@@ -69,11 +78,24 @@ function formatCoverageStatusDe(status: CategoryCoverageStatus): string {
 }
 
 function formatDateDe(iso: string): string {
-  return new Date(iso).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+  return new Date(iso).toLocaleDateString('de-DE', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
-function Fold({ title, hint, defaultOpen = false, children }: {
-  title: string; hint?: string; defaultOpen?: boolean; children: ReactNode;
+function Fold({
+  title,
+  hint,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -103,9 +125,18 @@ export function DetailSheet({
   onRemoveOverride,
   onResearchProduct,
 }: DetailSheetProps) {
-  const categoryCoverage = useMemo(() => snapshotData && entry.evaluation
-    ? computeProductCategoryCoverage(entry.evaluation, snapshotData, entry.evaluation.evaluatedAt, coverageOptions)
-    : [], [entry.evaluation, snapshotData, coverageOptions]);
+  const categoryCoverage = useMemo(
+    () =>
+      snapshotData && entry.evaluation
+        ? computeProductCategoryCoverage(
+            entry.evaluation,
+            snapshotData,
+            entry.evaluation.evaluatedAt,
+            coverageOptions
+          )
+        : [],
+    [entry.evaluation, snapshotData, coverageOptions]
+  );
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const markInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -116,22 +147,32 @@ export function DetailSheet({
 
   const [overrideStatus, setOverrideStatus] = useState<EvaluationStatus>(
     // Older overrides may say 'concern', which now reads as "Ja" too.
-    existingOverride?.overrideStatus === 'concern' ? 'avoid' : existingOverride?.overrideStatus ?? 'clear'
+    existingOverride?.overrideStatus === 'concern'
+      ? 'avoid'
+      : (existingOverride?.overrideStatus ?? 'clear')
   );
   const [overrideNote, setOverrideNote] = useState(existingOverride?.note ?? '');
   const [savingDecision, setSavingDecision] = useState(false);
   const [researching, setResearching] = useState(false);
   const [researchStatus, setResearchStatus] = useState<string | null>(null);
+  const [syncedEntryMarkKey, setSyncedEntryMarkKey] = useState(
+    `${entry.id}:${entry.rawMark ?? ''}`
+  );
 
-  useEffect(() => {
+  const currentEntryMarkKey = `${entry.id}:${entry.rawMark ?? ''}`;
+  if (syncedEntryMarkKey !== currentEntryMarkKey) {
+    setSyncedEntryMarkKey(currentEntryMarkKey);
     setMarkInput(entry.rawMark ?? '');
-  }, [entry.id, entry.rawMark]);
+  }
 
   // Read during render: once the page behind turns inert, the browser drops its focus.
   const [opener] = useState(() => document.activeElement);
-  useEffect(() => () => {
-    if (opener instanceof HTMLElement) opener.focus();
-  }, [opener]);
+  useEffect(
+    () => () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    },
+    [opener]
+  );
 
   useEffect(() => {
     closeBtnRef.current?.focus();
@@ -157,7 +198,9 @@ export function DetailSheet({
     try {
       await onConfirmPackMark(entry.id, parsed.mark.raw, 'manual_mark', ocr?.requestId ?? null);
     } catch (err) {
-      setMarkError(err instanceof Error ? err.message : 'Kennzeichen konnte nicht gespeichert werden.');
+      setMarkError(
+        err instanceof Error ? err.message : 'Kennzeichen konnte nicht gespeichert werden.'
+      );
     } finally {
       setSubmittingMark(false);
     }
@@ -170,7 +213,9 @@ export function DetailSheet({
       await onConfirmPackMark(entry.id, normalizedMark, 'ocr', ocr?.requestId ?? null);
       setMarkInput(normalizedMark);
     } catch (err) {
-      setMarkError(err instanceof Error ? err.message : 'Vorschlag konnte nicht übernommen werden.');
+      setMarkError(
+        err instanceof Error ? err.message : 'Vorschlag konnte nicht übernommen werden.'
+      );
     } finally {
       setSubmittingMark(false);
     }
@@ -212,12 +257,17 @@ export function DetailSheet({
   return (
     <div
       className="sheet-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="detail-sheet-title"
-      onClick={onClose}
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="sheet-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="detail-sheet-title"
+      >
         <header className={`sheet-head answer--${answer.kind}`}>
           <AnswerMark kind={answer.kind} size={44} />
           <div className="sheet-title">
@@ -249,7 +299,9 @@ export function DetailSheet({
                     <TopicTile criterion={criterion} />
                     <div>
                       <strong>{hit.summary}</strong>
-                      {criterion && <div className="muted">{formatCriterionDe(criterion, topics)}</div>}
+                      {criterion && (
+                        <div className="muted">{formatCriterionDe(criterion, topics)}</div>
+                      )}
                       <div className="muted">
                         {hit.actorName} ({formatRoleDe(hit.path.at(-1)?.role ?? hit.directRole)})
                         {hit.eventDate ? ` · ${formatDateDe(hit.eventDate)}` : ''}
@@ -258,7 +310,13 @@ export function DetailSheet({
                       {hit.evidenceIds.map((id) => {
                         const item = evidenceById.get(id);
                         return item?.url ? (
-                          <a key={id} className="source-link" href={item.url} target="_blank" rel="noreferrer">
+                          <a
+                            key={id}
+                            className="source-link"
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
                             {item.sourceName} <ExternalLink size={14} aria-hidden="true" />
                           </a>
                         ) : null;
@@ -297,7 +355,8 @@ export function DetailSheet({
           defaultOpen={Boolean(ocr) || Boolean(ev?.needsOvalHint)}
         >
           <p className="muted">
-            Das ovale Kennzeichen auf tierischen Lebensmitteln nennt den Betrieb, aus dem diese Packung kommt.
+            Das ovale Kennzeichen auf tierischen Lebensmitteln nennt den Betrieb, aus dem diese
+            Packung kommt.
           </p>
           <button
             type="button"
@@ -402,7 +461,14 @@ export function DetailSheet({
                   {ocr.analysis.candidates.map((cand) => (
                     <li key={cand.normalizedMark} className="ocr-candidate-row">
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap' }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
                           <strong className="mono">{cand.normalizedMark}</strong>
                           {cand.formatKind === 'de_legacy_category' && (
                             <span className="pill">Altformat</span>
@@ -486,13 +552,17 @@ export function DetailSheet({
               </p>
             )}
             <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
-              Gilt nur für diese Packung – frühere Beobachtungen anderer Packungen bleiben unverändert.
+              Gilt nur für diese Packung – frühere Beobachtungen anderer Packungen bleiben
+              unverändert.
             </p>
           </form>
         </Fold>
 
         {ev && ev.involvedActors.length > 0 && (
-          <Fold title="Firmen und Eigentümer" hint={String(new Set(ev.involvedActors.map((a) => a.actorId)).size)}>
+          <Fold
+            title="Firmen und Eigentümer"
+            hint={String(new Set(ev.involvedActors.map((a) => a.actorId)).size)}
+          >
             <ul className="plain-list">
               {ev.involvedActors.map((a, idx) => (
                 <li
@@ -503,8 +573,12 @@ export function DetailSheet({
                   <div className="muted">
                     {formatRoleDe(a.role)}
                     {' · '}
-                    {a.isHistoricalOnly ? 'früher, heute nicht mehr' : EVIDENCE_STATUS_DE[a.evidenceStatus]}
-                    {a.companySize !== 'unknown' ? ` · Größe: ${COMPANY_SIZE_DE[a.companySize]}` : ''}
+                    {a.isHistoricalOnly
+                      ? 'früher, heute nicht mehr'
+                      : EVIDENCE_STATUS_DE[a.evidenceStatus]}
+                    {a.companySize !== 'unknown'
+                      ? ` · Größe: ${COMPANY_SIZE_DE[a.companySize]}`
+                      : ''}
                   </div>
                 </li>
               ))}
@@ -569,7 +643,9 @@ export function DetailSheet({
                         ? `${cat.checkedActors} von ${cat.totalActors} Firmen geprüft`
                         : 'Noch keine belegte Firma zugeordnet'}
                       {cat.latestCheckedAt ? ` · Stand ${formatDateDe(cat.latestCheckedAt)}` : ''}
-                      {cat.sourceVersions.length > 0 ? ` · Quellenstand ${cat.sourceVersions.join(', ')}` : ''}
+                      {cat.sourceVersions.length > 0
+                        ? ` · Quellenstand ${cat.sourceVersions.join(', ')}`
+                        : ''}
                     </div>
                   </li>
                 ))}
@@ -588,7 +664,8 @@ export function DetailSheet({
               <p className="muted">Keine offenen Lücken in deinen Themen.</p>
             )}
             <p className="muted">
-              GTIN {entry.gtin} · Geprüft {formatDateDe(ev.evaluatedAt)} · Regelstand {ev.ruleVersion}
+              GTIN {entry.gtin} · Geprüft {formatDateDe(ev.evaluatedAt)} · Regelstand{' '}
+              {ev.ruleVersion}
             </p>
             {onResearchProduct && ev.involvedActors.length > 0 && (
               <div style={{ marginTop: '0.75rem' }}>
@@ -611,7 +688,11 @@ export function DetailSheet({
           </Fold>
         )}
 
-        <Fold title="Eigene Einschätzung" hint={existingOverride ? 'gesetzt' : undefined} defaultOpen={Boolean(existingOverride)}>
+        <Fold
+          title="Eigene Einschätzung"
+          hint={existingOverride ? 'gesetzt' : undefined}
+          defaultOpen={Boolean(existingOverride)}
+        >
           <form onSubmit={handleSaveDecision} className="stack">
             <label htmlFor="override-select">Unterstützt das etwas, das ich nicht will?</label>
             <div className="input-row">

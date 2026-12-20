@@ -71,10 +71,16 @@ export function DataSyncView({
   const [confirmClear, setConfirmClear] = useState(false);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [sourceInput, setSourceInput] = useState<Record<string, string>>({});
+  const [mountTimeIso] = useState(() => new Date().toISOString());
 
-  const categoryCoverage = useMemo(() => snapshot
-    ? computeSnapshotCategoryCoverage(snapshot.data, new Date().toISOString(), coverageOptions)
-    : [], [snapshot, coverageOptions, lastSyncAt]);
+  const evaluationDate = lastSyncAt ?? mountTimeIso;
+  const categoryCoverage = useMemo(
+    () =>
+      snapshot
+        ? computeSnapshotCategoryCoverage(snapshot.data, evaluationDate, coverageOptions)
+        : [],
+    [snapshot, coverageOptions, evaluationDate]
+  );
   const importRuns = snapshot?.data.importRuns ?? [];
 
   async function handleReviewAction(
@@ -109,9 +115,7 @@ export function DataSyncView({
       <h1>Daten</h1>
       <section aria-label="Offline-Datenstand">
         <div className="row-between" style={{ marginBottom: '0.5rem' }}>
-          <h2>
-            Stand auf diesem Gerät
-          </h2>
+          <h2>Stand auf diesem Gerät</h2>
           <button
             type="button"
             className="btn btn--primary btn--sm"
@@ -176,11 +180,7 @@ export function DataSyncView({
               <li key={cat.category}>
                 <div className="row-between">
                   <strong>{cat.label}</strong>
-                  <span
-                    className="pill"
-                  >
-                    {formatCoverageStatusDe(cat.status)}
-                  </span>
+                  <span className="pill">{formatCoverageStatusDe(cat.status)}</span>
                 </div>
                 <div className="muted">
                   {cat.checkedActors} / {cat.totalActors} Akteure geprüft
@@ -207,11 +207,7 @@ export function DataSyncView({
               <li key={run.id}>
                 <div className="row-between">
                   <strong>{run.sourceName}</strong>
-                  <span
-                    className="pill"
-                  >
-                    {formatImportOutcomeDe(run.outcome)}
-                  </span>
+                  <span className="pill">{formatImportOutcomeDe(run.outcome)}</span>
                 </div>
                 <div className="muted" style={{ fontSize: '0.8125rem' }}>
                   Version: <span className="mono">{run.importVersion}</span> · Abruf{' '}
@@ -231,9 +227,7 @@ export function DataSyncView({
 
       {pendingReviews.length > 0 && onReviewStatement && (
         <section aria-label="Offene Kandidaten und Konflikte prüfen">
-          <h2>
-            Offene Kandidaten & Konflikte ({pendingReviews.length})
-          </h2>
+          <h2>Offene Kandidaten & Konflikte ({pendingReviews.length})</h2>
           <p className="muted" style={{ marginTop: 0 }}>
             Wikidata-/Katalog-Kandidaten und strittige Aussagen werden erst nach Prüfung mit
             Primärbeleg in die automatische Bewertung übernommen.
@@ -344,11 +338,7 @@ export function DataSyncView({
         </p>
 
         {!confirmClear ? (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setConfirmClear(true)}
-          >
+          <button type="button" className="btn" onClick={() => setConfirmClear(true)}>
             <Trash2 size={16} aria-hidden="true" />
             Gerät leeren
           </button>

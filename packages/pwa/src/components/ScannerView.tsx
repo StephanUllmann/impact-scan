@@ -33,20 +33,36 @@ const TEST_SHORTCUTS: Array<{ gtin: string; label: string }> = [
 ];
 
 export function ScannerView({
-  latestScan, checkingGtin = null, topics, activeCriteria, onScanGtin, onOpenDetail,
+  latestScan,
+  checkingGtin = null,
+  topics,
+  activeCriteria,
+  onScanGtin,
+  onOpenDetail,
 }: ScannerViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
   const dedupRef = useRef(new ScannerDeduplicator(3500));
 
-  const [cameraState, setCameraState] = useState<'idle' | 'active' | 'denied' | 'unavailable'>('idle');
+  const [cameraState, setCameraState] = useState<'idle' | 'active' | 'denied' | 'unavailable'>(
+    'idle'
+  );
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
   const [manualInput, setManualInput] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
 
   const onScanRef = useRef(onScanGtin);
-  onScanRef.current = onScanGtin;
+  useEffect(() => {
+    onScanRef.current = onScanGtin;
+  }, [onScanGtin]);
+
+  useEffect(() => {
+    if (showManual) {
+      manualInputRef.current?.focus();
+    }
+  }, [showManual]);
 
   useEffect(() => {
     let cancelled = false;
@@ -174,9 +190,16 @@ export function ScannerView({
         )}
 
         {manualOpen ? (
-          <form className="manual" onSubmit={handleManualSubmit} noValidate aria-label="Manuelle Barcode-Eingabe">
+          <form
+            className="manual"
+            onSubmit={handleManualSubmit}
+            noValidate
+            aria-label="Manuelle Barcode-Eingabe"
+          >
             <div className="row-between" style={{ marginBottom: '0.375rem' }}>
-              <label htmlFor="manual-gtin-input" style={{ marginBottom: 0 }}>Barcode manuell eingeben</label>
+              <label htmlFor="manual-gtin-input" style={{ marginBottom: 0 }}>
+                Barcode manuell eingeben
+              </label>
               {!noCamera && (
                 <button
                   type="button"
@@ -193,12 +216,12 @@ export function ScannerView({
             </div>
             <div className="input-row">
               <input
+                ref={manualInputRef}
                 id="manual-gtin-input"
                 className="text-input"
                 type="text"
                 inputMode="numeric"
                 autoComplete="off"
-                autoFocus={showManual}
                 placeholder="z. B. 4008452027589"
                 value={manualInput}
                 onChange={(e) => {
@@ -235,31 +258,49 @@ export function ScannerView({
           >
             <option value="">Test</option>
             {TEST_SHORTCUTS.map((item) => (
-              <option key={item.gtin} value={item.gtin}>{item.label}</option>
+              <option key={item.gtin} value={item.gtin}>
+                {item.label}
+              </option>
             ))}
           </select>
         )}
       </section>
 
-      <section className="answer-slot" aria-live="polite" aria-atomic="true" aria-label="Letztes Scan-Ergebnis">
+      <section
+        className="answer-slot"
+        aria-live="polite"
+        aria-atomic="true"
+        aria-label="Letztes Scan-Ergebnis"
+      >
         {answer ? (
-          <div key={`${checkingGtin ?? scan?.id}-${answer.word}`} className={`answer answer--${answer.kind}`}>
+          <div
+            key={`${checkingGtin ?? scan?.id}-${answer.word}`}
+            className={`answer answer--${answer.kind}`}
+          >
             <div className="answer-head">
               <p className="answer-word">{answer.word}</p>
               <AnswerMark kind={answer.kind} size={64} />
             </div>
             <p className="answer-meaning">{answer.meaning}</p>
-            <h2 className="answer-product">{scan?.productName ?? `Produkt ${checkingGtin ?? scan?.gtin}`}</h2>
+            <h2 className="answer-product">
+              {scan?.productName ?? `Produkt ${checkingGtin ?? scan?.gtin}`}
+            </h2>
             <ReasonList answer={answer} />
             {ocr?.state === 'proposal_ready' && ocr.analysis && (
               <p className="answer-note">{ocr.analysis.summaryMessage}</p>
             )}
             {ocr && ['uploading', 'pending_upload', 'retry_scheduled'].includes(ocr.state) && (
-              <p className="answer-note">{ocr.message ?? 'Etikettenfoto wird im Hintergrund ausgewertet.'}</p>
+              <p className="answer-note">
+                {ocr.message ?? 'Etikettenfoto wird im Hintergrund ausgewertet.'}
+              </p>
             )}
             {scan && (
               <button type="button" className="btn answer-more" onClick={() => onOpenDetail(scan)}>
-                {ocr?.state === 'proposal_ready' ? 'Vorschlag prüfen' : answer.kind === 'yes' ? 'Warum?' : 'Details'}
+                {ocr?.state === 'proposal_ready'
+                  ? 'Vorschlag prüfen'
+                  : answer.kind === 'yes'
+                    ? 'Warum?'
+                    : 'Details'}
               </button>
             )}
           </div>

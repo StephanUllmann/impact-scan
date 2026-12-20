@@ -76,9 +76,17 @@ describe('Worker API & Cloudflare Access integration', () => {
 
     const nowSec = Math.floor(FIXED_NOW.getTime() / 1000);
     const claims = { aud: ['aud-impact-scan-123'], exp: nowSec + 3600, email: 'user@example.com' };
-    const sign = async (payload: object, key = keyPair.privateKey, header: object = { alg: 'RS256', kid: 'k1' }) => {
+    const sign = async (
+      payload: object,
+      key = keyPair.privateKey,
+      header: object = { alg: 'RS256', kid: 'k1' }
+    ) => {
       const input = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
-      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(input));
+      const signature = await crypto.subtle.sign(
+        'RSASSA-PKCS1-v1_5',
+        key,
+        new TextEncoder().encode(input)
+      );
       return `${input}.${base64UrlEncode(new Uint8Array(signature))}`;
     };
     const request = (headers: Record<string, string>) =>
@@ -95,7 +103,12 @@ describe('Worker API & Cloudflare Access integration', () => {
     expect((await request({ Cookie: `other=1; CF_Authorization=${jwt}` })).status).toBe(200);
 
     const attacker = await crypto.subtle.generateKey(
-      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
       true,
       ['sign', 'verify']
     );
@@ -125,8 +138,11 @@ describe('Worker API & Cloudflare Access integration', () => {
     const app = createApp({ now: () => FIXED_NOW });
     const res = await app.request('/api/snapshot', {}, makeEnv(db));
     const { data } = SnapshotPayloadSchema.parse(await res.json());
-    expect(data.products.map(p => p.gtin).sort()).toEqual([
-      '3017620422003', '4008452027589', '4008452044241', '4335619081925',
+    expect(data.products.map((p) => p.gtin).sort()).toEqual([
+      '3017620422003',
+      '4008452027589',
+      '4008452044241',
+      '4335619081925',
     ]);
     expect(data.events).toHaveLength(0);
     expect(data.evidence).toHaveLength(5);
@@ -165,8 +181,8 @@ describe('Worker API & Cloudflare Access integration', () => {
       '2000000000077': 'unknown', // A07 2 ovals
       '2000000000107': 'concern', // A10 environmental ruling
       '2000000000114': 'concern', // A11 labor ruling (before exclusion)
-      '2000000000121': 'clear',   // A12 fully checked
-      '2000000000138': 'stale',   // A13 expired May 2026
+      '2000000000121': 'clear', // A12 fully checked
+      '2000000000138': 'stale', // A13 expired May 2026
     };
 
     for (const [gtin, expectedStatus] of Object.entries(expectedStatuses)) {
@@ -232,7 +248,11 @@ describe('Worker API & Cloudflare Access integration', () => {
     };
     const first = await app.request(
       '/api/scans',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scanReq) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(scanReq),
+      },
       env
     );
     expect(first.status).toBe(200);
@@ -245,7 +265,11 @@ describe('Worker API & Cloudflare Access integration', () => {
     // Duplicate POST with same scan ID (e.g. after dropped response / A03)
     const duplicate = await app.request(
       '/api/scans',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scanReq) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(scanReq),
+      },
       env
     );
     expect(duplicate.status).toBe(200);
@@ -346,22 +370,38 @@ function setupCatalog(status = 404) {
     fetchFn: async () => {
       calls++;
       if (responseStatus !== 200) return new Response('', { status: responseStatus });
-      return Response.json({ status: 'success', product: {
-        product_name: 'Version ' + calls, last_modified_t: 1700000000,
-        emb_codes: calls === 1 ? 'DE SN-008 EG' : 'DE BY-103 EG',
-      } });
+      return Response.json({
+        status: 'success',
+        product: {
+          product_name: 'Version ' + calls,
+          last_modified_t: 1700000000,
+          emb_codes: calls === 1 ? 'DE SN-008 EG' : 'DE BY-103 EG',
+        },
+      });
     },
   });
-  const get = (path: string) => app.request(path, {}, env);
+  const get = (reqPath: string) => app.request(reqPath, {}, env);
   const post = (id: string, gtin = '4008452027596', rawMark: string | null = null) =>
-    app.request('/api/scans', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, gtin, rawMark, scannedAt: FIXED_NOW.toISOString() }),
-    }, env);
+    app.request(
+      '/api/scans',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, gtin, rawMark, scannedAt: FIXED_NOW.toISOString() }),
+      },
+      env
+    );
   return {
-    db, get, post, calls: () => calls,
-    setTime: (iso: string) => { current = new Date(iso); },
-    setStatus: (value: number) => { responseStatus = value; },
+    db,
+    get,
+    post,
+    calls: () => calls,
+    setTime: (iso: string) => {
+      current = new Date(iso);
+    },
+    setStatus: (value: number) => {
+      responseStatus = value;
+    },
   };
 }
 
@@ -370,45 +410,62 @@ describe('Catalog freshness and durable scan claims', () => {
     const api = setupCatalog(200);
     expect((await api.post('first-job')).status).toBe(200);
     const id = 'ev-off-4008452027596';
-    await api.db.prepare('UPDATE evidence SET retracted_at = ? WHERE id = ?').bind(FIXED_NOW.toISOString(), id).run();
+    await api.db
+      .prepare('UPDATE evidence SET retracted_at = ? WHERE id = ?')
+      .bind(FIXED_NOW.toISOString(), id)
+      .run();
     api.setTime('2027-02-01T12:00:00Z');
     expect((await api.post('second-job')).status).toBe(200);
     expect(api.calls()).toBe(2);
-    expect(await api.db.prepare('SELECT retracted_at FROM evidence WHERE id = ?').bind(id).first('retracted_at'))
-      .toBe(FIXED_NOW.toISOString());
+    expect(
+      await api.db
+        .prepare('SELECT retracted_at FROM evidence WHERE id = ?')
+        .bind(id)
+        .first('retracted_at')
+    ).toBe(FIXED_NOW.toISOString());
   });
 
-  it.each([200, 404])('reuses OFF %i for one month across jobs and manual observations', async status => {
-    const api = setupCatalog(status);
-    api.setTime('2027-01-31T12:00:00Z');
-    expect((await api.post('first-job')).status).toBe(200);
-    api.setTime('2027-02-28T11:59:59Z');
-    expect((await api.post('second-job', undefined, 'DE BY-103 EG')).status).toBe(200);
-    expect(api.calls()).toBe(1);
-    api.setTime('2027-02-28T12:00:00Z');
-    const fresh = await (await api.post('third-job')).json() as ScanJobResponse;
-    expect(api.calls()).toBe(2);
-    if (status === 200) {
-      expect(fresh.product?.name).toBe('Version 2');
-      const lookup = await (await api.get('/api/lookup?gtin=4008452027596')).json() as LookupResponse;
-      expect(lookup.evidence).toContainEqual(expect.objectContaining({ id: 'ev-off-4008452027596', retractedAt: null }));
-      expect(lookup.observations.map(o => o.readMethod).sort()).toEqual(['manual_mark', 'off_candidate']);
-      expect(lookup.observations.every(o => o.normalizedMark === 'DE BY-103 EG')).toBe(true);
-    } else {
-      expect(fresh.catalogLookupStatus).toBe('off_not_found');
+  it.each([200, 404])(
+    'reuses OFF %i for one month across jobs and manual observations',
+    async (status) => {
+      const api = setupCatalog(status);
+      api.setTime('2027-01-31T12:00:00Z');
+      expect((await api.post('first-job')).status).toBe(200);
+      api.setTime('2027-02-28T11:59:59Z');
+      expect((await api.post('second-job', undefined, 'DE BY-103 EG')).status).toBe(200);
+      expect(api.calls()).toBe(1);
+      api.setTime('2027-02-28T12:00:00Z');
+      const fresh = (await (await api.post('third-job')).json()) as ScanJobResponse;
+      expect(api.calls()).toBe(2);
+      if (status === 200) {
+        expect(fresh.product?.name).toBe('Version 2');
+        const lookup = (await (
+          await api.get('/api/lookup?gtin=4008452027596')
+        ).json()) as LookupResponse;
+        expect(lookup.evidence).toContainEqual(
+          expect.objectContaining({ id: 'ev-off-4008452027596', retractedAt: null })
+        );
+        expect(lookup.observations.map((o) => o.readMethod).sort()).toEqual([
+          'manual_mark',
+          'off_candidate',
+        ]);
+        expect(lookup.observations.every((o) => o.normalizedMark === 'DE BY-103 EG')).toBe(true);
+      } else {
+        expect(fresh.catalogLookupStatus).toBe('off_not_found');
+      }
     }
-  });
+  );
 
   it('claims a new ID and a queued ID only once even under concurrent submission', async () => {
     const api = setupCatalog(503);
     const submitTwice = () => Promise.all([api.post('same-uuid'), api.post('same-uuid')]);
     const first = await submitTwice();
-    expect(first.map(r => r.status)).toEqual([202, 202]);
+    expect(first.map((r) => r.status)).toEqual([202, 202]);
     expect(api.calls()).toBe(1);
     api.setTime('2026-12-20T10:01:01Z');
     api.setStatus(404);
     const retried = await submitTwice();
-    expect(retried.some(r => r.status === 200)).toBe(true);
+    expect(retried.some((r) => r.status === 200)).toBe(true);
     expect(api.calls()).toBe(2);
     expect((await api.post('same-uuid', '2000000000107')).status).toBe(409);
   });
@@ -446,8 +503,8 @@ describe('Catalog freshness and durable scan claims', () => {
   it('returns the OFF evidence for every real sample including products without an oval', async () => {
     const api = setupCatalog();
     for (const gtin of ['3017620422003', '4335619081925', '4008452027589', '4008452044241']) {
-      const result = await (await api.get('/api/lookup?gtin=' + gtin)).json() as LookupResponse;
-      expect(result.evidence.some(e => e.datasetId === gtin)).toBe(true);
+      const result = (await (await api.get('/api/lookup?gtin=' + gtin)).json()) as LookupResponse;
+      expect(result.evidence.some((e) => e.datasetId === gtin)).toBe(true);
     }
   });
 
@@ -481,15 +538,21 @@ it('migrates existing catalog products without using the upstream modification d
   await db.exec(`INSERT INTO scan_jobs(id, gtin, scanned_at, status, catalog_lookup_status, created_at, updated_at)
     VALUES ('old-miss', '4006381333931', '2026-03-31', 'completed', 'off_not_found', '2026-03-31', '2026-03-31')`);
   await db.exec(readFileSync(CATALOG_PATH, 'utf8'));
-  expect(await db.prepare('SELECT next_check_at FROM catalog_checks WHERE found = 0').first('next_check_at'))
-    .toBe('2026-04-30T00:00:00.000Z');
-  expect(await db.prepare('SELECT next_check_at FROM catalog_checks WHERE found = 1').first('next_check_at'))
-    .toBe('2028-02-29T12:00:00.000Z');
+  expect(
+    await db
+      .prepare('SELECT next_check_at FROM catalog_checks WHERE found = 0')
+      .first('next_check_at')
+  ).toBe('2026-04-30T00:00:00.000Z');
+  expect(
+    await db
+      .prepare('SELECT next_check_at FROM catalog_checks WHERE found = 1')
+      .first('next_check_at')
+  ).toBe('2028-02-29T12:00:00.000Z');
 });
 
 it('invokes Open Food Facts fetch without binding this to the client instance (Cloudflare Workers compatibility)', async () => {
   const db = createTestD1([MIGRATION_PATH, CATALOG_PATH]);
-  const strictFetch = (async function (this: unknown, input: RequestInfo | URL) {
+  const strictFetch = async function (this: unknown, input: RequestInfo | URL) {
     if (this !== undefined && this !== globalThis) {
       throw new TypeError('Illegal invocation: function called with incorrect this reference');
     }
@@ -504,7 +567,7 @@ it('invokes Open Food Facts fetch without binding this to the client instance (C
         last_modified_t: 1792591789,
       },
     });
-  }) as typeof fetch;
+  } as typeof fetch;
 
   const app = createApp({ fetchFn: strictFetch, now: () => FIXED_NOW });
   const res = await app.request(
