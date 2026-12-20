@@ -1,6 +1,12 @@
+import type { Actor } from './schemas.js';
+
+export type HealthMarkFormatKind = 'de_state' | 'de_legacy_category' | 'eu_other';
+
 export interface ParsedHealthMark {
   raw: string;
   normalized: string;
+  matchKey: string;
+  formatKind: HealthMarkFormatKind;
   countryCode: string;
   regionCode: string | null;
   establishmentCode: string;
@@ -30,6 +36,21 @@ const GERMAN_STATE_CODES = new Set([
   'TH',
 ]);
 
+// Legacy pre-2006 German category prefixes (Fleisch, Geflügel, Milch, Fisch, Ei, etc.)
+const GERMAN_LEGACY_CATEGORIES = new Set([
+  'EV',
+  'EZ',
+  'EM',
+  'EP',
+  'EF',
+  'ES',
+  'EFP',
+  'EZG',
+  'EUZ',
+  'EU',
+  'EWG',
+]);
+
 // Known EU / EEA / CH / UK country codes for animal-origin oval health marks
 const EU_OVAL_COUNTRY_CODES = new Set([
   'AT', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'EL', 'ES',
@@ -37,13 +58,13 @@ const EU_OVAL_COUNTRY_CODES = new Set([
   'LV', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK', 'UK',
 ]);
 
-// Recognized EU/national suffixes inside oval health marks
+// Recognized EU/national suffixes inside oval health marks (including EU under Reg. (EU) 2024/1141 and legacy EWG)
 const VALID_SUFFIXES = new Set([
   'EG', 'EC', 'EU', 'CE', 'EK', 'EF', 'EO', 'EY', 'ES', 'EZ', 'EB', 'WE', 'EWG', 'EV', 'EM',
 ]);
 
-// Known non-health-mark prefixes (e.g. forestry seals, French EMB packaging codes)
-const IGNORED_PREFIXES = /^(?:FSC|PEFC|EMB|PACK|LOT|MHD|EAN|GTIN|ISO)\b/i;
+// Known non-health-mark prefixes (e.g. forestry seals, French EMB packaging codes, lot/expiry)
+const IGNORED_PREFIXES = /^(?:FSC|PEFC|EMB|PACK|LOT|MHD|EAN|GTIN|ISO|CHARG|L\d)\b/i;
 
 /**
  * Parses a single EU/German oval health mark (Identitäts-/Genusstauglichkeitskennzeichen).
@@ -71,17 +92,10 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
     .trim();
 
   // Pattern 1: German oval marks
-  // Examples:
-  //   DE BY-103 EG
-  //   DE BY 103 EG
-  //   DE-BY-103-EG
-  //   DE BY-00718 EG
-  //   DE NI 10123 EV
-  //   DE EZ 916 EG (old German category prefix EZ/EV/EF/EM/EP/EU/ES + digits)
-  //   DE BY 12345 (without suffix when user enters shorthand)
+  // Supports both current Bundesland marks (DE BY-103 EG / EU) and legacy category marks (DE EFP-12 EG / DE EZ-0916 EWG).
   // Prefer a separate suffix in DE-BY-103-EG over consuming -EG as part of the number.
   const deMatch = cleaned.match(
-    /^DE[\s-]+([A-Z]{2})[\s-]+([A-Z0-9]{1,8}(?:-[A-Z0-9]{1,4})??)(?:[\s-]+([A-Z]{2,3}))?$/
+    /^DE[\s-]+([A-Z]{2,3})[\s-]+([A-Z0-9]{1,8}(?:-[A-Z0-9]{1,4})??)(?:[\s-]+([A-Z]{2,3}))?$/
   );
 
   if (deMatch) {
@@ -89,9 +103,8 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
     const numberPart = deMatch[2]!;
     const suffixPart = deMatch[3] ?? null;
 
-    // Second token can be a Bundesland code (BY, SN, NW...) or legacy German category prefix (EV, EZ, EM, EP, EF, ES, EWG)
     const isState = GERMAN_STATE_CODES.has(secondToken);
-    const isLegacyDeCategory = new Set(['EV', 'EZ', 'EM', 'EP', 'EF', 'ES', 'EFP', 'EU']).has(secondToken);
+    const isLegacyDeCategory = !isState && GERMAN_LEGACY_CATEGORIES.has(secondToken);
 
     if (!isState && !isLegacyDeCategory) {
       return {
@@ -117,18 +130,21 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
       };
     }
 
+    const establishmentCode = `${secondToken}-${numberPart}`;
     const normalized = suffixPart
-      ? `DE ${secondToken}-${numberPart} ${suffixPart}`
-      : `DE ${secondToken}-${numberPart}`;
+      ? `DE ${establishmentCode} ${suffixPart}`
+      : `DE ${establishmentCode}`;
 
     return {
       ok: true,
       mark: {
         raw,
         normalized,
+        matchKey: `DE:${establishmentCode}`,
+        formatKind: isState ? 'de_state' : 'de_legacy_category',
         countryCode: 'DE',
         regionCode: isState ? secondToken : null,
-        establishmentCode: `${secondToken}-${numberPart}`,
+        establishmentCode,
         suffix: suffixPart,
       },
     };
@@ -161,7 +177,6 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
       };
     }
 
-    // For non-DE marks, require either a recognized EU suffix or standard dot/digit code
     const normalizedBody = body.replace(/\s+/g, '-');
     const normalized = suffixPart
       ? `${countryCode} ${normalizedBody} ${suffixPart}`
@@ -172,6 +187,8 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
       mark: {
         raw,
         normalized,
+        matchKey: `${countryCode}:${normalizedBody}`,
+        formatKind: countryCode === 'DE' ? 'de_legacy_category' : 'eu_other',
         countryCode,
         regionCode: null,
         establishmentCode: normalizedBody,
@@ -221,4 +238,46 @@ export function extractHealthMarks(text: string | null | undefined): {
   }
 
   return { valid, ignored };
+}
+
+/**
+ * Matches a parsed health mark against actors using canonical matchKey (country + exact establishment code).
+ * - Matches EG / EU / EWG suffix transitions for the exact same approval number (e.g. DE BY-103 EU === DE BY-103 EG).
+ * - Strictly preserves leading zeros (DE SN-016 !== DE SN-16) and country codes.
+ * - Keeps legacy numbers separate from current numbers unless an actor explicitly documents `health_mark_legacy`.
+ */
+export function findActorsForHealthMark(
+  actors: Actor[],
+  mark: ParsedHealthMark | string
+): Actor[] {
+  const parsed = typeof mark === 'string' ? parseHealthMark(mark) : { ok: true as const, mark };
+  if (!parsed.ok) return [];
+  const targetKey = parsed.mark.matchKey;
+
+  const matched: Actor[] = [];
+  for (const actor of actors) {
+    const rawValues = [
+      actor.externalIds.health_mark,
+      actor.externalIds.health_mark_legacy,
+    ].filter((v): v is string => Boolean(v && v.trim()));
+
+    let isMatch = false;
+    for (const rawVal of rawValues) {
+      const tokens = rawVal.split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
+      for (const token of tokens) {
+        const actorMark = parseHealthMark(token);
+        if (actorMark.ok && actorMark.mark.matchKey === targetKey) {
+          isMatch = true;
+          break;
+        }
+      }
+      if (isMatch) break;
+    }
+
+    if (isMatch) {
+      matched.push(actor);
+    }
+  }
+
+  return matched;
 }

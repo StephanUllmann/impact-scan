@@ -93,6 +93,43 @@ describe('parseHealthMark & extractHealthMarks (Phase 0 samples)', () => {
     if (fr.ok) {
       expect(fr.mark.countryCode).toBe('FR');
       expect(fr.mark.normalized).toBe('FR 53.054.001 CE');
+      expect(fr.mark.formatKind).toBe('eu_other');
+    }
+  });
+
+  it('parses old German legacy category marks (EZ, EV, EFP, EZG, EWG) and new EU suffix marks', () => {
+    const legacy3 = parseHealthMark('DE\nEFP 12\nEG');
+    expect(legacy3.ok).toBe(true);
+    if (legacy3.ok) {
+      expect(legacy3.mark.normalized).toBe('DE EFP-12 EG');
+      expect(legacy3.mark.establishmentCode).toBe('EFP-12');
+      expect(legacy3.mark.formatKind).toBe('de_legacy_category');
+      expect(legacy3.mark.regionCode).toBeNull();
+    }
+
+    const legacyEwg = parseHealthMark('DE EZ 0916 EWG');
+    expect(legacyEwg.ok).toBe(true);
+    if (legacyEwg.ok) {
+      expect(legacyEwg.mark.normalized).toBe('DE EZ-0916 EWG');
+      expect(legacyEwg.mark.establishmentCode).toBe('EZ-0916');
+      expect(legacyEwg.mark.suffix).toBe('EWG');
+      expect(legacyEwg.mark.formatKind).toBe('de_legacy_category');
+    }
+
+    const newEu = parseHealthMark('DE\nBY 103\nEU');
+    expect(newEu.ok).toBe(true);
+    if (newEu.ok) {
+      expect(newEu.mark.normalized).toBe('DE BY-103 EU');
+      expect(newEu.mark.establishmentCode).toBe('BY-103');
+      expect(newEu.mark.suffix).toBe('EU');
+      expect(newEu.mark.formatKind).toBe('de_state');
+      expect(newEu.mark.matchKey).toBe('DE:BY-103');
+    }
+
+    const oldEg = parseHealthMark('DE BY-103 EG');
+    expect(oldEg.ok).toBe(true);
+    if (oldEg.ok && newEu.ok) {
+      expect(oldEg.mark.matchKey).toBe(newEu.mark.matchKey);
     }
   });
 });
