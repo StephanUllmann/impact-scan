@@ -284,19 +284,14 @@ export function ScannerView({
       stopCamera();
     };
 
-    const handlePageShow = () => {
-      if (document.visibilityState === 'visible' && !activeStream) {
-        void startCamera();
-      }
-    };
-
     restartCameraRef.current = () => {
       void startCamera();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('pageshow', handlePageShow);
+    // No pageshow restart: visibilitychange already fires on bfcache restore, and a second
+    // start would race the in-flight getUserMedia from mount.
 
     void startCamera();
 
@@ -305,7 +300,6 @@ export function ScannerView({
       restartCameraRef.current = null;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('pageshow', handlePageShow);
       stopCamera();
     };
   }, [paused]);

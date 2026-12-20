@@ -57,6 +57,11 @@ function setVisibilityState(state: DocumentVisibilityState) {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
+// The manual-entry button is also shown while starting, so check the scan frame instead.
+function expectCameraActive() {
+  expect(document.querySelector('.camera-frame')).not.toBeNull();
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -146,7 +151,7 @@ describe('ScannerView camera lifecycle and PWA/browser handoff', () => {
 
     await waitFor(() => {
       expect(getUserMedia).toHaveBeenCalledTimes(1);
-      expect(screen.getByRole('button', { name: /Nummer eingeben/i })).toBeTruthy();
+      expectCameraActive();
     });
 
     // Switch away (e.g. from Ecosia tab to installed PWA): camera lock must be released
@@ -164,7 +169,7 @@ describe('ScannerView camera lifecycle and PWA/browser handoff', () => {
 
     await waitFor(() => {
       expect(getUserMedia).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole('button', { name: /Nummer eingeben/i })).toBeTruthy();
+      expectCameraActive();
     });
     expect(second.track.stop).not.toHaveBeenCalled();
   });
@@ -208,7 +213,7 @@ describe('ScannerView camera lifecycle and PWA/browser handoff', () => {
     await waitFor(() => {
       expect(getUserMedia).toHaveBeenCalledTimes(2);
       expect(playSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole('button', { name: /Nummer eingeben/i })).toBeTruthy();
+      expectCameraActive();
     });
   });
 
@@ -277,7 +282,7 @@ describe('ScannerView camera lifecycle and PWA/browser handoff', () => {
     await waitFor(
       () => {
         expect(getUserMedia).toHaveBeenCalledTimes(2);
-        expect(screen.getByRole('button', { name: /Nummer eingeben/i })).toBeTruthy();
+        expectCameraActive();
       },
       { timeout: 2500 }
     );
@@ -309,7 +314,7 @@ describe('ScannerView camera lifecycle and PWA/browser handoff', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Nummer eingeben/i })).toBeTruthy();
+      expectCameraActive();
     });
 
     act(() => {
@@ -321,7 +326,34 @@ describe('ScannerView camera lifecycle and PWA/browser handoff', () => {
 
     await waitFor(() => {
       expect(getUserMedia).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole('button', { name: /Nummer eingeben/i })).toBeTruthy();
+      expectCameraActive();
     });
+  });
+
+  it('starts the camera only once when pageshow fires during the initial start', async () => {
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>(() => {}));
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+
+    render(
+      <ScannerView
+        latestScan={null}
+        topics={[]}
+        activeCriteria={[]}
+        onScanGtin={vi.fn(async () => {})}
+        onOpenDetail={vi.fn()}
+      />
+    );
+
+    act(() => {
+      window.dispatchEvent(new Event('pageshow'));
+    });
+
+    await waitFor(() => {
+      expect(getUserMedia).toHaveBeenCalled();
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 });
