@@ -20,6 +20,7 @@ import { registerObservationRoutes } from './routes/observations.js';
 import { registerOcrRoutes } from './routes/ocr.js';
 import { registerResearchRoutes } from './routes/research.js';
 import { OpenFoodFactsClient } from './services/openFoodFacts.js';
+import { ProductResearchService } from './services/productResearch.js';
 import type { Env, WorkerDeps } from './types.js';
 
 export function createApp(deps: WorkerDeps = {}) {
@@ -195,6 +196,9 @@ export function createApp(deps: WorkerDeps = {}) {
       ? 'local_hit'
       : 'skipped';
 
+    let offBrandOwner: string | null = null;
+    let offStores: string | null = null;
+
     const state = catalogState(data, gtinCheck.gtin, product, nowDate.getTime());
     if (state === 'miss') catalogLookupStatus = 'off_not_found';
     if (state === 'due') {
@@ -215,6 +219,8 @@ export function createApp(deps: WorkerDeps = {}) {
 
       if (offRes.status === 'found') {
         catalogLookupStatus = 'off_hit';
+        offBrandOwner = offRes.brandOwner;
+        offStores = offRes.stores;
         await repo.saveOpenFoodFactsProduct({
           gtin: offRes.gtin,
           name: offRes.name,
@@ -263,6 +269,34 @@ export function createApp(deps: WorkerDeps = {}) {
           nowIso,
         });
         return c.json(deferredResponse, 202);
+      }
+    }
+
+    // Automatic Way A + Way B company research when product has brand data and no linked actor yet
+    if (product && (product.brandText || offBrandOwner || offStores)) {
+      const hasLinkedActor = data.productActorLinks.some(
+        (l) => l.productId === product!.id && l.evidenceStatus !== 'revoked'
+      );
+      if (!hasLinkedActor) {
+        try {
+          const researchService = new ProductResearchService(c.env, deps);
+          const researchOutcome = await researchService.researchProduct({
+            product,
+            brandOwnerHint: offBrandOwner,
+            storesHint: offStores,
+            scanId: req.id,
+          });
+          if (
+            researchOutcome.ran &&
+            (researchOutcome.status === 'completed' || researchOutcome.status === 'reused') &&
+            researchOutcome.actorId
+          ) {
+            data = await repo.loadFullSnapshotData();
+            product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? product;
+          }
+        } catch {
+          // Never fail a scan when optional open-data / Gemini research encounters an error
+        }
       }
     }
 
