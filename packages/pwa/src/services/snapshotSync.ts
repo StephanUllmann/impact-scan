@@ -11,8 +11,12 @@ import {
   type SnapshotPayload,
 } from '@impact-scan/shared';
 import {
-  getActiveSnapshot, getRuleProfile, installVerifiedSnapshot, listLocalDecisions,
-  listScanHistory, updateScanEntry,
+  getActiveSnapshot,
+  getRuleProfile,
+  installVerifiedSnapshot,
+  listLocalDecisions,
+  listScanHistory,
+  updateScanEntry,
 } from '../storage/db.js';
 import type { ImpactScanApiClient } from './api.js';
 
@@ -27,11 +31,19 @@ function buildCurrentPackFromMark(rawMark: string | null): CurrentPackContext | 
 }
 
 export function localResult(
-  snapshot: SnapshotPayload, gtin: string, rawMark: string | null, evaluationDate: string,
-  ruleProfile: RuleProfile, personalDecisions: PersonalDecision[]
+  snapshot: SnapshotPayload,
+  gtin: string,
+  rawMark: string | null,
+  evaluationDate: string,
+  ruleProfile: RuleProfile,
+  personalDecisions: PersonalDecision[]
 ) {
   const evaluation = evaluateProduct({
-    gtin, data: snapshot.data, ruleProfile, personalDecisions, evaluationDate,
+    gtin,
+    data: snapshot.data,
+    ruleProfile,
+    personalDecisions,
+    evaluationDate,
     currentPack: buildCurrentPackFromMark(rawMark),
   });
   const evidence = collectEvidence(snapshot.data.evidence, evaluation.evidenceIds);
@@ -41,19 +53,26 @@ export function localResult(
 // Before the first snapshot, a server answer can use a different profile. Do not
 // present that verdict as a local evaluation while waiting for the source data.
 export function provisionalEvaluation(
-  evaluation: EvaluationResult | null, profile: RuleProfile, decisions: PersonalDecision[]
+  evaluation: EvaluationResult | null,
+  profile: RuleProfile,
+  decisions: PersonalDecision[]
 ): EvaluationResult | null {
   if (!evaluation) return null;
   const { gtin, checkedScope, automaticStatus } = evaluation;
-  const hasServerExclusionHit = evaluation.hits.some(h => h.ruleId.startsWith('exclusion:'));
-  const compatible = evaluation.ruleVersion === profile.ruleVersion &&
+  const hasServerExclusionHit = evaluation.hits.some((h) => h.ruleId.startsWith('exclusion:'));
+  const compatible =
+    evaluation.ruleVersion === profile.ruleVersion &&
     profile.violationLookbackMonths === DEFAULT_RULE_PROFILE.violationLookbackMonths &&
     checkedScope.length === profile.activeCriteria.length &&
-    profile.activeCriteria.every(c => checkedScope.includes(c)) &&
+    profile.activeCriteria.every((c) => checkedScope.includes(c)) &&
     JSON.stringify(profile.topics) === JSON.stringify(DEFAULT_RULE_PROFILE.topics) &&
-    !hasServerExclusionHit && (automaticStatus !== 'avoid' || evaluation.hits.length > 0) &&
-    !profile.excludedActorIds.length && !profile.donationExclusions.length &&
-    !decisions.some(d => d.decisionKind === 'exclusion_actor' || d.decisionKind === 'exclusion_donation');
+    !hasServerExclusionHit &&
+    (automaticStatus !== 'avoid' || evaluation.hits.length > 0) &&
+    !profile.excludedActorIds.length &&
+    !profile.donationExclusions.length &&
+    !decisions.some(
+      (d) => d.decisionKind === 'exclusion_actor' || d.decisionKind === 'exclusion_donation'
+    );
   if (compatible) return { ...evaluation, ...personalStatus(gtin, automaticStatus, decisions) };
   const reason = 'Lokale Regeln werden nach dem nächsten Datenabgleich ausgewertet.';
   return {
@@ -61,8 +80,11 @@ export function provisionalEvaluation(
     automaticStatus: 'unknown',
     ...personalStatus(gtin, 'unknown', decisions),
     primaryReason: reason,
-    checkedScope: [], hits: [], gaps: Array.from(new Set([reason, ...evaluation.gaps])),
-    staleLastCheckedAt: null, stalePriorStatus: null,
+    checkedScope: [],
+    hits: [],
+    gaps: Array.from(new Set([reason, ...evaluation.gaps])),
+    staleLastCheckedAt: null,
+    stalePriorStatus: null,
   };
 }
 
@@ -91,9 +113,7 @@ export async function syncSnapshotFromServer(
  * Re-evaluates all completed/local history entries locally against the active snapshot,
  * active rule profile, and personal decisions (A11, A12, A17).
  */
-export async function reevaluateHistoryLocally(
-  now: () => Date = () => new Date()
-): Promise<void> {
+export async function reevaluateHistoryLocally(now: () => Date = () => new Date()): Promise<void> {
   const [snapshot, ruleProfile, decisions, history] = await Promise.all([
     getActiveSnapshot(),
     getRuleProfile(),
@@ -104,23 +124,26 @@ export async function reevaluateHistoryLocally(
   const evalDate = now().toISOString();
 
   for (const item of history) {
-    if (
-      item.syncState !== 'local_resolved' &&
-      item.syncState !== 'synced'
-    ) {
+    if (item.syncState !== 'local_resolved' && item.syncState !== 'synced') {
       continue;
     }
     if (!snapshot) {
       const evaluation = provisionalEvaluation(item.evaluation, ruleProfile, decisions);
-      await updateScanEntry(item.id, current => current.rawMark === item.rawMark ? { ...current, evaluation } : current);
+      await updateScanEntry(item.id, (current) =>
+        current.rawMark === item.rawMark ? { ...current, evaluation } : current
+      );
       continue;
     }
-    const product = snapshot.data.products.find(p => p.gtin === item.gtin);
+    const product = snapshot.data.products.find((p) => p.gtin === item.gtin);
     const result = localResult(snapshot, item.gtin, item.rawMark, evalDate, ruleProfile, decisions);
-    await updateScanEntry(item.id, current => current.rawMark === item.rawMark ? {
-      ...current,
-      productName: product?.name ?? item.productName,
-      ...result,
-    } : current);
+    await updateScanEntry(item.id, (current) =>
+      current.rawMark === item.rawMark
+        ? {
+            ...current,
+            productName: product?.name ?? item.productName,
+            ...result,
+          }
+        : current
+    );
   }
 }

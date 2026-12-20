@@ -13,13 +13,22 @@ it('blocks submission while recropping and ignores an older preview that finishe
   vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() });
   vi.spyOn(crop, 'loadImageFile').mockResolvedValue(new Image());
   const image = (width: number): crop.CroppedImageResult => ({
-    blob: new Blob([String(width)]), width, height: 50, bytes: 42, mimeType: 'image/jpeg',
+    blob: new Blob([String(width)]),
+    width,
+    height: 50,
+    bytes: 42,
+    mimeType: 'image/jpeg',
   });
   const latest = image(300);
   let resolveOld!: (value: crop.CroppedImageResult) => void;
-  const old = new Promise<crop.CroppedImageResult>(resolve => { resolveOld = resolve; });
-  const encode = vi.spyOn(crop, 'cropAndCompressImage')
-    .mockResolvedValueOnce(image(100)).mockReturnValueOnce(old).mockResolvedValueOnce(latest);
+  const old = new Promise<crop.CroppedImageResult>((resolve) => {
+    resolveOld = resolve;
+  });
+  const encode = vi
+    .spyOn(crop, 'cropAndCompressImage')
+    .mockResolvedValueOnce(image(100))
+    .mockReturnValueOnce(old)
+    .mockResolvedValueOnce(latest);
   const send = vi.fn<(blob: Blob) => Promise<void>>().mockResolvedValue(undefined);
   render(<LabelPhotoCapture onSubmitPhoto={send} />);
   fireEvent.change(screen.getByLabelText(/Etikett fotografieren/), {

@@ -153,7 +153,8 @@ export class VertexOcrClient {
     options: { mode?: 'ui' | 'background' } = {}
   ): Promise<VertexOcrResult> {
     const startMs = this.now().getTime();
-    const timeoutMs = options.mode === 'background' ? this.config.bgTimeoutMs : this.config.uiTimeoutMs;
+    const timeoutMs =
+      options.mode === 'background' ? this.config.bgTimeoutMs : this.config.uiTimeoutMs;
 
     let accessToken: string;
     try {

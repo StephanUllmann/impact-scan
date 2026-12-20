@@ -16,10 +16,13 @@ export function nextResearchAt(checkedAt: string): string {
 }
 
 export function catalogState(
-  data: SnapshotData, gtin: string, product: Product | null, now: number
+  data: SnapshotData,
+  gtin: string,
+  product: Product | null,
+  now: number
 ): 'hit' | 'miss' | 'due' {
   if (product && product.source !== 'open_food_facts') return 'hit';
-  const check = data.catalogChecks?.find(c => c.gtin === gtin);
+  const check = data.catalogChecks?.find((c) => c.gtin === gtin);
   if (!check || Date.parse(check.nextCheckAt) <= now) return 'due';
   if (!check.found) return 'miss';
   return product ? 'hit' : 'due';

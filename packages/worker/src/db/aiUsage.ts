@@ -205,12 +205,10 @@ export class AiUsageRepository {
     const quotaMap = new Map((quotaRows.results ?? []).map((r) => [r.feature, r]));
     const matchMap = new Map((matchRows.results ?? []).map((r) => [r.feature, r.matched]));
 
-    const features: AiUsageFeatureSummary[] = (
-      [
-        { feature: 'ocr' as const, limit: params.ocrDailyLimit },
-        { feature: 'document_extraction' as const, limit: params.docDailyLimit },
-      ]
-    ).map(({ feature, limit }) => {
+    const features: AiUsageFeatureSummary[] = [
+      { feature: 'ocr' as const, limit: params.ocrDailyLimit },
+      { feature: 'document_extraction' as const, limit: params.docDailyLimit },
+    ].map(({ feature, limit }) => {
       const q = quotaMap.get(feature);
       const successfulAssignments = matchMap.get(feature) ?? 0;
       const estimatedCostMicroUsd = q?.estimated_cost_microusd ?? 0;

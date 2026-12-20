@@ -53,11 +53,7 @@ export const OcrMatchedActorSchema = z.object({
 });
 export type OcrMatchedActor = z.infer<typeof OcrMatchedActorSchema>;
 
-export const HealthMarkFormatKindSchema = z.enum([
-  'de_state',
-  'de_legacy_category',
-  'eu_other',
-]);
+export const HealthMarkFormatKindSchema = z.enum(['de_state', 'de_legacy_category', 'eu_other']);
 
 export const OcrMarkCandidateSchema = z.object({
   rawText: z.string(),
@@ -348,7 +344,10 @@ export function evaluateOcrResult(
     primaryReading.matchedActors.length > 1;
 
   if (isUncertain) {
-    const labels = candidates.slice(0, 3).map((c) => c.normalizedMark).join(' oder ');
+    const labels = candidates
+      .slice(0, 3)
+      .map((c) => c.normalizedMark)
+      .join(' oder ');
     const summaryMessage = issues.includes('multiple_ovals')
       ? `Mehrere Kennzeichen erkannt (${labels}) – bitte passendes Oval für diese Packung auswählen.`
       : candidates.length > 1

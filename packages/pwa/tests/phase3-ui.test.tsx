@@ -111,9 +111,19 @@ const SAMPLE_SNAPSHOT: SnapshotPayload = {
       },
     ],
     statementEvidence: [
-      { statementType: 'product_actor_link', statementId: 'pal1', evidenceId: 'ev1', stance: 'supports' },
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal1',
+        evidenceId: 'ev1',
+        stance: 'supports',
+      },
       { statementType: 'event', statementId: 'ev-prtr-1', evidenceId: 'ev2', stance: 'supports' },
-      { statementType: 'check_record', statementId: 'chk-env', evidenceId: 'ev2', stance: 'supports' },
+      {
+        statementType: 'check_record',
+        statementId: 'chk-env',
+        evidenceId: 'ev2',
+        stance: 'supports',
+      },
     ],
     checkRecords: [
       {
@@ -223,56 +233,61 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
     ['2026-12-20', 36, 'Abgedeckt'],
     ['2026-12-15', 36, 'Teilweise'],
     ['2026-12-20', 60, 'Teilweise'],
-  ] as const)('shows coverage for check on %s and %i months alongside neutral PRTR', (day, months, status) => {
-    const data = structuredClone(SAMPLE_SNAPSHOT.data);
-    data.checkRecords[0]!.checkedAt = day + 'T00:00:00Z';
-    const ruleProfile = { ...DEFAULT_RULE_PROFILE, violationLookbackMonths: months };
-    const evaluation = evaluateProduct({
-      gtin: '4008452027589',
-      data, ruleProfile,
-      evaluationDate: '2026-12-20T12:00:00Z',
-    });
+  ] as const)(
+    'shows coverage for check on %s and %i months alongside neutral PRTR',
+    (day, months, status) => {
+      const data = structuredClone(SAMPLE_SNAPSHOT.data);
+      data.checkRecords[0]!.checkedAt = day + 'T00:00:00Z';
+      const ruleProfile = { ...DEFAULT_RULE_PROFILE, violationLookbackMonths: months };
+      const evaluation = evaluateProduct({
+        gtin: '4008452027589',
+        data,
+        ruleProfile,
+        evaluationDate: '2026-12-20T12:00:00Z',
+      });
 
-    const entry: LocalScanEntry = {
-      id: 'scan-cov-1',
-      gtin: '4008452027589',
-      scannedAt: '2026-12-20T12:00:00Z',
-      rawMark: null,
-      readMethod: 'barcode_only',
-      syncState: 'synced',
-      productName: 'Testmilch',
-      evaluation,
-      evidence: SAMPLE_SNAPSHOT.data.evidence,
-      catalogLookupStatus: 'local_hit',
-      attempts: 1,
-      nextRetryAt: null,
-      lastError: null,
-      updatedAt: '2026-12-20T12:00:00Z',
-    };
+      const entry: LocalScanEntry = {
+        id: 'scan-cov-1',
+        gtin: '4008452027589',
+        scannedAt: '2026-12-20T12:00:00Z',
+        rawMark: null,
+        readMethod: 'barcode_only',
+        syncState: 'synced',
+        productName: 'Testmilch',
+        evaluation,
+        evidence: SAMPLE_SNAPSHOT.data.evidence,
+        catalogLookupStatus: 'local_hit',
+        attempts: 1,
+        nextRetryAt: null,
+        lastError: null,
+        updatedAt: '2026-12-20T12:00:00Z',
+      };
 
-    render(
-      <DetailSheet
-        entry={entry} topics={[]}
-        snapshotData={data}
-        coverageOptions={{ ruleProfile }}
-        existingOverride={null}
-        onClose={() => {}}
-        onConfirmPackMark={async () => {}}
-        onUploadLabelPhoto={async () => {}}
-        onDismissOcr={async () => {}}
-        onSaveOverride={async () => {}}
-        onRemoveOverride={async () => {}}
-      />
-    );
+      render(
+        <DetailSheet
+          entry={entry}
+          topics={[]}
+          snapshotData={data}
+          coverageOptions={{ ruleProfile }}
+          existingOverride={null}
+          onClose={() => {}}
+          onConfirmPackMark={async () => {}}
+          onUploadLabelPhoto={async () => {}}
+          onDismissOcr={async () => {}}
+          onSaveOverride={async () => {}}
+          onRemoveOverride={async () => {}}
+        />
+      );
 
-    expect(screen.getByLabelText('Quellenabdeckung je Kategorie')).toBeTruthy();
-    expect(screen.getByText('Umwelt')).toBeTruthy();
-    expect(screen.getByText('Arbeit & Soziales')).toBeTruthy();
-    expect(screen.getByText('Parteispenden')).toBeTruthy();
-    expect(screen.getByText('Lobbyregister')).toBeTruthy();
-    expect(screen.getByText(status)).toBeTruthy();
-    expect(screen.getByText(/PRTR-Standortmeldung/)).toBeTruthy();
-  });
+      expect(screen.getByLabelText('Quellenabdeckung je Kategorie')).toBeTruthy();
+      expect(screen.getByText('Umwelt')).toBeTruthy();
+      expect(screen.getByText('Arbeit & Soziales')).toBeTruthy();
+      expect(screen.getByText('Parteispenden')).toBeTruthy();
+      expect(screen.getByText('Lobbyregister')).toBeTruthy();
+      expect(screen.getByText(status)).toBeTruthy();
+      expect(screen.getByText(/PRTR-Standortmeldung/)).toBeTruthy();
+    }
+  );
 
   it('renders category coverage, import runs, separate document_extraction quota, and candidate review actions in DataSyncView', async () => {
     const onReview = vi.fn(async () => {});

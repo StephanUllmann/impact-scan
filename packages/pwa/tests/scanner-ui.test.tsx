@@ -9,7 +9,13 @@ describe('ScannerView manual entry fallback (A19) and camera hit deduplication',
     const onOpenDetail = vi.fn();
 
     render(
-      <ScannerView latestScan={null} topics={[]} activeCriteria={[]} onScanGtin={onScan} onOpenDetail={onOpenDetail} />
+      <ScannerView
+        latestScan={null}
+        topics={[]}
+        activeCriteria={[]}
+        onScanGtin={onScan}
+        onOpenDetail={onOpenDetail}
+      />
     );
 
     const input = screen.getByLabelText(/Barcode manuell eingeben/i) as HTMLInputElement;

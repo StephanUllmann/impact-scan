@@ -1,3 +1,4 @@
+import type { VertexCompanyAnalyzer } from './ai/vertexCompanyAnalyzer.js';
 import type { VertexDocumentExtractor } from './ai/vertexDocumentExtractor.js';
 import type { VertexOcrClient } from './ai/vertexClient.js';
 
@@ -32,6 +33,8 @@ export interface Env {
   WIKIDATA_API_BASE_URL?: string;
   DEWIKI_API_BASE_URL?: string;
   GLEIF_API_BASE_URL?: string;
+  YALE_CELI_URL?: string;
+  BUNDESTAG_DONATIONS_BASE_URL?: string;
 }
 
 export interface WorkerDeps {
@@ -39,4 +42,5 @@ export interface WorkerDeps {
   now?: () => Date;
   vertexOcrClient?: VertexOcrClient;
   vertexDocExtractor?: VertexDocumentExtractor;
+  vertexCompanyAnalyzer?: VertexCompanyAnalyzer;
 }

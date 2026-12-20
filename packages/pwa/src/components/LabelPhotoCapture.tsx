@@ -30,9 +30,12 @@ export function LabelPhotoCapture({
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
-  useEffect(() => () => {
-    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-  }, [sourceUrl]);
+  useEffect(
+    () => () => {
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    },
+    [sourceUrl]
+  );
 
   useEffect(() => {
     const img = loadedImageRef.current;
@@ -148,7 +151,11 @@ export function LabelPhotoCapture({
       ) : (
         <div className="stack">
           <div className="crop-stage" aria-label="Ausschnitt für das Kennzeichen wählen">
-            <img src={sourceUrl} alt="Aufgenommenes Etikett zur Auswahl des Ovals" className="crop-source-img" />
+            <img
+              src={sourceUrl}
+              alt="Aufgenommenes Etikett zur Auswahl des Ovals"
+              className="crop-source-img"
+            />
             <div
               className="crop-frame"
               aria-hidden="true"
@@ -203,12 +210,21 @@ export function LabelPhotoCapture({
           {previewUrl && cropped && (
             <div className="crop-preview-box">
               <div className="row-between" style={{ marginBottom: '0.375rem' }}>
-                <span className="section-heading" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
+                <span
+                  className="section-heading"
+                  style={{
+                    margin: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.375rem',
+                  }}
+                >
                   <Crop size={14} aria-hidden="true" />
                   Zugeschnittener Ausschnitt
                 </span>
                 <span className="muted mono" style={{ fontSize: '0.75rem' }}>
-                  {cropped.width}×{cropped.height} · {Math.max(1, Math.round(cropped.bytes / 1024))} KB
+                  {cropped.width}×{cropped.height} · {Math.max(1, Math.round(cropped.bytes / 1024))}{' '}
+                  KB
                 </span>
               </div>
               <img
@@ -217,8 +233,8 @@ export function LabelPhotoCapture({
                 className="crop-preview-img"
               />
               <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
-                Falls das Oval hier schon gut lesbar ist, kannst du die Nummer direkt unten eintippen –
-                OCR nur bei Bedarf starten.
+                Falls das Oval hier schon gut lesbar ist, kannst du die Nummer direkt unten
+                eintippen – OCR nur bei Bedarf starten.
               </p>
             </div>
           )}

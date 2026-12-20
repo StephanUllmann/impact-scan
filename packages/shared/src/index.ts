@@ -8,4 +8,5 @@ export * from './topics.js';
 export * from './evaluate.js';
 export * from './snapshotHash.js';
 export * from './research.js';
+export * from './companyAnalysis.js';
 export { collectEvidence, isPrimaryLinkEvidence } from './evidence.js';

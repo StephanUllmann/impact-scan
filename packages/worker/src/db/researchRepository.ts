@@ -164,7 +164,9 @@ export class ResearchRepository {
   async listResearchJobs(actorId?: string): Promise<ResearchJob[]> {
     const res = actorId
       ? await this.db
-          .prepare('SELECT * FROM research_jobs WHERE actor_id = ? ORDER BY updated_at DESC LIMIT 100')
+          .prepare(
+            'SELECT * FROM research_jobs WHERE actor_id = ? ORDER BY updated_at DESC LIMIT 100'
+          )
           .bind(actorId)
           .all<ResearchJobRow>()
       : await this.db

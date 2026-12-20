@@ -26,9 +26,11 @@ import {
 import { UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 
 export function publishVersion(db: D1Database, nowIso: string) {
-  return db.prepare(
-    'INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version) VALUES (1, ?, ?, ?)'
-  ).bind(crypto.randomUUID(), nowIso, RULE_VERSION);
+  return db
+    .prepare(
+      'INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version) VALUES (1, ?, ?, ?)'
+    )
+    .bind(crypto.randomUUID(), nowIso, RULE_VERSION);
 }
 
 function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
@@ -99,7 +101,8 @@ export class ImpactScanRepository {
   }
 
   async getSnapshotMeta(): Promise<SnapshotMeta> {
-    const row = await this.db.prepare('SELECT cached_json FROM snapshot_meta WHERE id = 1')
+    const row = await this.db
+      .prepare('SELECT cached_json FROM snapshot_meta WHERE id = 1')
       .first<{ cached_json: string | null }>();
     if (row?.cached_json) return SnapshotMetaSchema.parse(JSON.parse(row.cached_json));
     return (await this.getPublishedSnapshot()).meta;
@@ -115,14 +118,18 @@ export class ImpactScanRepository {
         ...row,
         sha256: await computeSnapshotDataHash(data),
         counts: {
-          products: data.products.length, observations: data.observations.length,
-          actors: data.actors.length, events: data.events.length, evidence: data.evidence.length,
+          products: data.products.length,
+          observations: data.observations.length,
+          actors: data.actors.length,
+          events: data.events.length,
+          evidence: data.evidence.length,
         },
       };
       if (row.version === 'empty-v0') return { meta, data };
-      const saved = await this.db.prepare(
-        'UPDATE snapshot_meta SET cached_json = ? WHERE id = 1 AND version = ?'
-      ).bind(JSON.stringify(meta), row.version).run();
+      const saved = await this.db
+        .prepare('UPDATE snapshot_meta SET cached_json = ? WHERE id = 1 AND version = ?')
+        .bind(JSON.stringify(meta), row.version)
+        .run();
       if (saved.meta.changes) return { meta, data };
     }
     throw new Error('Datenstand wird gerade aktualisiert.');
@@ -143,7 +150,9 @@ export class ImpactScanRepository {
       importRunsRes,
     ] = await Promise.all([
       this.db
-        .prepare('SELECT id, gtin, name, brand_text, source, source_updated_at FROM products ORDER BY id')
+        .prepare(
+          'SELECT id, gtin, name, brand_text, source, source_updated_at FROM products ORDER BY id'
+        )
         .all<Record<string, unknown>>(),
       this.db
         .prepare(
@@ -185,12 +194,16 @@ export class ImpactScanRepository {
           'SELECT id, actor_id, criterion, period_start, period_end, source_version, coverage_scope, gaps_json, outcome, checked_at, recheck_by FROM check_records ORDER BY id'
         )
         .all<Record<string, unknown>>(),
-      this.db.prepare(
-        'SELECT gtin, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin'
-      ).all<{ gtin: string; found: number; next_check_at: string }>(),
-      this.db.prepare(
-        'SELECT id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes FROM import_runs ORDER BY fetched_at DESC, id DESC LIMIT 50'
-      ).all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT gtin, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin'
+        )
+        .all<{ gtin: string; found: number; next_check_at: string }>(),
+      this.db
+        .prepare(
+          'SELECT id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes FROM import_runs ORDER BY fetched_at DESC, id DESC LIMIT 50'
+        )
+        .all<Record<string, unknown>>(),
     ]);
 
     const products: Product[] = (productsRes.results ?? []).map((r) => ({
@@ -334,8 +347,10 @@ export class ImpactScanRepository {
       evidence,
       statementEvidence,
       checkRecords,
-      catalogChecks: checks.results.map(r => ({
-        gtin: r.gtin, found: Boolean(r.found), nextCheckAt: r.next_check_at,
+      catalogChecks: checks.results.map((r) => ({
+        gtin: r.gtin,
+        found: Boolean(r.found),
+        nextCheckAt: r.next_check_at,
       })),
       ...(importRuns.length > 0 ? { importRuns } : {}),
     };
@@ -395,10 +410,7 @@ export class ImpactScanRepository {
   }
 
   async deletePersonalDecision(id: string): Promise<boolean> {
-    const res = await this.db
-      .prepare('DELETE FROM personal_decisions WHERE id = ?')
-      .bind(id)
-      .run();
+    const res = await this.db.prepare('DELETE FROM personal_decisions WHERE id = ?').bind(id).run();
     return (res.meta?.changes ?? 0) > 0;
   }
 
@@ -418,8 +430,9 @@ export class ImpactScanRepository {
     nowIso: string;
     lockExpiresAt: string;
   }): Promise<{ action: 'acquired' | 'existing'; row: ScanJobRow }> {
-    const acquired = await this.db.prepare(
-      `INSERT INTO scan_jobs
+    const acquired = await this.db
+      .prepare(
+        `INSERT INTO scan_jobs
        (id, gtin, raw_mark, read_method, scanned_at, status, catalog_lookup_status, attempts, lock_expires_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'processing', 'skipped', 1, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET status = 'processing', attempts = attempts + 1,
@@ -429,8 +442,18 @@ export class ImpactScanRepository {
          AND scan_jobs.status <> 'completed'
          AND (scan_jobs.lock_expires_at IS NULL OR scan_jobs.lock_expires_at <= excluded.updated_at)
        RETURNING *`
-    ).bind(params.id, params.gtin, params.rawMark, params.readMethod, params.scannedAt,
-      params.lockExpiresAt, params.nowIso, params.nowIso).first<ScanJobRow>();
+      )
+      .bind(
+        params.id,
+        params.gtin,
+        params.rawMark,
+        params.readMethod,
+        params.scannedAt,
+        params.lockExpiresAt,
+        params.nowIso,
+        params.nowIso
+      )
+      .first<ScanJobRow>();
     if (acquired) return { action: 'acquired', row: acquired };
     const existing = await this.getScanJob(params.id);
     if (!existing) throw new Error('Scan-Auftrag fehlt.');
@@ -465,7 +488,9 @@ export class ImpactScanRepository {
         params.result ? JSON.stringify(params.result) : null,
         params.errorCode,
         params.retryAfterSeconds,
-        params.retryAfterSeconds ? new Date(Date.parse(params.nowIso) + params.retryAfterSeconds * 1000).toISOString() : null,
+        params.retryAfterSeconds
+          ? new Date(Date.parse(params.nowIso) + params.retryAfterSeconds * 1000).toISOString()
+          : null,
         params.nowIso,
         params.id,
         params.attempt
@@ -474,47 +499,68 @@ export class ImpactScanRepository {
   }
 
   async claimCatalogLookup(gtin: string, now: Date): Promise<boolean> {
-    const result = await this.db.prepare(
-      `INSERT INTO catalog_checks (gtin, busy_until) VALUES (?, ?)
+    const result = await this.db
+      .prepare(
+        `INSERT INTO catalog_checks (gtin, busy_until) VALUES (?, ?)
        ON CONFLICT(gtin) DO UPDATE SET busy_until = excluded.busy_until
        WHERE (next_check_at IS NULL OR next_check_at <= ?) AND (busy_until IS NULL OR busy_until <= ?)`
-    ).bind(gtin, new Date(now.getTime() + 30000).toISOString(), now.toISOString(), now.toISOString()).run();
+      )
+      .bind(
+        gtin,
+        new Date(now.getTime() + 30000).toISOString(),
+        now.toISOString(),
+        now.toISOString()
+      )
+      .run();
     return result.meta.changes === 1;
   }
 
   async reserveOffRequest(now: number): Promise<number | null> {
-    await this.db.prepare(
-      'DELETE FROM off_requests WHERE requested_at <= ? AND COALESCE(blocked_until, 0) <= ?'
-    ).bind(now - 60000, now).run();
+    await this.db
+      .prepare(
+        'DELETE FROM off_requests WHERE requested_at <= ? AND COALESCE(blocked_until, 0) <= ?'
+      )
+      .bind(now - 60000, now)
+      .run();
     // One conditional insert serializes admission across Worker instances.
-    const result = await this.db.prepare(
-      `INSERT INTO off_requests (requested_at)
+    const result = await this.db
+      .prepare(
+        `INSERT INTO off_requests (requested_at)
        SELECT ? WHERE (SELECT COUNT(*) FROM off_requests WHERE requested_at > ?) < 15
        AND NOT EXISTS (SELECT 1 FROM off_requests WHERE blocked_until > ?)`
-    ).bind(now, now - 60000, now).run();
+      )
+      .bind(now, now - 60000, now)
+      .run();
     if (result.meta.changes === 1) return null;
-    const row = await this.db.prepare(
-      'SELECT MIN(requested_at) AS oldest, MAX(blocked_until) AS blocked FROM off_requests'
-    ).first<{ oldest: number; blocked: number | null }>();
+    const row = await this.db
+      .prepare(
+        'SELECT MIN(requested_at) AS oldest, MAX(blocked_until) AS blocked FROM off_requests'
+      )
+      .first<{ oldest: number; blocked: number | null }>();
     const until = row?.blocked ?? (row?.oldest ?? now) + 60000;
     return Math.max(1, Math.ceil((until - now) / 1000));
   }
 
   async deferCatalogLookup(gtin: string, until: Date, blockAll: boolean): Promise<void> {
     if (blockAll) {
-      await this.db.prepare(
-        'UPDATE off_requests SET blocked_until = MAX(COALESCE(blocked_until, 0), ?)'
-      ).bind(until.getTime()).run();
+      await this.db
+        .prepare('UPDATE off_requests SET blocked_until = MAX(COALESCE(blocked_until, 0), ?)')
+        .bind(until.getTime())
+        .run();
     }
-    await this.db.prepare('UPDATE catalog_checks SET busy_until = ? WHERE gtin = ?')
-      .bind(until.toISOString(), gtin).run();
+    await this.db
+      .prepare('UPDATE catalog_checks SET busy_until = ? WHERE gtin = ?')
+      .bind(until.toISOString(), gtin)
+      .run();
   }
 
   private publishCheck(gtin: string, found: boolean, nowIso: string) {
     return [
-      this.db.prepare(
-        'UPDATE catalog_checks SET found = ?, next_check_at = ?, busy_until = NULL WHERE gtin = ?'
-      ).bind(found ? 1 : 0, nextResearchAt(nowIso), gtin),
+      this.db
+        .prepare(
+          'UPDATE catalog_checks SET found = ?, next_check_at = ?, busy_until = NULL WHERE gtin = ?'
+        )
+        .bind(found ? 1 : 0, nextResearchAt(nowIso), gtin),
       publishVersion(this.db, nowIso),
     ];
   }
@@ -542,13 +588,17 @@ export class ImpactScanRepository {
         : '';
 
     const statements: D1PreparedStatement[] = [
-      this.db.prepare(
-        `DELETE FROM statement_evidence WHERE statement_type = 'pack_observation' AND statement_id IN
+      this.db
+        .prepare(
+          `DELETE FROM statement_evidence WHERE statement_type = 'pack_observation' AND statement_id IN
            (SELECT id FROM pack_observations WHERE gtin = ? AND read_method = 'off_candidate')`
-      ).bind(params.gtin),
-      this.db.prepare("DELETE FROM pack_observations WHERE gtin = ? AND read_method = 'off_candidate'")
+        )
         .bind(params.gtin),
-      this.db.prepare(`UPDATE evidence SET retracted_at = ?
+      this.db
+        .prepare("DELETE FROM pack_observations WHERE gtin = ? AND read_method = 'off_candidate'")
+        .bind(params.gtin),
+      this.db
+        .prepare(`UPDATE evidence SET retracted_at = ?
         WHERE dataset_id = ? AND source_name = 'Open Food Facts API v3' AND id <> ? AND retracted_at IS NULL`)
         .bind(params.nowIso, params.gtin, evidenceId),
       this.db
@@ -702,16 +752,21 @@ export class ImpactScanRepository {
   }
 
   async getOrCreateLocalScan(
-    id: string, gtin: string, nowIso: string, productFound: boolean
+    id: string,
+    gtin: string,
+    nowIso: string,
+    productFound: boolean
   ): Promise<ScanJobRow> {
-    const inserted = await this.db.prepare(
-      `INSERT INTO scan_jobs
+    const inserted = await this.db
+      .prepare(
+        `INSERT INTO scan_jobs
        (id, gtin, scanned_at, status, catalog_lookup_status, created_at, updated_at)
        VALUES (?, ?, ?, 'completed', ?, ?, ?)
        ON CONFLICT(id) DO NOTHING RETURNING *`
-    ).bind(id, gtin, nowIso, productFound ? 'local_hit' : 'skipped', nowIso, nowIso)
+      )
+      .bind(id, gtin, nowIso, productFound ? 'local_hit' : 'skipped', nowIso, nowIso)
       .first<ScanJobRow>();
-    const job = inserted ?? await this.getScanJob(id);
+    const job = inserted ?? (await this.getScanJob(id));
     if (!job) throw new Error('Scan-Auftrag fehlt.');
     return job;
   }
@@ -724,11 +779,20 @@ export class ImpactScanRepository {
     result: ScanJobResponse;
     nowIso: string;
   }): Promise<void> {
-    await this.db.prepare(
-      `UPDATE scan_jobs SET raw_mark = ?, read_method = ?, result_json = ?, updated_at = ?
+    await this.db
+      .prepare(
+        `UPDATE scan_jobs SET raw_mark = ?, read_method = ?, result_json = ?, updated_at = ?
        WHERE id = ? AND gtin = ? AND status = 'completed'`
-    ).bind(params.rawMark, params.readMethod, JSON.stringify(params.result),
-      params.nowIso, params.scanId, params.gtin).run();
+      )
+      .bind(
+        params.rawMark,
+        params.readMethod,
+        JSON.stringify(params.result),
+        params.nowIso,
+        params.scanId,
+        params.gtin
+      )
+      .run();
   }
 
   async getOcrJob(requestId: string): Promise<OcrJobRow | null> {

@@ -12,9 +12,10 @@ import type {
 import { FIXED_NOW, LOCAL_SEEDS, MIGRATIONS, makeEnv } from './helpers/research.js';
 import { createTestD1 } from './helpers/sqliteD1.js';
 
-function makeFakeDocExtractor(
-  handler: () => Promise<VertexDocumentExtractionResult>
-): { extractor: VertexDocumentExtractor; calls: () => number } {
+function makeFakeDocExtractor(handler: () => Promise<VertexDocumentExtractionResult>): {
+  extractor: VertexDocumentExtractor;
+  calls: () => number;
+} {
   let count = 0;
   const extractor = {
     config: {
@@ -44,7 +45,7 @@ describe('Phase 3 verified research sources, deduplicated jobs & compliance', ()
     let wikidataCalls = 0;
     let lobbyActive = true;
 
-    const strictFetch = (async function (this: unknown, input: RequestInfo | URL) {
+    const strictFetch = async function (this: unknown, input: RequestInfo | URL) {
       if (this !== undefined && this !== globalThis) {
         throw new TypeError('Illegal invocation: fetch bound to class instance');
       }
@@ -178,7 +179,7 @@ describe('Phase 3 verified research sources, deduplicated jobs & compliance', ()
         });
       }
       return new Response('unexpected url: ' + url, { status: 404 });
-    }) as typeof fetch;
+    } as typeof fetch;
 
     const app = createApp({ fetchFn: strictFetch, now: () => FIXED_NOW });
     const env = makeEnv(db);
@@ -202,12 +203,17 @@ describe('Phase 3 verified research sources, deduplicated jobs & compliance', ()
     expect(res1.status).toBe(200);
     expect(wikidataCalls).toBe(1);
 
-    const ids = await db.prepare('SELECT external_ids_json FROM actors WHERE id = ?')
-      .bind('actor-test-obstgut').first<string>('external_ids_json');
+    const ids = await db
+      .prepare('SELECT external_ids_json FROM actors WHERE id = ?')
+      .bind('actor-test-obstgut')
+      .first<string>('external_ids_json');
     expect(JSON.parse(ids!)).toMatchObject({
-      register: 'HRB 00012 Konstanz (Test)', wikidata_qid: 'Q212193',
-      wikipedia_de_page_id: '112323', wikipedia_de_rev_id: '271924510',
-      lei: '254900RVLKQM46QQVA12', lobbyregister_number: 'R002156',
+      register: 'HRB 00012 Konstanz (Test)',
+      wikidata_qid: 'Q212193',
+      wikipedia_de_page_id: '112323',
+      wikipedia_de_rev_id: '271924510',
+      lei: '254900RVLKQM46QQVA12',
+      lobbyregister_number: 'R002156',
     });
 
     // Deduplicated job: repeating without forceRefresh does NOT re-fetch Wikidata!
@@ -604,12 +610,17 @@ describe('Phase 3 verified research sources, deduplicated jobs & compliance', ()
       documentType: 'dip_bundestag_pdf_excerpt',
       sourceName: 'Deutscher Bundestag/Bundesrat – DIP',
       documentReference: 'Drucksache 21/8910, S. 2',
-      textExcerpt: 'Unterrichtung durch die Präsidentin des Deutschen Bundestages: The Goodforces GmbH spendete am 27.07.2026 einen Betrag von 38.150 EUR an Partei A.',
+      textExcerpt:
+        'Unterrichtung durch die Präsidentin des Deutschen Bundestages: The Goodforces GmbH spendete am 27.07.2026 einen Betrag von 38.150 EUR an Partei A.',
     };
 
     const res1 = await app.request(
       '/api/research/extract-document',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reqBody) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody),
+      },
       env
     );
     expect(res1.status).toBe(200);
@@ -621,7 +632,11 @@ describe('Phase 3 verified research sources, deduplicated jobs & compliance', ()
     // Same requestId + same payload -> idempotent cached response, zero extra Vertex call!
     const resRetry = await app.request(
       '/api/research/extract-document',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reqBody) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody),
+      },
       env
     );
     expect(resRetry.status).toBe(200);

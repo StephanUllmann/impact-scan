@@ -113,7 +113,10 @@ interface ImpactScanDbSchema extends DBSchema {
 }
 
 export class StorageWriteError extends Error {
-  constructor(message: string, public readonly cause?: unknown) {
+  constructor(
+    message: string,
+    public readonly cause?: unknown
+  ) {
     super(message);
     this.name = 'StorageWriteError';
   }
@@ -202,9 +205,7 @@ export async function getActiveSnapshot(
   return (await tx.objectStore('snapshots').get(version)) ?? null;
 }
 
-export async function getLastSyncAt(
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<string | null> {
+export async function getLastSyncAt(db?: IDBPDatabase<ImpactScanDbSchema>): Promise<string | null> {
   const conn = db ?? (await getLocalDb());
   const rec = await conn.get('meta', 'lastSyncAt');
   return typeof rec?.value === 'string' ? rec.value : null;
@@ -260,17 +261,16 @@ export async function installVerifiedSnapshot(
   }
 }
 
-export async function getRuleProfile(
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<RuleProfile> {
+export async function getRuleProfile(db?: IDBPDatabase<ImpactScanDbSchema>): Promise<RuleProfile> {
   const conn = db ?? (await getLocalDb());
   const rec = await conn.get('meta', 'ruleProfile');
   if (rec?.value && typeof rec.value === 'object') {
     const saved = rec.value as Partial<RuleProfile>;
     // Profiles saved before topics existed get the new topics switched on, once.
-    const activeCriteria = saved.topics || !saved.activeCriteria
-      ? saved.activeCriteria ?? DEFAULT_RULE_PROFILE.activeCriteria
-      : [...DEFAULT_TOPICS.map(t => topicCriterion(t.id)), ...saved.activeCriteria];
+    const activeCriteria =
+      saved.topics || !saved.activeCriteria
+        ? (saved.activeCriteria ?? DEFAULT_RULE_PROFILE.activeCriteria)
+        : [...DEFAULT_TOPICS.map((t) => topicCriterion(t.id)), ...saved.activeCriteria];
     return {
       ...DEFAULT_RULE_PROFILE,
       ...saved,
@@ -302,7 +302,9 @@ export async function listLocalDecisions(
 }
 
 async function changeDecision(
-  id: string, decision: PersonalDecision | null, db?: IDBPDatabase<ImpactScanDbSchema>
+  id: string,
+  decision: PersonalDecision | null,
+  db?: IDBPDatabase<ImpactScanDbSchema>
 ) {
   const conn = db ?? (await getLocalDb());
   try {
@@ -318,7 +320,10 @@ async function changeDecision(
   }
 }
 
-export function saveLocalDecision(decision: PersonalDecision, db?: IDBPDatabase<ImpactScanDbSchema>) {
+export function saveLocalDecision(
+  decision: PersonalDecision,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+) {
   return changeDecision(decision.id, decision, db);
 }
 
@@ -337,7 +342,7 @@ export async function reconcileDecisions(remote: PersonalDecision[], sent: Map<s
     if (sent.get(change.id) === change.revision) await changes.delete(change.id);
     else pending.add(change.id);
   }
-  const remoteIds = new Set(remote.map(d => d.id));
+  const remoteIds = new Set(remote.map((d) => d.id));
   for (const id of await local.getAllKeys()) {
     if (!pending.has(id) && !remoteIds.has(id)) await local.delete(id);
   }
@@ -388,7 +393,7 @@ export async function createOrReusePendingScan(
   try {
     const tx = conn.transaction('scan_history', 'readwrite');
     const existing = await tx.store.index('by-gtin').getAll(entry.gtin);
-    const match = existing.find(e => hasOpenScan(e) && e.rawMark === entry.rawMark);
+    const match = existing.find((e) => hasOpenScan(e) && e.rawMark === entry.rawMark);
     if (!match) await tx.store.add(entry);
     await tx.done;
     return { entry: match ?? entry, reused: Boolean(match) };
@@ -399,13 +404,21 @@ export async function createOrReusePendingScan(
 
 export function hasOpenOcr(entry: LocalScanEntry): boolean {
   const state = entry.ocr?.state;
-  return state === 'pending_upload' || state === 'uploading' ||
-    state === 'retry_scheduled' || state === 'auth_required';
+  return (
+    state === 'pending_upload' ||
+    state === 'uploading' ||
+    state === 'retry_scheduled' ||
+    state === 'auth_required'
+  );
 }
 
 export function hasOpenScan(entry: LocalScanEntry): boolean {
-  return entry.syncState === 'pending_upload' || entry.syncState === 'syncing' ||
-    entry.syncState === 'retry_scheduled' || entry.syncState === 'auth_required';
+  return (
+    entry.syncState === 'pending_upload' ||
+    entry.syncState === 'syncing' ||
+    entry.syncState === 'retry_scheduled' ||
+    entry.syncState === 'auth_required'
+  );
 }
 
 export function hasPendingWork(entry: LocalScanEntry): boolean {
@@ -429,7 +442,9 @@ export async function updateScanEntry(
   if (next === current) return current;
 
   try {
-    const removeImage = current.ocr && hasOpenOcr(current) &&
+    const removeImage =
+      current.ocr &&
+      hasOpenOcr(current) &&
       (current.ocr.requestId !== next.ocr?.requestId || !hasOpenOcr(next));
     await Promise.all([
       removeImage && current.ocr && images.delete(current.ocr.requestId),
@@ -461,12 +476,17 @@ export async function listPendingOcrImages(
 /**
  * Clears all local IndexedDB data and browser caches ("Gerät leeren").
  */
-export async function clearAllLocalData(
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<void> {
+export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): Promise<void> {
   const conn = db ?? (await getLocalDb());
   const tx = conn.transaction(
-    ['meta', 'snapshots', 'scan_history', 'personal_decisions', 'decision_changes', 'pending_ocr_images'],
+    [
+      'meta',
+      'snapshots',
+      'scan_history',
+      'personal_decisions',
+      'decision_changes',
+      'pending_ocr_images',
+    ],
     'readwrite'
   );
   await Promise.all([

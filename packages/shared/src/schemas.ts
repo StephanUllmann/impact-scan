@@ -27,7 +27,12 @@ export type EvidenceStatus = z.infer<typeof EvidenceStatusSchema>;
 export const ReadMethodSchema = z.enum(['barcode_only', 'manual_mark', 'off_candidate', 'ocr']);
 export type ReadMethod = z.infer<typeof ReadMethodSchema>;
 
-export const ConfirmationStatusSchema = z.enum(['unconfirmed', 'confirmed', 'disputed', 'rejected']);
+export const ConfirmationStatusSchema = z.enum([
+  'unconfirmed',
+  'confirmed',
+  'disputed',
+  'rejected',
+]);
 export type ConfirmationStatus = z.infer<typeof ConfirmationStatusSchema>;
 
 export const EventCategorySchema = z.enum([
@@ -221,15 +226,27 @@ export const DEFAULT_TOPICS: Topic[] = [
     id: 'far_right',
     label: 'Rechte und rechtsextreme Parteien',
     donationRecipients: [
-      'AfD', 'Alternative für Deutschland', 'Die Heimat', 'NPD', 'Der III. Weg', 'Die Rechte',
-      'Freie Sachsen', 'WerteUnion', 'Bündnis Deutschland',
+      'AfD',
+      'Alternative für Deutschland',
+      'Die Heimat',
+      'NPD',
+      'Der III. Weg',
+      'Die Rechte',
+      'Freie Sachsen',
+      'WerteUnion',
+      'Bündnis Deutschland',
     ],
     actorIds: [],
   },
-  { id: 'russia_war', label: 'Russische Kriegsanstrengungen', donationRecipients: [], actorIds: [] },
+  {
+    id: 'russia_war',
+    label: 'Russische Kriegsanstrengungen',
+    donationRecipients: [],
+    actorIds: [],
+  },
   { id: 'petro', label: 'Petrokonzerne', donationRecipients: [], actorIds: [] },
 ];
-const DEFAULT_CRITERIA = [...DEFAULT_TOPICS.map(t => `topic:${t.id}`), 'environment', 'labor'];
+const DEFAULT_CRITERIA = [...DEFAULT_TOPICS.map((t) => `topic:${t.id}`), 'environment', 'labor'];
 
 export const RuleProfileSchema = z.object({
   ruleVersion: z.string().default(RULE_VERSION),
@@ -373,7 +390,9 @@ export const SnapshotDataSchema = z.object({
   evidence: z.array(EvidenceRecordSchema),
   statementEvidence: z.array(StatementEvidenceLinkSchema),
   checkRecords: z.array(CheckRecordSchema),
-  catalogChecks: z.array(z.object({ gtin: z.string(), found: z.boolean(), nextCheckAt: z.iso.datetime() })).optional(),
+  catalogChecks: z
+    .array(z.object({ gtin: z.string(), found: z.boolean(), nextCheckAt: z.iso.datetime() }))
+    .optional(),
   importRuns: z.array(ImportRunSchema).optional(),
 });
 export type SnapshotData = z.infer<typeof SnapshotDataSchema>;

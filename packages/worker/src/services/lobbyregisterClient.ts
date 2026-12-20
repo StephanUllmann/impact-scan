@@ -60,10 +60,7 @@ export class LobbyregisterClient {
     private readonly now: () => Date = () => new Date()
   ) {}
 
-  async fetchEntry(
-    registerNumber: string,
-    entryId?: string
-  ): Promise<LobbyregisterLookupResult> {
+  async fetchEntry(registerNumber: string, entryId?: string): Promise<LobbyregisterLookupResult> {
     const cleanReg = registerNumber.trim().toUpperCase();
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const url = entryId?.trim()
@@ -144,8 +141,7 @@ export class LobbyregisterClient {
       .filter(Boolean)
       .slice(0, 25);
 
-    const active =
-      details?.activeLobbyist !== false && details?.registerEntryActive !== false;
+    const active = details?.activeLobbyist !== false && details?.registerEntryActive !== false;
     const sourceUrl =
       details?.detailPageUrl?.trim() ||
       `${cleanBase}/suche/${encodeURIComponent(cleanReg)}/${encodeURIComponent(resolvedEntryId)}`;
@@ -158,7 +154,10 @@ export class LobbyregisterClient {
         version: Math.trunc(version),
         organizationName,
         active,
-        entryDate: details?.validFromDate?.slice(0, 10) ?? details?.firstPublicationDate?.slice(0, 10) ?? null,
+        entryDate:
+          details?.validFromDate?.slice(0, 10) ??
+          details?.firstPublicationDate?.slice(0, 10) ??
+          null,
         lastUpdatedAt: details?.lastUpdateDate ?? null,
         representationRole: deriveRepresentationRole(raw),
         regulatoryProjects: projects,
@@ -166,5 +165,81 @@ export class LobbyregisterClient {
         retrievedAt: this.now().toISOString(),
       },
     };
+  }
+
+  /**
+   * Searches public Lobbyregister JSON endpoint (no API key required).
+   * Strictly extracts organization summary & legislative projects only; never person lists or contacts.
+   */
+  async searchByName(name: string, limit = 3): Promise<LobbyregisterEntrySummary[]> {
+    const clean = name.trim();
+    if (clean.length < 3) return [];
+    const cleanBase = this.baseUrl.replace(/\/+$/, '');
+    const url = `${cleanBase}/sucheDetailJson?q=${encodeURIComponent(clean)}&pageSize=${limit}`;
+    const doFetch = this.fetchFn;
+    let res: Response;
+    try {
+      res = await doFetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': this.userAgent,
+        },
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch {
+      return [];
+    }
+    if (!res.ok) return [];
+
+    let body: { results?: RawLobbyregisterPayload[] };
+    try {
+      body = (await res.json()) as { results?: RawLobbyregisterPayload[] };
+    } catch {
+      return [];
+    }
+
+    const retrievedAt = this.now().toISOString();
+    const out: LobbyregisterEntrySummary[] = [];
+    for (const raw of (body.results ?? []).slice(0, limit)) {
+      const registerNumber = raw.registerNumber?.trim().toUpperCase();
+      const details = raw.registerEntryDetails;
+      const entryId = String(details?.registerEntryId ?? '').trim();
+      const version = Number(details?.version ?? 1);
+      const organizationName = raw.lobbyistIdentity?.name?.trim();
+      if (!registerNumber || !entryId || !organizationName) continue;
+
+      const projects = (raw.activitiesAndInterests?.legislativeProjects ?? [])
+        .map((p) => {
+          const title = (p.name ?? p.title ?? '').trim();
+          const pm = p.printedMattersNumber?.trim();
+          return title && pm ? `${title} (${pm})` : title;
+        })
+        .filter(Boolean)
+        .slice(0, 10);
+
+      const active = details?.activeLobbyist !== false && details?.registerEntryActive !== false;
+      const sourceUrl =
+        details?.detailPageUrl?.trim() ||
+        `${cleanBase}/suche/${encodeURIComponent(registerNumber)}/${encodeURIComponent(entryId)}`;
+
+      out.push({
+        registerNumber,
+        entryId,
+        version: Number.isFinite(version) && version >= 1 ? Math.trunc(version) : 1,
+        organizationName,
+        active,
+        entryDate:
+          details?.validFromDate?.slice(0, 10) ??
+          details?.firstPublicationDate?.slice(0, 10) ??
+          null,
+        lastUpdatedAt: details?.lastUpdateDate ?? null,
+        representationRole: deriveRepresentationRole(raw),
+        regulatoryProjects: projects,
+        sourceUrl,
+        retrievedAt,
+      });
+    }
+    return out;
   }
 }

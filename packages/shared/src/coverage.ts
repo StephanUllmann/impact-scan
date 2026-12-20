@@ -1,14 +1,27 @@
-import { donationRules, indexChecks, matchesCriterion, requiredChecks, verifiedExpiry } from './checks.js';
+import {
+  donationRules,
+  indexChecks,
+  matchesCriterion,
+  requiredChecks,
+  verifiedExpiry,
+} from './checks.js';
 import { indexEvidence, type EvidenceIndex } from './evidence.js';
-import { DEFAULT_RULE_PROFILE, type PersonalDecision, type RelationshipRole, type RuleProfile, type Topic } from './schemas.js';
-import { COVERAGE_CATEGORIES } from './phase3.js';
-import { activeTopics, formatCriterionDe, supportedTopicId, topicCriterion, topicReason } from './topics.js';
-import type {
-  CheckRecord,
-  EvaluationResult,
-  EventRecord,
-  SnapshotData,
+import {
+  DEFAULT_RULE_PROFILE,
+  type PersonalDecision,
+  type RelationshipRole,
+  type RuleProfile,
+  type Topic,
 } from './schemas.js';
+import { COVERAGE_CATEGORIES } from './phase3.js';
+import {
+  activeTopics,
+  formatCriterionDe,
+  supportedTopicId,
+  topicCriterion,
+  topicReason,
+} from './topics.js';
+import type { CheckRecord, EvaluationResult, EventRecord, SnapshotData } from './schemas.js';
 import { parseIsoMs } from './validity.js';
 
 export type CategoryCoverageStatus = 'covered' | 'partial' | 'expired' | 'uncovered';
@@ -58,11 +71,14 @@ function buildCategorySummary(
   for (const [actorId, required] of requirements) {
     const actorChecks = checks.get(actorId) ?? [];
     const scope = [...required].filter(([key]) => categoryOf(key) === category);
-    const latest = actorChecks.find(check =>
-      scope.length ? scope.every(([key]) => matchesCriterion(check, key))
+    const latest = actorChecks.find((check) =>
+      scope.length
+        ? scope.every(([key]) => matchesCriterion(check, key))
         : categoryOf(check.criterion) === category
     );
-    const months = scope.length ? Math.max(...scope.map(([, months]) => months)) : defaultMonths;
+    const months = scope.length
+      ? Math.max(...scope.map(([, requiredMonths]) => requiredMonths))
+      : defaultMonths;
     if (!latest) {
       continue;
     }
@@ -86,7 +102,11 @@ function buildCategorySummary(
       gaps.add('Beleg oder Prüfzeitraum unvollständig.');
     } else if (expMs <= evalMs) {
       expiredCount++;
-    } else if (latest.outcome === 'incomplete' || latest.outcome === 'failed' || latest.gaps.length > 0) {
+    } else if (
+      latest.outcome === 'incomplete' ||
+      latest.outcome === 'failed' ||
+      latest.gaps.length > 0
+    ) {
       partialCount++;
     } else {
       coveredCount++;
@@ -94,13 +114,14 @@ function buildCategorySummary(
   }
 
   const label = formatCriterionDe(category, topics);
-  const topic = topics.find(t => topicCriterion(t.id) === category);
+  const topic = topics.find((t) => topicCriterion(t.id) === category);
   let findingsCount = 0;
   let infoCount = 0;
   for (const ev of events) {
     if (!requirements.has(ev.actorId)) continue;
     const matchedTopic = topic ? topicReason(ev, topic) : null;
-    if (topic ? !matchedTopic && supportedTopicId(ev) !== topic.id : ev.category !== category) continue;
+    if (topic ? !matchedTopic && supportedTopicId(ev) !== topic.id : ev.category !== category)
+      continue;
     const proof = getEvidenceFor('event', ev.id);
     if (!proof.supports.length || proof.disputes.length) continue;
     const retractedMs = parseIsoMs(ev.retractedAt);
@@ -155,7 +176,9 @@ function buildCategorySummary(
 }
 
 function computeCoverage(
-  data: SnapshotData, evaluationDate: string, actors: Map<string, RelationshipRole[] | undefined>,
+  data: SnapshotData,
+  evaluationDate: string,
+  actors: Map<string, RelationshipRole[] | undefined>,
   { ruleProfile = DEFAULT_RULE_PROFILE, personalDecisions = [] }: CoverageOptions
 ) {
   const evalMs = parseIsoMs(evaluationDate) ?? Date.now();
@@ -164,19 +187,38 @@ function computeCoverage(
   const rules = donationRules(ruleProfile, personalDecisions);
   const requirements = new Map<string, Map<string, number>>();
   for (const [id, roles] of actors) requirements.set(id, requiredChecks(ruleProfile, rules, roles));
-  const categories = [...activeTopics(ruleProfile).map(t => topicCriterion(t.id)), ...COVERAGE_CATEGORIES];
-  return categories.map(category =>
-    buildCategorySummary(category, ruleProfile.topics, requirements, checks, data.events, getEvidenceFor, evalMs,
-      ruleProfile.violationLookbackMonths)
+  const categories = [
+    ...activeTopics(ruleProfile).map((t) => topicCriterion(t.id)),
+    ...COVERAGE_CATEGORIES,
+  ];
+  return categories.map((category) =>
+    buildCategorySummary(
+      category,
+      ruleProfile.topics,
+      requirements,
+      checks,
+      data.events,
+      getEvidenceFor,
+      evalMs,
+      ruleProfile.violationLookbackMonths
+    )
   );
 }
 
 export function computeProductCategoryCoverage(
-  evaluation: EvaluationResult, data: SnapshotData, evaluationDate: string, options: CoverageOptions = {}
+  evaluation: EvaluationResult,
+  data: SnapshotData,
+  evaluationDate: string,
+  options: CoverageOptions = {}
 ): CategoryCoverageSummary[] {
   const actors = new Map<string, RelationshipRole[]>();
   for (const actor of evaluation.involvedActors) {
-    if (actor.isHistoricalOnly || actor.evidenceStatus !== 'confirmed' || actor.role === 'consolidated_by') continue;
+    if (
+      actor.isHistoricalOnly ||
+      actor.evidenceStatus !== 'confirmed' ||
+      actor.role === 'consolidated_by'
+    )
+      continue;
     const roles = actors.get(actor.actorId) ?? [];
     roles.push(actor.role);
     actors.set(actor.actorId, roles);
@@ -185,7 +227,14 @@ export function computeProductCategoryCoverage(
 }
 
 export function computeSnapshotCategoryCoverage(
-  data: SnapshotData, evaluationDate: string, options: CoverageOptions = {}
+  data: SnapshotData,
+  evaluationDate: string,
+  options: CoverageOptions = {}
 ): CategoryCoverageSummary[] {
-  return computeCoverage(data, evaluationDate, new Map(data.actors.map(a => [a.id, undefined])), options);
+  return computeCoverage(
+    data,
+    evaluationDate,
+    new Map(data.actors.map((a) => [a.id, undefined])),
+    options
+  );
 }

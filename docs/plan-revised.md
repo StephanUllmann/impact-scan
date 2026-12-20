@@ -8,14 +8,14 @@ Stand 20.12.2026 · Phase 0 abgeschlossen · Umsetzung ab Phase 1
 
 Die App öffnet den Scanner. Nach dem Scan erscheinen Produktname, ein Status mit Text und Symbol und höchstens eine kurze Begründung. Direkt weiterzuscannen ist jederzeit möglich. Ein Tipp auf das Ergebnis öffnet bei Bedarf Akteur, Rolle, Belege, Datenstand, Prüfumfang und eigene Notizen. Kein Anmelde- oder Bewertungsdialog pro Produkt.
 
-| Situation | Sichtbare Antwort | Was die App erledigt |
-| --- | --- | --- |
-| Bekannt, auch ohne Netz | „🟠 Bedenken · Bestätigter Verstoß beim Markeninhaber.“ | Aus lokalem Bestand antworten. Status auch ohne Farbe lesbar machen. |
-| Online, noch unbekannt | „Wird geprüft“ | Sofort nachschlagen. Dauert es länger, im Verlauf fortsetzen und Scanner freigeben. |
-| Offline oder Anfrage unterbrochen | „Für später gespeichert“ | Lokal sichern und beim nächsten erreichbaren Abgleich nachholen. |
-| Prüfung beendet, wenig Material | „⚪ Unbekannt · Zu wenige verlässliche Angaben zur Firma.“ | Lücke im Detail benennen. Keine Endlosschleife bei ergebnisloser Recherche. |
-| Werk unklar | „⚪ Unbekannt · Betrieb dieser Packung unklar.“ | Optional „Oval scannen“ oder Nummer eingeben. Ein fehlendes Foto blockiert keinen weiteren Scan. |
-| Daten überholt | „🕓 Veraltet · Zuletzt im Mai geprüft.“ | Frühere Einschätzung mit Datum im Detail zeigen und Aktualisierung vormerken. |
+| Situation                         | Sichtbare Antwort                                          | Was die App erledigt                                                                             |
+| --------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Bekannt, auch ohne Netz           | „🟠 Bedenken · Bestätigter Verstoß beim Markeninhaber.“    | Aus lokalem Bestand antworten. Status auch ohne Farbe lesbar machen.                             |
+| Online, noch unbekannt            | „Wird geprüft“                                             | Sofort nachschlagen. Dauert es länger, im Verlauf fortsetzen und Scanner freigeben.              |
+| Offline oder Anfrage unterbrochen | „Für später gespeichert“                                   | Lokal sichern und beim nächsten erreichbaren Abgleich nachholen.                                 |
+| Prüfung beendet, wenig Material   | „⚪ Unbekannt · Zu wenige verlässliche Angaben zur Firma.“ | Lücke im Detail benennen. Keine Endlosschleife bei ergebnisloser Recherche.                      |
+| Werk unklar                       | „⚪ Unbekannt · Betrieb dieser Packung unklar.“            | Optional „Oval scannen“ oder Nummer eingeben. Ein fehlendes Foto blockiert keinen weiteren Scan. |
+| Daten überholt                    | „🕓 Veraltet · Zuletzt im Mai geprüft.“                    | Frühere Einschätzung mit Datum im Detail zeigen und Aktualisierung vormerken.                    |
 
 **„Gespeichert“ beschreibt den Auftrag. „Unbekannt“ beschreibt die Datenlage.** Ein bereits verfügbares Ergebnis bleibt bei Netzverlust sichtbar. Wenn eine kleine Firma nachweislich wenig dokumentiert ist, lautet der Hinweis etwa „Zu diesem kleinen Betrieb gibt es zu wenige verlässliche Angaben.“ Aus wenigen Treffern lässt sich die Firmengröße nicht ableiten.
 
@@ -59,13 +59,13 @@ Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ei
 
 ## 4. Technische Leitplanken
 
-| Aufgabe | Geplanter Vertrag |
-| --- | --- |
-| Schnelle Auskunft | `GET /api/lookup` liefert vorhandene Treffer, Quellenstand und Lücken. Keine kostenauslösenden Schreibvorgänge. |
-| Scan übernehmen | `POST /api/scans` akzeptiert dieselbe Auftrags-ID mehrfach und liefert Ergebnis oder offenen Auftrag. `GET /api/scans/:id` liefert den Stand. |
-| Korrekturen | Änderungen an Beobachtungen und persönlichen Regeln getrennt von Quellendaten speichern. Nutzerentscheidungen bleiben bei Aktualisierungen erhalten. |
-| Geräteabgleich | Versionsabfrage und vollständiger Snapshot bei Änderung. Delta-Sync erst prüfen, wenn Messwerte einen Bedarf zeigen. |
-| Recherche | Deduplizierte Aufträge pro Akteur und Prüfumfang. Abgelaufene Sperren wieder freigeben. Zusammengehörige Änderungen in D1 atomar veröffentlichen. |
+| Aufgabe           | Geplanter Vertrag                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schnelle Auskunft | `GET /api/lookup` liefert vorhandene Treffer, Quellenstand und Lücken. Keine kostenauslösenden Schreibvorgänge.                                      |
+| Scan übernehmen   | `POST /api/scans` akzeptiert dieselbe Auftrags-ID mehrfach und liefert Ergebnis oder offenen Auftrag. `GET /api/scans/:id` liefert den Stand.        |
+| Korrekturen       | Änderungen an Beobachtungen und persönlichen Regeln getrennt von Quellendaten speichern. Nutzerentscheidungen bleiben bei Aktualisierungen erhalten. |
+| Geräteabgleich    | Versionsabfrage und vollständiger Snapshot bei Änderung. Delta-Sync erst prüfen, wenn Messwerte einen Bedarf zeigen.                                 |
+| Recherche         | Deduplizierte Aufträge pro Akteur und Prüfumfang. Abgelaufene Sperren wieder freigeben. Zusammengehörige Änderungen in D1 atomar veröffentlichen.    |
 
 **Wiederverwendung aus Tilsyn-Log.** Die Muster aus `packages/worker/src/ai/vertexAuth.ts`, `vertexClient.ts` und `db/aiUsage.ts` für OAuth-Token-Cache, multimodales JSON, Fehlerbehandlung und atomare Tageskontingente übernehmen. Separate Projektkonfiguration und Zugangsdaten verwenden. Eigene kurze Wartezeit für die Oberfläche, getrennt von der Laufzeit des Hintergrundauftrags. Modell und Region konfigurierbar halten.
 

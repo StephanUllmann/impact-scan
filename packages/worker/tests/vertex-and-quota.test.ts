@@ -66,7 +66,7 @@ describe('VertexTokenProvider & config parsing', () => {
     let tokenCalls = 0;
 
     // Simulate Cloudflare Workers workerd brand-check on globalThis.fetch
-    const mockFetch = (async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+    const mockFetch = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
       if (this !== undefined && this !== globalThis) {
         throw new TypeError('Illegal invocation: function called with incorrect this reference');
       }
@@ -81,7 +81,7 @@ describe('VertexTokenProvider & config parsing', () => {
         expires_in: 3600,
         token_type: 'Bearer',
       });
-    }) as typeof fetch;
+    } as typeof fetch;
 
     const provider = new VertexTokenProvider(
       {
@@ -122,7 +122,7 @@ describe('VertexOcrClient multimodal structured JSON & error handling', () => {
     const privateKey = await generateTestPemPrivateKey();
     const seenUrls: string[] = [];
 
-    const mockFetch = (async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+    const mockFetch = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
       if (this !== undefined && this !== globalThis) {
         throw new TypeError('Illegal invocation: function called with incorrect this reference');
       }
@@ -177,7 +177,7 @@ describe('VertexOcrClient multimodal structured JSON & error handling', () => {
           totalTokenCount: 1430,
         },
       });
-    }) as typeof fetch;
+    } as typeof fetch;
 
     const client = new VertexOcrClient(
       {
@@ -311,8 +311,10 @@ describe('AiUsageRepository atomic daily quotas & telemetry', () => {
 
 it('reuses OAuth across OCR requests within an app and refreshes on credential changes', async () => {
   const env: Env = {
-    DB: createTestD1(MIGRATIONS), ALLOW_DEV_AUTH: 'true',
-    VERTEX_PROJECT_ID: 'test', VERTEX_CLIENT_EMAIL: 'first@example.test',
+    DB: createTestD1(MIGRATIONS),
+    ALLOW_DEV_AUTH: 'true',
+    VERTEX_PROJECT_ID: 'test',
+    VERTEX_CLIENT_EMAIL: 'first@example.test',
     VERTEX_PRIVATE_KEY: await generateTestPemPrivateKey(),
   };
   let exchanges = 0;
@@ -329,7 +331,9 @@ it('reuses OAuth across OCR requests within an app and refreshes on credential c
     body.set('requestId', id);
     body.set('gtin', '2000000000084');
     body.set('image', new Blob([new Uint8Array([0xff, 0xd8, 0xff])]), 'label.jpg');
-    expect((await app.request('/api/scans/test-scan/ocr', { method: 'POST', body }, { ...env })).status).toBe(200);
+    expect(
+      (await app.request('/api/scans/test-scan/ocr', { method: 'POST', body }, { ...env })).status
+    ).toBe(200);
   }
   await upload('request-1');
   await upload('request-2');

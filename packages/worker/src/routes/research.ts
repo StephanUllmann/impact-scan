@@ -1,10 +1,13 @@
 import type { Hono } from 'hono';
 import {
   ActorResearchRequestSchema,
+  collectEvidence,
   DipImportBatchRequestSchema,
   DocumentExtractionRequestSchema,
+  evaluateProduct,
   PrtrImportBatchRequestSchema,
   StatementReviewRequestSchema,
+  validateGtin,
   VerifiedIncidentBatchRequestSchema,
   type DocumentExtractionResponse,
   type ResearchJob,
@@ -21,6 +24,8 @@ import { ResearchRepository } from '../db/researchRepository.js';
 import { DipClient } from '../services/dipClient.js';
 import { GleifClient } from '../services/gleifClient.js';
 import { LobbyregisterClient } from '../services/lobbyregisterClient.js';
+import { OpenFoodFactsClient } from '../services/openFoodFacts.js';
+import { ProductResearchService } from '../services/productResearch.js';
 import { WikidataClient } from '../services/wikidataClient.js';
 import type { Env, WorkerDeps } from '../types.js';
 
@@ -63,6 +68,135 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     return cachedDocExtractor;
   };
 
+  // On-demand open-data + Gemini product/company research (Way A + Way B)
+  app.post('/api/research/products/:gtin', async (c) => {
+    const gtinCheck = validateGtin(c.req.param('gtin') ?? '');
+    if (!gtinCheck.ok) {
+      return c.json({ error: gtinCheck.code, message: gtinCheck.message }, 400);
+    }
+
+    let forceRefresh = false;
+    try {
+      const raw = (await c.req.json()) as { forceRefresh?: unknown } | null;
+      if (raw && typeof raw.forceRefresh === 'boolean') {
+        forceRefresh = raw.forceRefresh;
+      }
+    } catch {
+      // Optional empty body is allowed
+    }
+
+    const repo = new ImpactScanRepository(c.env.DB);
+    const nowDate = now();
+    const nowIso = nowDate.toISOString();
+    let data = await repo.loadFullSnapshotData();
+    let product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
+    let offBrandOwner: string | null = null;
+    let offStores: string | null = null;
+
+    if (!product || forceRefresh) {
+      const wait = await repo.reserveOffRequest(nowDate.getTime());
+      if (wait !== null) {
+        if (!product) {
+          c.header('Retry-After', String(wait));
+          return c.json(
+            {
+              error: 'off_rate_limited',
+              message:
+                'Open Food Facts ist vorübergehend gedrosselt. Bitte später erneut versuchen.',
+              retryAfterSeconds: wait,
+            },
+            429
+          );
+        }
+      } else {
+        const offRes = await new OpenFoodFactsClient(
+          c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
+          c.env.OFF_USER_AGENT || 'impact-scan/0.4 (private grocery lookup)',
+          fetchFn
+        ).fetchProduct(gtinCheck.gtin);
+        if (offRes.status === 'found') {
+          offBrandOwner = offRes.brandOwner;
+          offStores = offRes.stores;
+          await repo.saveOpenFoodFactsProduct({
+            gtin: offRes.gtin,
+            name: offRes.name,
+            brandText: offRes.brandText,
+            validMarks: offRes.validMarks,
+            ignoredCodes: offRes.ignoredCodes,
+            lastModifiedAt: offRes.lastModifiedAt,
+            sourceUrl: offRes.sourceUrl,
+            nowIso,
+          });
+          data = await repo.loadFullSnapshotData();
+          product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
+        } else if (offRes.status === 'not_found') {
+          await repo.saveCatalogMiss(gtinCheck.gtin, nowIso);
+        } else {
+          await repo.deferCatalogLookup(
+            gtinCheck.gtin,
+            new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
+            offRes.status === 'rate_limited'
+          );
+          if (!product) {
+            c.header('Retry-After', String(offRes.retryAfterSeconds));
+            return c.json(
+              {
+                error: offRes.status === 'rate_limited' ? 'off_rate_limited' : offRes.errorCode,
+                message: 'Open Food Facts ist vorübergehend nicht erreichbar oder gedrosselt.',
+                retryAfterSeconds: offRes.retryAfterSeconds,
+              },
+              offRes.status === 'rate_limited' ? 429 : 503
+            );
+          }
+        }
+      }
+    }
+
+    if (!product) {
+      return c.json(
+        {
+          error: 'product_not_found',
+          message: 'Produkt weder im Bestand noch bei Open Food Facts gefunden.',
+        },
+        404
+      );
+    }
+
+    const researchService = new ProductResearchService(c.env, deps);
+    const research = await researchService.researchProduct({
+      product,
+      brandOwnerHint: offBrandOwner,
+      storesHint: offStores,
+      forceRefresh,
+    });
+
+    const [updatedData, decisions, meta] = await Promise.all([
+      repo.loadFullSnapshotData(),
+      repo.listPersonalDecisions(),
+      repo.getSnapshotMetaRow(),
+    ]);
+    const updatedProduct = updatedData.products.find((p) => p.gtin === gtinCheck.gtin) ?? product;
+    const evaluation = evaluateProduct({
+      gtin: gtinCheck.gtin,
+      data: updatedData,
+      personalDecisions: decisions,
+      evaluationDate: now().toISOString(),
+    });
+    const evidence = collectEvidence(updatedData.evidence, evaluation.evidenceIds);
+
+    return c.json(
+      {
+        gtin: gtinCheck.gtin,
+        product: updatedProduct,
+        evaluation,
+        evidence,
+        research,
+        snapshotVersion: meta.version,
+      },
+      research.status === 'quota_exceeded' ? 429 : 200
+    );
+  });
+
   // Deduplicated actor research across Wikidata/Wikipedia, GLEIF, Lobbyregister, and DIP
   app.post('/api/research/actors/:actorId', async (c) => {
     const actorId = c.req.param('actorId').trim();
@@ -93,8 +227,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     const req = parsed.data;
-    const userAgent =
-      c.env.OFF_USER_AGENT || 'impact-scan/0.3 (private grocery lookup)';
+    const userAgent = c.env.OFF_USER_AGENT || 'impact-scan/0.3 (private grocery lookup)';
     const results: Array<{ scope: string; job: ResearchJob; details?: unknown }> = [];
 
     for (const scope of req.scopes) {
@@ -190,7 +323,8 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
               sourceVersion: null,
               resultSummary: 'Wikidata vorübergehend nicht erreichbar – später erneut versuchen.',
               resultPayload: null,
-              errorCode: wdRes.status === 'rate_limited' ? 'wikidata_rate_limited' : wdRes.errorCode,
+              errorCode:
+                wdRes.status === 'rate_limited' ? 'wikidata_rate_limited' : wdRes.errorCode,
               retryAfterSeconds: wdRes.retryAfterSeconds,
               nowIso: doneIso,
             });
@@ -409,7 +543,10 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const repo = new ResearchRepository(c.env.DB);
     const job = await repo.getResearchJob(id);
     if (!job) {
-      return c.json({ error: 'research_job_not_found', message: 'Recherche-Auftrag nicht gefunden.' }, 404);
+      return c.json(
+        { error: 'research_job_not_found', message: 'Recherche-Auftrag nicht gefunden.' },
+        404
+      );
     }
     return c.json({ job }, 200);
   });
@@ -432,7 +569,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const parsed = DipImportBatchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { error: 'validation_error', message: 'Ungültiger DIP-Import.', issues: parsed.error.issues },
+        {
+          error: 'validation_error',
+          message: 'Ungültiger DIP-Import.',
+          issues: parsed.error.issues,
+        },
         400
       );
     }
@@ -444,7 +585,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     });
     if (!result.ok) {
       return c.json(
-        { error: 'import_rejected', message: result.errors.join(' '), importRunId: result.importRunId },
+        {
+          error: 'import_rejected',
+          message: result.errors.join(' '),
+          importRunId: result.importRunId,
+        },
         422
       );
     }
@@ -465,7 +610,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const parsed = PrtrImportBatchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { error: 'validation_error', message: 'Ungültiger PRTR-Import.', issues: parsed.error.issues },
+        {
+          error: 'validation_error',
+          message: 'Ungültiger PRTR-Import.',
+          issues: parsed.error.issues,
+        },
         400
       );
     }
@@ -477,7 +626,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     });
     if (!result.ok) {
       return c.json(
-        { error: 'import_rejected', message: result.errors.join(' '), importRunId: result.importRunId },
+        {
+          error: 'import_rejected',
+          message: result.errors.join(' '),
+          importRunId: result.importRunId,
+        },
         422
       );
     }
@@ -514,7 +667,11 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     });
     if (!result.ok) {
       return c.json(
-        { error: 'import_rejected', message: result.errors.join(' '), importRunId: result.importRunId },
+        {
+          error: 'import_rejected',
+          message: result.errors.join(' '),
+          importRunId: result.importRunId,
+        },
         422
       );
     }
@@ -792,6 +949,9 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     const snap = await new ImpactScanRepository(c.env.DB).getSnapshotMetaRow();
-    return c.json({ ok: true, newEvidenceId: res.newEvidenceId, snapshotVersion: snap.version }, 200);
+    return c.json(
+      { ok: true, newEvidenceId: res.newEvidenceId, snapshotVersion: snap.version },
+      200
+    );
   });
 }

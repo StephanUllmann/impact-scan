@@ -12,12 +12,7 @@ const IsoDateSchema = z.union([z.iso.date(), z.iso.datetime({ offset: true })], 
   error: 'Datum muss im ISO-Format vorliegen (z. B. 2026-05-12).',
 });
 
-export const ResearchScopeSchema = z.enum([
-  'wikidata',
-  'gleif',
-  'lobbyregister',
-  'dip_donations',
-]);
+export const ResearchScopeSchema = z.enum(['wikidata', 'gleif', 'lobbyregister', 'dip_donations']);
 export type ResearchScope = z.infer<typeof ResearchScopeSchema>;
 
 export const ResearchJobStatusSchema = z.enum(['queued', 'processing', 'completed', 'failed']);
@@ -83,7 +78,9 @@ export const WikidataEntityCandidateSchema = z.object({
 });
 export type WikidataEntityCandidate = z.infer<typeof WikidataEntityCandidateSchema>;
 
-export function mapWikidataPropertyToRole(property: WikidataProperty): z.infer<typeof RelationshipRoleSchema> {
+export function mapWikidataPropertyToRole(
+  property: WikidataProperty
+): z.infer<typeof RelationshipRoleSchema> {
   switch (property) {
     case 'P176':
       return 'manufactured_by';
@@ -190,30 +187,41 @@ export type GleifConsolidation = z.infer<typeof GleifConsolidationSchema>;
 
 // --- Bundestag DIP Corporate Donations (A15/A16 compliant) ---
 
-export const DipDonationInputSchema = z.object({
-  sourceKey: z.string().min(1).max(200),
-  documentNumber: z.string().min(1).max(64), // e.g. "21/8910"
-  documentVersion: z.string().min(1).max(64).default('final'), // e.g. "vorab", "final", "berichtigung-1"
-  pageNumber: z.number().int().positive().nullable().default(null),
-  actorId: z.string().min(1).nullable().default(null),
-  donorName: z.string().min(1).max(300),
-  donorKind: z.enum(['legal_entity', 'private_individual']),
-  recipient: z.string().min(1).max(200),
-  amountCents: z.number().int().positive(),
-  currency: z.string().min(3).max(8).default('EUR'),
-  reportType: z.enum(['single_major_donation', 'annual_summary']),
-  donationDate: IsoDateSchema.nullable().default(null), // Eingang der Spende/Ankündigung
-  noticeReceivedDate: IsoDateSchema.nullable().default(null), // Eingang der Anzeige
-  publishedAt: IsoDateSchema.nullable().default(null), // Veröffentlichung
-  periodStart: IsoDateSchema.nullable().default(null),
-  periodEnd: IsoDateSchema.nullable().default(null),
-  url: z.string().url().nullable().default(null),
-  supersedesSourceKey: z.string().nullable().default(null),
-  retracted: z.boolean().default(false),
-}).refine((rec) => rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt ?? rec.periodEnd ?? rec.periodStart, {
-  path: ['donationDate'],
-  error: 'Datum oder Zeitraum fehlt – ohne Datum bleibt die Spende in der Bewertung unberücksichtigt.',
-});
+export const DipDonationInputSchema = z
+  .object({
+    sourceKey: z.string().min(1).max(200),
+    documentNumber: z.string().min(1).max(64), // e.g. "21/8910"
+    documentVersion: z.string().min(1).max(64).default('final'), // e.g. "vorab", "final", "berichtigung-1"
+    pageNumber: z.number().int().positive().nullable().default(null),
+    actorId: z.string().min(1).nullable().default(null),
+    donorName: z.string().min(1).max(300),
+    donorKind: z.enum(['legal_entity', 'private_individual']),
+    recipient: z.string().min(1).max(200),
+    amountCents: z.number().int().positive(),
+    currency: z.string().min(3).max(8).default('EUR'),
+    reportType: z.enum(['single_major_donation', 'annual_summary']),
+    donationDate: IsoDateSchema.nullable().default(null), // Eingang der Spende/Ankündigung
+    noticeReceivedDate: IsoDateSchema.nullable().default(null), // Eingang der Anzeige
+    publishedAt: IsoDateSchema.nullable().default(null), // Veröffentlichung
+    periodStart: IsoDateSchema.nullable().default(null),
+    periodEnd: IsoDateSchema.nullable().default(null),
+    url: z.string().url().nullable().default(null),
+    supersedesSourceKey: z.string().nullable().default(null),
+    retracted: z.boolean().default(false),
+  })
+  .refine(
+    (rec) =>
+      rec.donationDate ??
+      rec.noticeReceivedDate ??
+      rec.publishedAt ??
+      rec.periodEnd ??
+      rec.periodStart,
+    {
+      path: ['donationDate'],
+      error:
+        'Datum oder Zeitraum fehlt – ohne Datum bleibt die Spende in der Bewertung unberücksichtigt.',
+    }
+  );
 export type DipDonationInput = z.infer<typeof DipDonationInputSchema>;
 
 export interface DeduplicatedDipResult {
@@ -224,10 +232,7 @@ export interface DeduplicatedDipResult {
 }
 
 function normalizeLookupKey(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function versionRank(version: string): number {
@@ -238,19 +243,36 @@ function versionRank(version: string): number {
   return 2;
 }
 
-type DipIdentity = Pick<DipDonationInput,
-  'actorId' | 'recipient' | 'reportType' | 'periodStart' | 'periodEnd' | 'donationDate' |
-  'noticeReceivedDate' | 'publishedAt' | 'amountCents' | 'documentNumber' | 'currency'>;
+type DipIdentity = Pick<
+  DipDonationInput,
+  | 'actorId'
+  | 'recipient'
+  | 'reportType'
+  | 'periodStart'
+  | 'periodEnd'
+  | 'donationDate'
+  | 'noticeReceivedDate'
+  | 'publishedAt'
+  | 'amountCents'
+  | 'documentNumber'
+  | 'currency'
+>;
 
 export function dipIdentity(rec: DipIdentity): string {
   const date = rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt;
   const precision = rec.reportType === 'annual_summary' ? 4 : 10;
-  const period = rec.reportType === 'single_major_donation' && date
-    ? date.slice(0, 10)
-    : [rec.periodStart?.slice(0, precision), rec.periodEnd?.slice(0, precision)];
+  const period =
+    rec.reportType === 'single_major_donation' && date
+      ? date.slice(0, 10)
+      : [rec.periodStart?.slice(0, precision), rec.periodEnd?.slice(0, precision)];
   return JSON.stringify([
-    rec.actorId, normalizeLookupKey(rec.recipient), rec.reportType, period,
-    rec.amountCents, rec.currency, normalizeLookupKey(rec.documentNumber),
+    rec.actorId,
+    normalizeLookupKey(rec.recipient),
+    rec.reportType,
+    period,
+    rec.amountCents,
+    rec.currency,
+    normalizeLookupKey(rec.documentNumber),
   ]);
 }
 
@@ -325,11 +347,7 @@ export function deduplicateDipDonations(records: DipDonationInput[]): Deduplicat
 
 // --- Lobbyregister (Targeted link + summary only, NO bulk mirror, NO person lists) ---
 
-export const LobbyregisterRoleSchema = z.enum([
-  'direct',
-  'commissioned',
-  'association_member',
-]);
+export const LobbyregisterRoleSchema = z.enum(['direct', 'commissioned', 'association_member']);
 export type LobbyregisterRole = z.infer<typeof LobbyregisterRoleSchema>;
 
 export const LobbyregisterEntrySummarySchema = z.object({
@@ -380,27 +398,30 @@ export const EvidenceInputSchema = z.object({
 });
 export type EvidenceInput = z.infer<typeof EvidenceInputSchema>;
 
-export const VerifiedIncidentInputSchema = z.object({
-  id: z.string().min(1).max(128).optional(),
-  actorId: z.string().min(1),
-  category: z.enum(['environment', 'labor']),
-  eventType: z.string().min(1).max(100),
-  title: z.string().min(1).max(200),
-  summary: z.string().min(1).max(1000),
-  location: z.string().max(200).nullable().optional(),
-  caseNumber: z.string().min(1).max(120),
-  authorityOrCourt: z.string().min(1).max(200),
-  occurredOn: IsoDateSchema.nullable().optional(),
-  periodStart: IsoDateSchema.nullable().optional(),
-  periodEnd: IsoDateSchema.nullable().optional(),
-  proceduralStatus: ProceduralStatusSchema,
-  remediationNote: z.string().max(1000).nullable().optional(),
-  retracted: z.boolean().optional().default(false),
-  evidence: EvidenceInputSchema,
-}).refine((rec) => rec.occurredOn ?? rec.periodEnd ?? rec.periodStart, {
-  path: ['occurredOn'],
-  error: 'Datum oder Zeitraum fehlt – ohne Datum bleibt der Verstoß in der Bewertung unberücksichtigt.',
-});
+export const VerifiedIncidentInputSchema = z
+  .object({
+    id: z.string().min(1).max(128).optional(),
+    actorId: z.string().min(1),
+    category: z.enum(['environment', 'labor']),
+    eventType: z.string().min(1).max(100),
+    title: z.string().min(1).max(200),
+    summary: z.string().min(1).max(1000),
+    location: z.string().max(200).nullable().optional(),
+    caseNumber: z.string().min(1).max(120),
+    authorityOrCourt: z.string().min(1).max(200),
+    occurredOn: IsoDateSchema.nullable().optional(),
+    periodStart: IsoDateSchema.nullable().optional(),
+    periodEnd: IsoDateSchema.nullable().optional(),
+    proceduralStatus: ProceduralStatusSchema,
+    remediationNote: z.string().max(1000).nullable().optional(),
+    retracted: z.boolean().optional().default(false),
+    evidence: EvidenceInputSchema,
+  })
+  .refine((rec) => rec.occurredOn ?? rec.periodEnd ?? rec.periodStart, {
+    path: ['occurredOn'],
+    error:
+      'Datum oder Zeitraum fehlt – ohne Datum bleibt der Verstoß in der Bewertung unberücksichtigt.',
+  });
 export type VerifiedIncidentInput = z.infer<typeof VerifiedIncidentInputSchema>;
 
 // --- Statement Review / Conflict Handling (Confirm / Dispute / Revoke) ---
@@ -462,7 +483,12 @@ export const DocumentExtractionRequestSchema = z.object({
 export type DocumentExtractionRequest = z.infer<typeof DocumentExtractionRequestSchema>;
 
 export const ExtractedFactCandidateSchema = z.object({
-  factKind: z.enum(['corporate_donation', 'ownership_change', 'environment_incident', 'labor_incident']),
+  factKind: z.enum([
+    'corporate_donation',
+    'ownership_change',
+    'environment_incident',
+    'labor_incident',
+  ]),
   actorName: z.string().min(1),
   summary: z.string().min(1),
   citationLocator: z.string().min(1),
@@ -519,9 +545,7 @@ export function validateImportBatch(params: {
   if (!Number.isInteger(params.recordCount) || params.recordCount < 0) {
     errors.push('Ungültige Datensatzanzahl.');
   } else if (params.recordCount === 0 && !params.allowEmptyConfirmedZero) {
-    errors.push(
-      'Leerer Import abgelehnt – bestehender Datenbestand bleibt unverändert.'
-    );
+    errors.push('Leerer Import abgelehnt – bestehender Datenbestand bleibt unverändert.');
   }
   return { valid: errors.length === 0, errors };
 }
@@ -556,9 +580,18 @@ export type VerifiedIncidentBatchRequest = z.infer<typeof VerifiedIncidentBatchR
 
 export const ActorResearchRequestSchema = z.object({
   scopes: z.array(ResearchScopeSchema).min(1).max(4),
-  wikidataQid: z.string().regex(/^Q\d+$/).optional(),
-  lei: z.string().regex(/^[A-Z0-9]{20}$/).optional(),
-  lobbyregisterNumber: z.string().regex(/^R\d{6}$/).optional(),
+  wikidataQid: z
+    .string()
+    .regex(/^Q\d+$/)
+    .optional(),
+  lei: z
+    .string()
+    .regex(/^[A-Z0-9]{20}$/)
+    .optional(),
+  lobbyregisterNumber: z
+    .string()
+    .regex(/^R\d{6}$/)
+    .optional(),
   lobbyregisterEntryId: z.string().min(1).max(32).optional(),
   forceRefresh: z.boolean().optional().default(false),
 });

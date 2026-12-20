@@ -25,6 +25,7 @@ import {
   reevaluateHistoryLocally,
   runFullSync,
   submitLabelPhotoForScan,
+  syncSnapshotFromServer,
 } from './services/syncManager.js';
 import {
   clearAllLocalData,
@@ -58,7 +59,10 @@ export function App() {
   const [history, setHistory] = useState<LocalScanEntry[]>([]);
   const [decisions, setDecisions] = useState<PersonalDecision[]>([]);
   const [ruleProfile, setRuleProfile] = useState<RuleProfile>(DEFAULT_RULE_PROFILE);
-  const coverageOptions = useMemo(() => ({ ruleProfile, personalDecisions: decisions }), [ruleProfile, decisions]);
+  const coverageOptions = useMemo(
+    () => ({ ruleProfile, personalDecisions: decisions }),
+    [ruleProfile, decisions]
+  );
   const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
   const [pendingReviews, setPendingReviews] = useState<PendingReviewItem[]>([]);
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
@@ -92,8 +96,14 @@ export function App() {
         setAuthRequired(report.authRequired);
         setBannerError(report.errorMessage);
         if (!report.authRequired) {
-          apiClient.getAiUsage().then(setAiUsage).catch(() => {});
-          apiClient.listPendingReviews().then(setPendingReviews).catch(() => {});
+          apiClient
+            .getAiUsage()
+            .then(setAiUsage)
+            .catch(() => {});
+          apiClient
+            .listPendingReviews()
+            .then(setPendingReviews)
+            .catch(() => {});
         }
         await refreshLocalState();
       } catch (err) {
@@ -107,11 +117,14 @@ export function App() {
 
   // Initial local load + startup sync + online/visibility resumption listeners
   useEffect(() => {
-    void refreshLocalState().then(() => {
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        void triggerSync(false);
+    let cancelled = false;
+    async function initialize() {
+      await refreshLocalState();
+      if (!cancelled && (typeof navigator === 'undefined' || navigator.onLine)) {
+        await triggerSync(false);
       }
-    });
+    }
+    void initialize();
 
     const onOnline = () => {
       setIsOnline(true);
@@ -130,6 +143,7 @@ export function App() {
     window.addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      cancelled = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -153,9 +167,7 @@ export function App() {
         await refreshLocalState();
         if (scanNo === scanCounter.current) setLatestScanId(res.entry.id);
       } catch (err) {
-        setBannerError(
-          err instanceof Error ? err.message : 'Speichern fehlgeschlagen.'
-        );
+        setBannerError(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.');
         if (scanNo === scanCounter.current) setLatestScanId(null);
       } finally {
         if (scanNo === scanCounter.current) setCheckingGtin(null);
@@ -183,7 +195,10 @@ export function App() {
         });
         setAuthRequired(res.authRequired);
         if (isOnline && !res.authRequired) {
-          apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+          apiClient
+            .getAiUsage()
+            .then(setAiUsage)
+            .catch(() => {});
         }
         await refreshLocalState();
       } catch (err) {
@@ -208,7 +223,10 @@ export function App() {
         });
         setAuthRequired(res.authRequired);
         if (isOnline && !res.authRequired) {
-          apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+          apiClient
+            .getAiUsage()
+            .then(setAiUsage)
+            .catch(() => {});
         }
         await refreshLocalState();
       } catch (err) {
@@ -321,6 +339,32 @@ export function App() {
     [apiClient, triggerSync]
   );
 
+  const handleResearchProduct = useCallback(
+    async (gtin: string, forceRefresh = true): Promise<string> => {
+      try {
+        setBannerError(null);
+        const res = await apiClient.researchProduct(gtin, forceRefresh);
+        await syncSnapshotFromServer(apiClient);
+        await reevaluateHistoryLocally();
+        apiClient
+          .getAiUsage()
+          .then(setAiUsage)
+          .catch(() => {});
+        await refreshLocalState();
+        return res.research.message;
+      } catch (err) {
+        if (err instanceof AccessExpiredError) {
+          setAuthRequired(true);
+          throw err;
+        }
+        const msg = err instanceof Error ? err.message : 'Recherche fehlgeschlagen.';
+        setBannerError(msg);
+        throw err;
+      }
+    },
+    [apiClient, refreshLocalState]
+  );
+
   const handleRemoveDecision = useCallback(
     async (decisionId: string) => {
       await deleteLocalDecision(decisionId);
@@ -359,14 +403,14 @@ export function App() {
   // Only this session's scan: an old answer on start could be mistaken for the product in hand.
   const latestScan = history.find((h) => h.id === latestScanId) ?? null;
 
-  const detailEntry = detailEntryId ? history.find((h) => h.id === detailEntryId) ?? null : null;
+  const detailEntry = detailEntryId ? (history.find((h) => h.id === detailEntryId) ?? null) : null;
   const detailOverride = detailEntry
-    ? decisions.find(
+    ? (decisions.find(
         (d) =>
           d.decisionKind === 'override_status' &&
           d.targetType === 'product' &&
           d.targetId === detailEntry.gtin
-      ) ?? null
+      ) ?? null)
     : null;
 
   return (
@@ -384,18 +428,16 @@ export function App() {
               <strong>Anmeldung abgelaufen.</strong> Offene Scans bleiben auf diesem Gerät
               gespeichert und werden nach erneuter Anmeldung fortgesetzt.
             </div>
-            <a className="btn btn--sm" href="/api/login">Anmelden</a>
+            <a className="btn btn--sm" href="/api/login">
+              Anmelden
+            </a>
           </div>
         )}
 
         {bannerError && !authRequired && (
           <div className="banner" role="alert">
             <span>{bannerError}</span>
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={() => setBannerError(null)}
-            >
+            <button type="button" className="btn btn--sm" onClick={() => setBannerError(null)}>
               OK
             </button>
           </div>
@@ -462,12 +504,14 @@ export function App() {
           topics={ruleProfile.topics}
           snapshotData={snapshot?.data ?? null}
           existingOverride={detailOverride}
+          isOnline={isOnline}
           onClose={() => setDetailEntryId(null)}
           onConfirmPackMark={handleConfirmPackMark}
           onUploadLabelPhoto={handleUploadLabelPhoto}
           onDismissOcr={handleDismissOcr}
           onSaveOverride={handleSaveOverride}
           onRemoveOverride={handleRemoveDecision}
+          onResearchProduct={handleResearchProduct}
         />
       )}
 

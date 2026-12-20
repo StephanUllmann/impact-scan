@@ -87,11 +87,7 @@ export class ImpactScanApiClient {
       if (contentType.includes('text/html')) {
         throw new AccessExpiredError();
       }
-      throw new ApiError(
-        response.status,
-        'unexpected_content_type',
-        'Unerwartete Serverantwort.'
-      );
+      throw new ApiError(response.status, 'unexpected_content_type', 'Unerwartete Serverantwort.');
     }
 
     if (response.status === 304) {
@@ -229,5 +225,42 @@ export class ImpactScanApiClient {
   async listImportRuns(): Promise<ImportRun[]> {
     const res = await this.requestJson<{ runs: ImportRun[] }>('/api/imports');
     return ImportRunSchema.array().parse(res.data.runs);
+  }
+
+  async researchProduct(
+    gtin: string,
+    forceRefresh = false
+  ): Promise<{
+    gtin: string;
+    snapshotVersion: string;
+    research: {
+      ran: boolean;
+      reusedCachedActor: boolean;
+      actorId: string | null;
+      findingsCount: number;
+      sourcesChecked: number;
+      status: 'completed' | 'reused' | 'skipped' | 'quota_exceeded' | 'failed';
+      message: string;
+      errorCode: string | null;
+    };
+  }> {
+    const res = await this.requestJson<{
+      gtin: string;
+      snapshotVersion: string;
+      research: {
+        ran: boolean;
+        reusedCachedActor: boolean;
+        actorId: string | null;
+        findingsCount: number;
+        sourcesChecked: number;
+        status: 'completed' | 'reused' | 'skipped' | 'quota_exceeded' | 'failed';
+        message: string;
+        errorCode: string | null;
+      };
+    }>(`/api/research/products/${encodeURIComponent(gtin)}`, {
+      method: 'POST',
+      body: JSON.stringify({ forceRefresh }),
+    });
+    return res.data;
   }
 }

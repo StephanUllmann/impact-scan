@@ -1,4 +1,9 @@
-import { isPrimaryLinkEvidence, type EvidenceInput, type PendingReviewItem, type StatementReviewRequest } from '@impact-scan/shared';
+import {
+  isPrimaryLinkEvidence,
+  type EvidenceInput,
+  type PendingReviewItem,
+  type StatementReviewRequest,
+} from '@impact-scan/shared';
 import { EVIDENCE_CONFLICT, insertManualEvidence, publishEvidenceBatch } from './manualEvidence.js';
 import { addDaysIso } from './researchUtils.js';
 import { publishVersion } from './repository.js';
@@ -19,7 +24,9 @@ export class ReviewRepository {
   async listPendingReviewItems(): Promise<PendingReviewItem[]> {
     const [actorsRes, productsRes, linksRes, relsRes, eventsRes, seRes] = await Promise.all([
       this.db.prepare('SELECT id, name FROM actors').all<{ id: string; name: string }>(),
-      this.db.prepare('SELECT id, name, gtin FROM products').all<{ id: string; name: string; gtin: string }>(),
+      this.db
+        .prepare('SELECT id, name, gtin FROM products')
+        .all<{ id: string; name: string; gtin: string }>(),
       this.db
         .prepare(
           "SELECT id, product_id, actor_id, role, checked_at, evidence_status FROM product_actor_links WHERE evidence_status IN ('candidate', 'disputed') ORDER BY checked_at DESC"
@@ -42,12 +49,16 @@ export class ReviewRepository {
         )
         .all<Record<string, unknown>>(),
       this.db
-        .prepare('SELECT statement_type, statement_id, stance FROM statement_evidence se JOIN evidence e ON e.id = se.evidence_id WHERE e.retracted_at IS NULL')
+        .prepare(
+          'SELECT statement_type, statement_id, stance FROM statement_evidence se JOIN evidence e ON e.id = se.evidence_id WHERE e.retracted_at IS NULL'
+        )
         .all<{ statement_type: string; statement_id: string; stance: string }>(),
     ]);
 
     const actorNames = new Map((actorsRes.results ?? []).map((a) => [a.id, a.name]));
-    const productNames = new Map((productsRes.results ?? []).map((p) => [p.id, `${p.name} (${p.gtin})`]));
+    const productNames = new Map(
+      (productsRes.results ?? []).map((p) => [p.id, `${p.name} (${p.gtin})`])
+    );
 
     const counts = new Map<string, { supports: number; disputes: number }>();
     for (const row of seRes.results ?? []) {
@@ -122,17 +133,21 @@ export class ReviewRepository {
   }
 
   private async hasPrimarySupport(type: keyof typeof linkTables, id: string) {
-    const rows = await this.db.prepare(`
+    const rows = await this.db
+      .prepare(`
       SELECT e.source_name AS sourceName, e.url, e.citation_locator AS citationLocator
       FROM statement_evidence se JOIN evidence e ON e.id = se.evidence_id
       WHERE se.statement_type = ? AND se.statement_id = ? AND se.stance = 'supports'
         AND e.retracted_at IS NULL
-    `).bind(type, id).all<LinkProof>();
+    `)
+      .bind(type, id)
+      .all<LinkProof>();
     return rows.results.some(isPrimaryLinkEvidence);
   }
 
   private async reopenUnsupportedLinks(evidenceId: string, nowIso: string) {
-    const rows = await this.db.prepare(`
+    const rows = await this.db
+      .prepare(`
       SELECT se.evidence_id AS proofId, affected.statement_type AS type, affected.statement_id AS id,
              e.source_name AS sourceName, e.url, e.citation_locator AS citationLocator
       FROM statement_evidence affected
@@ -141,19 +156,25 @@ export class ReviewRepository {
       WHERE affected.evidence_id = ? AND affected.stance = 'supports'
         AND affected.statement_type IN ('product_actor_link', 'actor_relationship')
         AND se.stance = 'supports' AND e.retracted_at IS NULL
-    `).bind(evidenceId).all<LinkProof & { proofId: string; type: keyof typeof linkTables; id: string }>();
+    `)
+      .bind(evidenceId)
+      .all<LinkProof & { proofId: string; type: keyof typeof linkTables; id: string }>();
     const updates: D1PreparedStatement[] = [];
     for (const [type, table] of Object.entries(linkTables)) {
-      const links = rows.results.filter(row => row.type === type);
-      const affected = new Set(links.map(row => row.id));
+      const links = rows.results.filter((row) => row.type === type);
+      const affected = new Set(links.map((row) => row.id));
       for (const row of links) {
         if (row.proofId !== evidenceId && isPrimaryLinkEvidence(row)) affected.delete(row.id);
       }
       if (affected.size) {
-        updates.push(this.db.prepare(`
+        updates.push(
+          this.db
+            .prepare(`
           UPDATE ${table} SET evidence_status = 'candidate', checked_at = ?
           WHERE evidence_status = 'confirmed' AND id IN (SELECT value FROM json_each(?))
-        `).bind(nowIso, JSON.stringify([...affected])));
+        `)
+            .bind(nowIso, JSON.stringify([...affected]))
+        );
       }
     }
     return updates;
@@ -166,7 +187,9 @@ export class ReviewRepository {
   async reviewStatement(params: {
     req: StatementReviewRequest;
     nowIso: string;
-  }): Promise<{ ok: true; newEvidenceId: string | null } | { ok: false; errorCode: string; message: string }> {
+  }): Promise<
+    { ok: true; newEvidenceId: string | null } | { ok: false; errorCode: string; message: string }
+  > {
     const { req, nowIso } = params;
     const statements: D1PreparedStatement[] = [];
     let newEvidenceId: string | null = null;
@@ -205,7 +228,7 @@ export class ReviewRepository {
         this.db
           .prepare('UPDATE evidence SET retracted_at = ? WHERE id = ?')
           .bind(nowIso, req.statementId),
-        ...await this.reopenUnsupportedLinks(req.statementId, nowIso),
+        ...(await this.reopenUnsupportedLinks(req.statementId, nowIso)),
         publishVersion(this.db, nowIso)
       );
       await this.db.batch(statements);
@@ -214,16 +237,20 @@ export class ReviewRepository {
 
     const publishReview = async () => {
       statements.push(publishVersion(this.db, nowIso));
-      if (!await publishEvidenceBatch(this.db, statements)) {
+      if (!(await publishEvidenceBatch(this.db, statements))) {
         return { ok: false as const, errorCode: 'evidence_conflict', message: EVIDENCE_CONFLICT };
       }
       return { ok: true as const, newEvidenceId };
     };
 
     if (req.action === 'confirm') {
-      statements.push(this.db.prepare(
-        "DELETE FROM statement_evidence WHERE statement_type = ? AND statement_id = ? AND stance = 'disputes'"
-      ).bind(req.statementType, req.statementId));
+      statements.push(
+        this.db
+          .prepare(
+            "DELETE FROM statement_evidence WHERE statement_type = ? AND statement_id = ? AND stance = 'disputes'"
+          )
+          .bind(req.statementType, req.statementId)
+      );
     }
 
     if (req.statementType === 'product_actor_link' || req.statementType === 'actor_relationship') {
@@ -244,7 +271,8 @@ export class ReviewRepository {
           return {
             ok: false,
             errorCode: 'primary_evidence_required',
-            message: 'Für die Bestätigung einer Verbindung ist mindestens ein gültiger Primärbeleg erforderlich.',
+            message:
+              'Für die Bestätigung einer Verbindung ist mindestens ein gültiger Primärbeleg erforderlich.',
           };
         }
         if (req.evidence) addEvidence(req.evidence, 'supports');
@@ -259,7 +287,9 @@ export class ReviewRepository {
         if (req.evidence) addEvidence(req.evidence, 'disputes');
         statements.push(
           this.db
-            .prepare(`UPDATE ${table} SET evidence_status = 'disputed', checked_at = ? WHERE id = ?`)
+            .prepare(
+              `UPDATE ${table} SET evidence_status = 'disputed', checked_at = ? WHERE id = ?`
+            )
             .bind(nowIso, req.statementId)
         );
       } else {
@@ -284,7 +314,9 @@ export class ReviewRepository {
 
     if (req.action === 'revoke') {
       statements.push(
-        this.db.prepare('UPDATE events SET retracted_at = ? WHERE id = ?').bind(nowIso, req.statementId)
+        this.db
+          .prepare('UPDATE events SET retracted_at = ? WHERE id = ?')
+          .bind(nowIso, req.statementId)
       );
     } else if (req.action === 'dispute') {
       if (req.evidence) {

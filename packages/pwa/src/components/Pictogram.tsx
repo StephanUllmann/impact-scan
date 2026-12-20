@@ -1,10 +1,25 @@
 import {
-  Check, Clock, Ellipsis, Fuel, HardHat, Leaf, Minus, Shield, Tag, Vote, X, type LucideIcon,
+  Check,
+  Clock,
+  Ellipsis,
+  Fuel,
+  HardHat,
+  Leaf,
+  Minus,
+  Shield,
+  Tag,
+  Vote,
+  X,
+  type LucideIcon,
 } from 'lucide-react';
 import type { AnswerKind } from './answer.js';
 
 const ANSWER_ICONS: Record<AnswerKind, LucideIcon> = {
-  yes: X, no: Check, none: Minus, unclear: Ellipsis, pending: Clock,
+  yes: X,
+  no: Check,
+  none: Minus,
+  unclear: Ellipsis,
+  pending: Clock,
 };
 
 const TOPIC_ICONS: Record<string, LucideIcon> = {

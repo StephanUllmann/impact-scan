@@ -51,7 +51,8 @@ export function HistoryView({
 
   const row = (entry: LocalScanEntry) => {
     const answer = getAnswer(entry, topics);
-    const ocrOpen = entry.ocr &&
+    const ocrOpen =
+      entry.ocr &&
       ['pending_upload', 'uploading', 'retry_scheduled', 'auth_required'].includes(entry.ocr.state);
     return (
       <li key={entry.id}>
@@ -69,11 +70,18 @@ export function HistoryView({
             {entry.ocr?.state === 'proposal_ready' && (
               <span className="muted">Vorschlag zum Kennzeichen prüfen</span>
             )}
-            {ocrOpen && <span className="muted">Etikettenfoto: {entry.ocr?.message ?? 'wird nachgeholt'}</span>}
+            {ocrOpen && (
+              <span className="muted">
+                Etikettenfoto: {entry.ocr?.message ?? 'wird nachgeholt'}
+              </span>
+            )}
           </span>
           <time dateTime={entry.scannedAt}>
             {new Date(entry.scannedAt).toLocaleString('de-DE', {
-              day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+              day: '2-digit',
+              month: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
             })}
           </time>
         </button>
@@ -98,7 +106,8 @@ export function HistoryView({
 
       {entries.length === 0 && (
         <p role="status">
-          Noch nichts gescannt. Jedes geprüfte Produkt erscheint hier, auch wenn du ohne Netz scannst.
+          Noch nichts gescannt. Jedes geprüfte Produkt erscheint hier, auch wenn du ohne Netz
+          scannst.
         </p>
       )}
 

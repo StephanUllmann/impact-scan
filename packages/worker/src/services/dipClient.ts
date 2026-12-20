@@ -103,20 +103,18 @@ export class DipClient {
     }
 
     const limit = Math.max(1, Math.min(params.limit ?? 20, 50));
-    const documents: DipDocumentRef[] = (body.documents ?? [])
-      .slice(0, limit)
-      .map((doc) => {
-        const docNumber = (doc.dokumentnummer ?? doc.fundstelle?.dokumentnummer ?? '').trim();
-        return {
-          id: String(doc.id ?? docNumber),
-          documentNumber: docNumber || String(doc.id ?? 'unbekannt'),
-          title: (doc.titel ?? 'DIP-Drucksache').trim(),
-          publishedAt: doc.datum?.slice(0, 10) ?? null,
-          updatedAt: doc.aktualisiert ?? null,
-          pdfUrl: doc.fundstelle?.pdf_url?.trim() ?? null,
-          sourceAttribution: 'Deutscher Bundestag/Bundesrat – DIP',
-        };
-      });
+    const documents: DipDocumentRef[] = (body.documents ?? []).slice(0, limit).map((doc) => {
+      const docNumber = (doc.dokumentnummer ?? doc.fundstelle?.dokumentnummer ?? '').trim();
+      return {
+        id: String(doc.id ?? docNumber),
+        documentNumber: docNumber || String(doc.id ?? 'unbekannt'),
+        title: (doc.titel ?? 'DIP-Drucksache').trim(),
+        publishedAt: doc.datum?.slice(0, 10) ?? null,
+        updatedAt: doc.aktualisiert ?? null,
+        pdfUrl: doc.fundstelle?.pdf_url?.trim() ?? null,
+        sourceAttribution: 'Deutscher Bundestag/Bundesrat – DIP',
+      };
+    });
 
     return {
       status: 'found',

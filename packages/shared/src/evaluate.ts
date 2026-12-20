@@ -1,4 +1,10 @@
-import { donationRules, indexChecks, matchesCriterion, requiredChecks, verifiedExpiry } from './checks.js';
+import {
+  donationRules,
+  indexChecks,
+  matchesCriterion,
+  requiredChecks,
+  verifiedExpiry,
+} from './checks.js';
 import { catalogState } from './research.js';
 import { indexEvidence } from './evidence.js';
 import { evaluateEvents } from './events.js';
@@ -6,7 +12,13 @@ import { findActorsForHealthMark, parseHealthMark } from './healthMark.js';
 import { formatRoleDe } from './roles.js';
 import { formatCriterionDe } from './topics.js';
 import { resolveControlPaths, type ReachableActorNode } from './relationships.js';
-import { formatMonthYearDe, isExpiredAt, isHistoricalOnly, isValidAt, parseIsoMs } from './validity.js';
+import {
+  formatMonthYearDe,
+  isExpiredAt,
+  isHistoricalOnly,
+  isValidAt,
+  parseIsoMs,
+} from './validity.js';
 import {
   DEFAULT_RULE_PROFILE,
   type Actor,
@@ -95,10 +107,7 @@ interface InternalEvalPass {
   hadExpiredDependency: boolean;
 }
 
-function runEvaluationPass(
-  input: EvaluateProductInput,
-  ignoreExpiry: boolean
-): InternalEvalPass {
+function runEvaluationPass(input: EvaluateProductInput, ignoreExpiry: boolean): InternalEvalPass {
   const { gtin, data, evaluationDate, currentPack } = input;
   const evalMs = parseIsoMs(evaluationDate) ?? Date.now();
   const personalDecisions = input.personalDecisions ?? [];
@@ -115,10 +124,16 @@ function runEvaluationPass(
     const miss = catalogState(data, gtin, product, evalMs) === 'miss';
     return {
       status: 'unknown',
-      primaryReason: miss ? 'Produkt weder im Bestand noch bei Open Food Facts gefunden.' : 'Produkt noch nicht im Datenbestand.',
+      primaryReason: miss
+        ? 'Produkt weder im Bestand noch bei Open Food Facts gefunden.'
+        : 'Produkt noch nicht im Datenbestand.',
       hits: [],
       infoNotes: [],
-      gaps: [miss ? 'Kein Eintrag bei Open Food Facts (HTTP 404).' : 'Für diese GTIN liegen noch keine Produktdaten vor.'],
+      gaps: [
+        miss
+          ? 'Kein Eintrag bei Open Food Facts (HTTP 404).'
+          : 'Für diese GTIN liegen noch keine Produktdaten vor.',
+      ],
       involvedActors: [],
       evidenceIds: [],
       checkedScope: profile.activeCriteria,
@@ -157,9 +172,7 @@ function runEvaluationPass(
     (obs) => obs.productId === product.id && obs.confirmationStatus !== 'rejected'
   );
   const distinctObservedMarks = dedupeStrings(
-    productObservations
-      .map((o) => o.normalizedMark)
-      .filter((m): m is string => Boolean(m))
+    productObservations.map((o) => o.normalizedMark).filter((m): m is string => Boolean(m))
   );
   const distinctEstablishmentKeys = dedupeStrings(
     distinctObservedMarks.map((m) => {
@@ -182,7 +195,9 @@ function runEvaluationPass(
     ) {
       facilityResolutionMode = { kind: 'current_pack_ambiguous' };
       needsOvalHint = true;
-      gaps.push('Kennzeichen mehrdeutig – mehrere mögliche Betriebe. Bitte prüfen oder korrigieren.');
+      gaps.push(
+        'Kennzeichen mehrdeutig – mehrere mögliche Betriebe. Bitte prüfen oder korrigieren.'
+      );
     } else if (currentPack.resolvedActorId && actorMap.has(currentPack.resolvedActorId)) {
       facilityResolutionMode = { kind: 'current_pack_actor', actorId: currentPack.resolvedActorId };
     } else if (currentPack.normalizedMark) {
@@ -257,10 +272,7 @@ function runEvaluationPass(
     if (!actor) continue;
 
     // Pack-specific observation overrides earlier facility links
-    if (
-      FACILITY_ROLES.has(link.role) &&
-      facilityResolutionMode.kind !== 'default'
-    ) {
+    if (FACILITY_ROLES.has(link.role) && facilityResolutionMode.kind !== 'default') {
       continue;
     }
 
@@ -270,7 +282,9 @@ function runEvaluationPass(
     }
 
     if (evInfo.allRetracted) {
-      gaps.push(`Beleg für Zuordnung „${actor.name}“ (${formatRoleDe(link.role)}) wurde widerrufen.`);
+      gaps.push(
+        `Beleg für Zuordnung „${actor.name}“ (${formatRoleDe(link.role)}) wurde widerrufen.`
+      );
       continue;
     }
 
@@ -390,10 +404,7 @@ function runEvaluationPass(
   }
 
   // Flag missing facility gap if there were unconfirmed facility candidates or no confirmed facility when relevant
-  if (
-    !hasConfirmedFacility &&
-    facilityResolutionMode.kind === 'default'
-  ) {
+  if (!hasConfirmedFacility && facilityResolutionMode.kind === 'default') {
     if (hasUnconfirmedFacilityCandidate) {
       needsOvalHint = true;
       const candMarks = distinctObservedMarks.join(', ');
@@ -410,14 +421,31 @@ function runEvaluationPass(
   }
 
   const reachableNodes = resolveControlPaths({
-    roots, data, actorMap, getEvidenceFor, allEvidenceIdsReferenced, evalMs, ignoreExpiry,
-    gaps, involvedActors, trackExpiry,
-    onExpired: () => { hadExpiredDependency = true; },
+    roots,
+    data,
+    actorMap,
+    getEvidenceFor,
+    allEvidenceIdsReferenced,
+    evalMs,
+    ignoreExpiry,
+    gaps,
+    involvedActors,
+    trackExpiry,
+    onExpired: () => {
+      hadExpiredDependency = true;
+    },
   });
 
   const { allHits, infoNotes } = evaluateEvents({
-    data, evalMs, reachableNodes, profile, excludedActorIds, donationExclusions,
-    getEvidenceFor, allEvidenceIdsReferenced, gaps,
+    data,
+    evalMs,
+    reachableNodes,
+    profile,
+    excludedActorIds,
+    donationExclusions,
+    getEvidenceFor,
+    allEvidenceIdsReferenced,
+    gaps,
   });
 
   // 5. Evaluate check records for active criteria completeness (A12, A13)
@@ -436,14 +464,18 @@ function runEvaluationPass(
     const required = requiredChecks(profile, donationExclusions, [node.effectiveRole]);
     for (const [criterion, months] of required) {
       checkedScope.add(criterion);
-      const latestCheck = actorChecks.find(check => matchesCriterion(check, criterion));
+      const latestCheck = actorChecks.find((check) => matchesCriterion(check, criterion));
       if (!latestCheck) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
         if (criterion.startsWith('political_donation')) {
-          gaps.push(`Für ${node.actor.name} fehlt eine passende Spendenprüfung über ${months} Monate.`);
+          gaps.push(
+            `Für ${node.actor.name} fehlt eine passende Spendenprüfung über ${months} Monate.`
+          );
         } else if (criterion.startsWith('topic:')) {
-          gaps.push(`Für ${node.actor.name} fehlt eine Prüfung für „${formatCriterionDe(criterion, profile.topics)}“.`);
+          gaps.push(
+            `Für ${node.actor.name} fehlt eine Prüfung für „${formatCriterionDe(criterion, profile.topics)}“.`
+          );
         }
         continue;
       }
@@ -456,7 +488,9 @@ function runEvaluationPass(
       if (evInfo.allRetracted) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
-        gaps.push(`Prüfungsbeleg für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} wurde widerrufen.`);
+        gaps.push(
+          `Prüfungsbeleg für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} wurde widerrufen.`
+        );
         continue;
       }
 
@@ -464,7 +498,9 @@ function runEvaluationPass(
       if (expiry === null) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
-        gaps.push(`Prüfung für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} ist nicht ausreichend belegt oder abgedeckt.`);
+        gaps.push(
+          `Prüfung für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} ist nicht ausreichend belegt oder abgedeckt.`
+        );
         continue;
       }
       const checkExpired = expiry <= evalMs;
@@ -497,9 +533,16 @@ function runEvaluationPass(
   const evidenceIds = Array.from(allEvidenceIdsReferenced).sort();
 
   const details = {
-    hits: allHits, infoNotes, gaps: dedupedGaps, involvedActors, evidenceIds,
-    checkedScope: [...checkedScope], earliestExpiry: earliestExpiryIso,
-    latestCheckedAt: latestCheckedIso, needsOvalHint, hadExpiredDependency,
+    hits: allHits,
+    infoNotes,
+    gaps: dedupedGaps,
+    involvedActors,
+    evidenceIds,
+    checkedScope: [...checkedScope],
+    earliestExpiry: earliestExpiryIso,
+    latestCheckedAt: latestCheckedIso,
+    needsOvalHint,
+    hadExpiredDependency,
   };
   // Hits are already ordered by severity. Only a complete, gap-free check can be green.
   const primary = allHits[0];
@@ -512,9 +555,7 @@ function runEvaluationPass(
 
   // Unknown (⚪) — pick honest, concise reason (including A06 small-company phrasing)
   let primaryReason = 'Zu wenige verlässliche Angaben zur Firma.';
-  const hasConfirmedSmallActor = reachableNodes.some(
-    (n) => n.actor.companySize === 'small'
-  );
+  const hasConfirmedSmallActor = reachableNodes.some((n) => n.actor.companySize === 'small');
 
   if (profile.activeCriteria.length === 0) {
     primaryReason = 'Keine Prüfkriterien aktiviert.';
@@ -555,10 +596,7 @@ export function evaluateProduct(input: EvaluateProductInput): EvaluationResult {
   let staleLastCheckedAt: string | null = null;
 
   // Check if expiration caused a previously solid result (clear/concern/avoid) to become unconfirmable (A13)
-  if (
-    currentPass.status === 'unknown' &&
-    currentPass.hadExpiredDependency
-  ) {
+  if (currentPass.status === 'unknown' && currentPass.hadExpiredDependency) {
     const priorPass = runEvaluationPass(input, true);
     if (
       priorPass.status === 'clear' ||
@@ -596,7 +634,9 @@ export function evaluateProduct(input: EvaluateProductInput): EvaluationResult {
 }
 
 export function personalStatus(
-  gtin: string, automaticStatus: EvaluationStatus, personalDecisions: PersonalDecision[]
+  gtin: string,
+  automaticStatus: EvaluationStatus,
+  personalDecisions: PersonalDecision[]
 ) {
   // Personal status override ("Deine Einschätzung", A17)
   const productOverrides = personalDecisions

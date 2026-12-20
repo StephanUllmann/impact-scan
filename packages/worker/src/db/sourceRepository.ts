@@ -1,5 +1,8 @@
 import type {
-  Actor, GleifConsolidation, LobbyregisterEntrySummary, WikidataEntityCandidate,
+  Actor,
+  GleifConsolidation,
+  LobbyregisterEntrySummary,
+  WikidataEntityCandidate,
 } from '@impact-scan/shared';
 import { addDaysIso, slugId, UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 import { publishVersion } from './repository.js';
@@ -174,10 +177,13 @@ export class SourceRepository {
 
     const statements: D1PreparedStatement[] = [
       this.db
-        .prepare('UPDATE actors SET external_ids_json = json_patch(external_ids_json, ?), updated_at = ? WHERE id = ?')
+        .prepare(
+          'UPDATE actors SET external_ids_json = json_patch(external_ids_json, ?), updated_at = ? WHERE id = ?'
+        )
         .bind(JSON.stringify(nextExternalIds), nowIso, actor.id),
       // A successful lookup covers both levels, including missing parents and reporting exceptions.
-      this.db.prepare(`
+      this.db
+        .prepare(`
         DELETE FROM statement_evidence
         WHERE statement_type = 'actor_relationship' AND stance = 'supports'
           AND evidence_id GLOB 'ev-gleif-*'
@@ -185,7 +191,8 @@ export class SourceRepository {
             SELECT id FROM actor_relationships WHERE source_actor_id = ?
               AND role = 'consolidated_by' AND id GLOB 'rel-gleif-*'
           )
-      `).bind(actor.id),
+      `)
+        .bind(actor.id),
     ];
 
     let savedRelationships = 0;
@@ -264,7 +271,8 @@ export class SourceRepository {
 
     statements.push(
       // Retire only former GLEIF links without independent support.
-      this.db.prepare(`
+      this.db
+        .prepare(`
         UPDATE actor_relationships SET evidence_status = 'revoked', checked_at = ?
         WHERE source_actor_id = ? AND role = 'consolidated_by' AND id GLOB 'rel-gleif-*'
           AND evidence_status = 'confirmed' AND NOT EXISTS (
@@ -272,7 +280,8 @@ export class SourceRepository {
             WHERE se.statement_type = 'actor_relationship' AND se.statement_id = actor_relationships.id
               AND se.stance = 'supports' AND e.retracted_at IS NULL
           )
-      `).bind(nowIso, actor.id),
+      `)
+        .bind(nowIso, actor.id),
       this.db
         .prepare(
           `INSERT INTO import_runs
@@ -335,7 +344,9 @@ export class SourceRepository {
 
     const statements: D1PreparedStatement[] = [
       this.db
-        .prepare('UPDATE actors SET external_ids_json = json_patch(external_ids_json, ?), updated_at = ? WHERE id = ?')
+        .prepare(
+          'UPDATE actors SET external_ids_json = json_patch(external_ids_json, ?), updated_at = ? WHERE id = ?'
+        )
         .bind(JSON.stringify(nextExternalIds), nowIso, actor.id),
       this.db
         .prepare(

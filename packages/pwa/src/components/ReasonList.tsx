@@ -16,7 +16,9 @@ export function ReasonList({ answer }: { answer: Answer }) {
       ))}
       {answer.moreCount > 0 && (
         <li className="reason-label">
-          {answer.moreCount === 1 ? 'und ein weiterer Grund' : `und ${answer.moreCount} weitere Gründe`}
+          {answer.moreCount === 1
+            ? 'und ein weiterer Grund'
+            : `und ${answer.moreCount} weitere Gründe`}
         </li>
       )}
     </ul>

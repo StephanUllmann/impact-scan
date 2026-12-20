@@ -6,6 +6,8 @@ export type OffLookupResult =
       gtin: string;
       name: string;
       brandText: string | null;
+      brandOwner: string | null;
+      stores: string | null;
       validMarks: ParsedHealthMark[];
       ignoredCodes: string[];
       lastModifiedAt: string | null;
@@ -30,14 +32,14 @@ export class OpenFoodFactsClient {
   constructor(
     private readonly baseUrl: string,
     private readonly userAgent: string,
-    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init)
   ) {}
 
   async fetchProduct(gtin: string): Promise<OffLookupResult> {
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const sourceUrl = `${cleanBase}/api/v3/product/${encodeURIComponent(
       gtin
-    )}.json?fields=code,product_name,brands,emb_codes,last_modified_t`;
+    )}.json?fields=code,product_name,brands,brand_owner,stores,emb_codes,last_modified_t`;
 
     let response: Response;
     try {
@@ -72,7 +74,10 @@ export class OpenFoodFactsClient {
       const retryHeader = Number(response.headers.get('Retry-After') ?? '60');
       return {
         status: 'rate_limited',
-        retryAfterSeconds: Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(86400, Math.ceil(retryHeader)) : 60,
+        retryAfterSeconds:
+          Number.isFinite(retryHeader) && retryHeader > 0
+            ? Math.min(86400, Math.ceil(retryHeader))
+            : 60,
       };
     }
 
@@ -90,6 +95,8 @@ export class OpenFoodFactsClient {
         code?: string;
         product_name?: string;
         brands?: string;
+        brand_owner?: string;
+        stores?: string;
         emb_codes?: string;
         last_modified_t?: number;
       };
@@ -111,6 +118,8 @@ export class OpenFoodFactsClient {
 
     const rawName = body.product.product_name?.trim();
     const rawBrands = body.product.brands?.trim() || null;
+    const rawBrandOwner = body.product.brand_owner?.trim() || null;
+    const rawStores = body.product.stores?.trim() || null;
     const name = rawName || (rawBrands ? `${rawBrands} (${gtin})` : `Produkt ${gtin}`);
     const parsedMarks = extractHealthMarks(body.product.emb_codes);
     const lastModifiedAt =
@@ -123,6 +132,8 @@ export class OpenFoodFactsClient {
       gtin,
       name,
       brandText: rawBrands,
+      brandOwner: rawBrandOwner,
+      stores: rawStores,
       validMarks: parsedMarks.valid,
       ignoredCodes: parsedMarks.ignored,
       lastModifiedAt,

@@ -20,6 +20,7 @@ import { registerObservationRoutes } from './routes/observations.js';
 import { registerOcrRoutes } from './routes/ocr.js';
 import { registerResearchRoutes } from './routes/research.js';
 import { OpenFoodFactsClient } from './services/openFoodFacts.js';
+import { ProductResearchService } from './services/productResearch.js';
 import type { Env, WorkerDeps } from './types.js';
 
 export function createApp(deps: WorkerDeps = {}) {
@@ -42,7 +43,7 @@ export function createApp(deps: WorkerDeps = {}) {
   // Protect all remaining /api/* routes via Cloudflare Access middleware
   app.use('/api/*', createAccessAuthMiddleware(fetchFn, now));
 
-  app.get('/api/login', c => c.redirect('/'));
+  app.get('/api/login', (c) => c.redirect('/'));
   app.use('/api/*', async (c, next) => {
     const path = c.req.path;
     const maxSize = /^\/api\/scans\/[^/]+\/ocr$/.test(path)
@@ -86,9 +87,7 @@ export function createApp(deps: WorkerDeps = {}) {
     ]);
 
     const product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
-    const observations = product
-      ? data.observations.filter((o) => o.productId === product.id)
-      : [];
+    const observations = product ? data.observations.filter((o) => o.productId === product.id) : [];
 
     const evaluation = evaluateProduct({
       gtin: gtinCheck.gtin,
@@ -125,7 +124,11 @@ export function createApp(deps: WorkerDeps = {}) {
     const parsedBody = CreateScanRequestSchema.safeParse(rawBody);
     if (!parsedBody.success) {
       return c.json(
-        { error: 'validation_error', message: 'Ungültige Scan-Anfrage.', issues: parsedBody.error.issues },
+        {
+          error: 'validation_error',
+          message: 'Ungültige Scan-Anfrage.',
+          issues: parsedBody.error.issues,
+        },
         400
       );
     }
@@ -161,12 +164,18 @@ export function createApp(deps: WorkerDeps = {}) {
 
     if (lockResult.action === 'existing') {
       const existing = lockResult.row;
-      if (existing.gtin !== gtinCheck.gtin || existing.raw_mark !== (parsedMark?.ok ? parsedMark.mark.raw : null)) {
+      if (
+        existing.gtin !== gtinCheck.gtin ||
+        existing.raw_mark !== (parsedMark?.ok ? parsedMark.mark.raw : null)
+      ) {
         return c.json({ error: 'scan_id_conflict' }, 409);
       }
       if (existing.result_json) {
         try {
-          return c.json(JSON.parse(existing.result_json) as ScanJobResponse, existing.status === 'completed' ? 200 : 202);
+          return c.json(
+            JSON.parse(existing.result_json) as ScanJobResponse,
+            existing.status === 'completed' ? 200 : 202
+          );
         } catch {
           // Fall through to structured response
         }
@@ -195,26 +204,32 @@ export function createApp(deps: WorkerDeps = {}) {
       ? 'local_hit'
       : 'skipped';
 
+    let offBrandOwner: string | null = null;
+    let offStores: string | null = null;
+
     const state = catalogState(data, gtinCheck.gtin, product, nowDate.getTime());
     if (state === 'miss') catalogLookupStatus = 'off_not_found';
     if (state === 'due') {
       const gtin = gtinCheck.gtin;
       const claimed = await repo.claimCatalogLookup(gtin, nowDate);
       const wait = claimed ? await repo.reserveOffRequest(nowDate.getTime()) : 5;
-      const offRes = wait === null
-        ? await new OpenFoodFactsClient(
-            c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
-            c.env.OFF_USER_AGENT || 'impact-scan/0.1 (private grocery lookup)',
-            fetchFn
-          ).fetchProduct(gtin)
-        : {
-            status: 'transient_error' as const,
-            errorCode: claimed ? 'off_rate_limited' : 'off_pending',
-            retryAfterSeconds: wait,
-          };
+      const offRes =
+        wait === null
+          ? await new OpenFoodFactsClient(
+              c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
+              c.env.OFF_USER_AGENT || 'impact-scan/0.1 (private grocery lookup)',
+              fetchFn
+            ).fetchProduct(gtin)
+          : {
+              status: 'transient_error' as const,
+              errorCode: claimed ? 'off_rate_limited' : 'off_pending',
+              retryAfterSeconds: wait,
+            };
 
       if (offRes.status === 'found') {
         catalogLookupStatus = 'off_hit';
+        offBrandOwner = offRes.brandOwner;
+        offStores = offRes.stores;
         await repo.saveOpenFoodFactsProduct({
           gtin: offRes.gtin,
           name: offRes.name,
@@ -234,8 +249,11 @@ export function createApp(deps: WorkerDeps = {}) {
       } else {
         // Rate limited or transient error: keep job queued for later retry (A04)
         if (claimed) {
-          await repo.deferCatalogLookup(gtin, new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
-            offRes.status === 'rate_limited');
+          await repo.deferCatalogLookup(
+            gtin,
+            new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
+            offRes.status === 'rate_limited'
+          );
         }
         const deferredResponse: ScanJobResponse = {
           id: req.id,
@@ -247,8 +265,7 @@ export function createApp(deps: WorkerDeps = {}) {
           evaluation: null,
           product: null,
           evidence: [],
-          errorCode:
-            offRes.status === 'rate_limited' ? 'off_rate_limited' : offRes.errorCode,
+          errorCode: offRes.status === 'rate_limited' ? 'off_rate_limited' : offRes.errorCode,
           retryAfterSeconds: offRes.retryAfterSeconds,
           updatedAt: nowIso,
         };
@@ -263,6 +280,34 @@ export function createApp(deps: WorkerDeps = {}) {
           nowIso,
         });
         return c.json(deferredResponse, 202);
+      }
+    }
+
+    // Automatic Way A + Way B company research when product has brand/owner data and no linked actor yet
+    if (product && (product.brandText || offBrandOwner)) {
+      const hasLinkedActor = data.productActorLinks.some(
+        (l) => l.productId === product!.id && l.evidenceStatus !== 'revoked'
+      );
+      if (!hasLinkedActor) {
+        try {
+          const researchService = new ProductResearchService(c.env, deps);
+          const researchOutcome = await researchService.researchProduct({
+            product,
+            brandOwnerHint: offBrandOwner,
+            storesHint: offStores,
+            scanId: req.id,
+          });
+          if (
+            researchOutcome.ran &&
+            (researchOutcome.status === 'completed' || researchOutcome.status === 'reused') &&
+            researchOutcome.actorId
+          ) {
+            data = await repo.loadFullSnapshotData();
+            product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? product;
+          }
+        } catch {
+          // Never fail a scan when optional open-data / Gemini research encounters an error
+        }
       }
     }
 
@@ -415,7 +460,11 @@ export function createApp(deps: WorkerDeps = {}) {
     const parsed = DecisionUpsertRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { error: 'validation_error', message: 'Ungültige persönliche Regel.', issues: parsed.error.issues },
+        {
+          error: 'validation_error',
+          message: 'Ungültige persönliche Regel.',
+          issues: parsed.error.issues,
+        },
         400
       );
     }
