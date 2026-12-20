@@ -25,6 +25,7 @@ import {
   reevaluateHistoryLocally,
   runFullSync,
   submitLabelPhotoForScan,
+  syncSnapshotFromServer,
 } from './services/syncManager.js';
 import {
   clearAllLocalData,
@@ -321,6 +322,29 @@ export function App() {
     [apiClient, triggerSync]
   );
 
+  const handleResearchProduct = useCallback(
+    async (gtin: string, forceRefresh = true): Promise<string> => {
+      try {
+        setBannerError(null);
+        const res = await apiClient.researchProduct(gtin, forceRefresh);
+        await syncSnapshotFromServer(apiClient);
+        await reevaluateHistoryLocally();
+        apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+        await refreshLocalState();
+        return res.research.message;
+      } catch (err) {
+        if (err instanceof AccessExpiredError) {
+          setAuthRequired(true);
+          throw err;
+        }
+        const msg = err instanceof Error ? err.message : 'Recherche fehlgeschlagen.';
+        setBannerError(msg);
+        throw err;
+      }
+    },
+    [apiClient, refreshLocalState]
+  );
+
   const handleRemoveDecision = useCallback(
     async (decisionId: string) => {
       await deleteLocalDecision(decisionId);
@@ -462,12 +486,14 @@ export function App() {
           topics={ruleProfile.topics}
           snapshotData={snapshot?.data ?? null}
           existingOverride={detailOverride}
+          isOnline={isOnline}
           onClose={() => setDetailEntryId(null)}
           onConfirmPackMark={handleConfirmPackMark}
           onUploadLabelPhoto={handleUploadLabelPhoto}
           onDismissOcr={handleDismissOcr}
           onSaveOverride={handleSaveOverride}
           onRemoveOverride={handleRemoveDecision}
+          onResearchProduct={handleResearchProduct}
         />
       )}
 

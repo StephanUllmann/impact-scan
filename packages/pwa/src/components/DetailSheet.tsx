@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Camera, Check, ChevronDown, Edit3, ExternalLink, Trash2, X } from 'lucide-react';
+import { Camera, Check, ChevronDown, Edit3, ExternalLink, RefreshCw, Trash2, X } from 'lucide-react';
 import {
   computeProductCategoryCoverage,
   formatCriterionDe,
@@ -25,6 +25,7 @@ interface DetailSheetProps {
   topics: Topic[];
   snapshotData?: SnapshotData | null;
   existingOverride: PersonalDecision | null;
+  isOnline?: boolean;
   onClose: () => void;
   onConfirmPackMark: (
     scanId: string,
@@ -36,6 +37,7 @@ interface DetailSheetProps {
   onDismissOcr: (scanId: string) => Promise<void>;
   onSaveOverride: (gtin: string, status: EvaluationStatus, note: string) => Promise<void>;
   onRemoveOverride: (decisionId: string) => Promise<void>;
+  onResearchProduct?: (gtin: string, forceRefresh?: boolean) => Promise<string>;
 }
 
 const OVERRIDE_OPTIONS: Array<{ value: EvaluationStatus; label: string }> = [
@@ -92,12 +94,14 @@ export function DetailSheet({
   topics,
   snapshotData = null,
   existingOverride,
+  isOnline = true,
   onClose,
   onConfirmPackMark,
   onUploadLabelPhoto,
   onDismissOcr,
   onSaveOverride,
   onRemoveOverride,
+  onResearchProduct,
 }: DetailSheetProps) {
   const categoryCoverage = useMemo(() => snapshotData && entry.evaluation
     ? computeProductCategoryCoverage(entry.evaluation, snapshotData, entry.evaluation.evaluatedAt, coverageOptions)
@@ -116,6 +120,8 @@ export function DetailSheet({
   );
   const [overrideNote, setOverrideNote] = useState(existingOverride?.note ?? '');
   const [savingDecision, setSavingDecision] = useState(false);
+  const [researching, setResearching] = useState(false);
+  const [researchStatus, setResearchStatus] = useState<string | null>(null);
 
   useEffect(() => {
     setMarkInput(entry.rawMark ?? '');
@@ -186,6 +192,20 @@ export function DetailSheet({
     }
   }
 
+  async function handleTriggerResearch() {
+    if (!onResearchProduct || researching) return;
+    setResearching(true);
+    setResearchStatus(null);
+    try {
+      const message = await onResearchProduct(entry.gtin, true);
+      setResearchStatus(message);
+    } catch (err) {
+      setResearchStatus(err instanceof Error ? err.message : 'Recherche fehlgeschlagen.');
+    } finally {
+      setResearching(false);
+    }
+  }
+
   const answer = getAnswer(entry, topics);
   const evidenceById = new Map(entry.evidence.map((item) => [item.id, item]));
 
@@ -250,6 +270,24 @@ export function DetailSheet({
             </ul>
           ) : (
             answer.reasons.map((reason) => <p key={reason.text}>{reason.text}</p>)
+          )}
+          {onResearchProduct && (!ev || ev.involvedActors.length === 0) && (
+            <div style={{ marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                disabled={!isOnline || researching}
+                onClick={() => void handleTriggerResearch()}
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+                {researching ? 'Recherchiere offene Quellen …' : 'Firma & Themen recherchieren'}
+              </button>
+              {researchStatus && (
+                <p className="muted" role="status" style={{ marginTop: '0.375rem' }}>
+                  {researchStatus}
+                </p>
+              )}
+            </div>
           )}
         </section>
 
@@ -552,6 +590,24 @@ export function DetailSheet({
             <p className="muted">
               GTIN {entry.gtin} · Geprüft {formatDateDe(ev.evaluatedAt)} · Regelstand {ev.ruleVersion}
             </p>
+            {onResearchProduct && ev.involvedActors.length > 0 && (
+              <div style={{ marginTop: '0.75rem' }}>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={!isOnline || researching}
+                  onClick={() => void handleTriggerResearch()}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  {researching ? 'Recherchiere offene Quellen …' : 'Quellen erneut recherchieren'}
+                </button>
+                {researchStatus && (
+                  <p className="muted" role="status" style={{ marginTop: '0.375rem' }}>
+                    {researchStatus}
+                  </p>
+                )}
+              </div>
+            )}
           </Fold>
         )}
 
