@@ -5,6 +5,7 @@ import {
   computeSnapshotDataHash,
   type EvaluationResult,
   type EvidenceRecord,
+  type OcrAnalysisResult,
   type PersonalDecision,
   type ReadMethod,
   type RuleProfile,
@@ -19,6 +20,45 @@ export type ScanSyncState =
   | 'auth_required'
   | 'retry_scheduled'
   | 'error';
+
+export type LocalOcrSyncState =
+  | 'pending_upload'
+  | 'uploading'
+  | 'retry_scheduled'
+  | 'auth_required'
+  | 'proposal_ready'
+  | 'confirmed'
+  | 'dismissed'
+  | 'error';
+
+export interface LocalOcrState {
+  requestId: string;
+  state: LocalOcrSyncState;
+  analysis: OcrAnalysisResult | null;
+  errorCode: string | null;
+  message: string | null;
+  attempts: number;
+  nextRetryAt: string | null;
+  updatedAt: string;
+}
+
+export interface PendingObservationAction {
+  action: 'confirm' | 'reject';
+  rawMark: string | null;
+  readMethod: 'ocr' | 'manual_mark';
+  ocrRequestId: string | null;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface PendingOcrImageRecord {
+  requestId: string;
+  scanId: string;
+  gtin: string;
+  bytes: ArrayBuffer;
+  mimeType: string;
+  createdAt: string;
+}
 
 export interface LocalScanEntry {
   id: string; // Stable client-generated UUID (Auftrags-ID)
@@ -35,6 +75,8 @@ export interface LocalScanEntry {
   nextRetryAt: string | null;
   lastError: string | null;
   updatedAt: string;
+  ocr?: LocalOcrState | null;
+  pendingObservationAction?: PendingObservationAction | null;
 }
 
 interface ImpactScanDbSchema extends DBSchema {
@@ -59,6 +101,10 @@ interface ImpactScanDbSchema extends DBSchema {
     key: string;
     value: PersonalDecision;
   };
+  pending_ocr_images: {
+    key: string;
+    value: PendingOcrImageRecord;
+  };
 }
 
 export class StorageWriteError extends Error {
@@ -76,7 +122,7 @@ export class SnapshotIntegrityError extends Error {
 }
 
 const DB_NAME = 'impact-scan-local';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<ImpactScanDbSchema>> | null = null;
 
@@ -108,6 +154,9 @@ export function getLocalDb(dbName: string = DB_NAME): Promise<IDBPDatabase<Impac
             await changes.put({ id: decision.id, revision: crypto.randomUUID(), decision });
           }
         }
+      }
+      if (!db.objectStoreNames.contains('pending_ocr_images')) {
+        db.createObjectStore('pending_ocr_images', { keyPath: 'requestId' });
       }
     },
   });
@@ -345,6 +394,45 @@ export async function createOrReusePendingScan(
 }
 
 /**
+ * Temporary storage for a deliberately captured label crop while its OCR job is open.
+ * Deleted immediately after extraction completes or the user discards it (no photo archive).
+ */
+export async function savePendingOcrImage(
+  record: PendingOcrImageRecord,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  try {
+    await conn.put('pending_ocr_images', record);
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+export async function getPendingOcrImage(
+  requestId: string,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<PendingOcrImageRecord | null> {
+  const conn = db ?? (await getLocalDb());
+  return (await conn.get('pending_ocr_images', requestId)) ?? null;
+}
+
+export async function deletePendingOcrImage(
+  requestId: string,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
+  const conn = db ?? (await getLocalDb());
+  await conn.delete('pending_ocr_images', requestId);
+}
+
+export async function listPendingOcrImages(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<PendingOcrImageRecord[]> {
+  const conn = db ?? (await getLocalDb());
+  return await conn.getAll('pending_ocr_images');
+}
+
+/**
  * Clears all local IndexedDB data and browser caches ("Gerät leeren").
  */
 export async function clearAllLocalData(
@@ -352,7 +440,7 @@ export async function clearAllLocalData(
 ): Promise<void> {
   const conn = db ?? (await getLocalDb());
   const tx = conn.transaction(
-    ['meta', 'snapshots', 'scan_history', 'personal_decisions', 'decision_changes'],
+    ['meta', 'snapshots', 'scan_history', 'personal_decisions', 'decision_changes', 'pending_ocr_images'],
     'readwrite'
   );
   await Promise.all([
@@ -361,6 +449,7 @@ export async function clearAllLocalData(
     tx.objectStore('scan_history').clear(),
     tx.objectStore('personal_decisions').clear(),
     tx.objectStore('decision_changes').clear(),
+    tx.objectStore('pending_ocr_images').clear(),
     tx.done,
   ]);
 
