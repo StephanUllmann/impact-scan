@@ -217,7 +217,9 @@ export function DetailSheet({
 
         <section className="sheet-summary" aria-label="Gründe">
           <p>{answer.meaning}</p>
-          {ev?.isPersonalOverride && ev.personalOverrideNote && <p>Notiz: {ev.personalOverrideNote}</p>}
+          {ev?.isPersonalOverride && ev.personalOverrideNote && ev.hits.length > 0 && (
+            <p>Notiz: {ev.personalOverrideNote}</p>
+          )}
           {ev && ev.hits.length > 0 ? (
             <ul className="plain-list">
               {ev.hits.map((hit, idx) => {
@@ -358,7 +360,7 @@ export function DetailSheet({
               )}
 
               {ocr.analysis.candidates.length > 0 && (
-                <ul className="detail-list" style={{ marginBottom: '0.5rem' }}>
+                <ul className="plain-list" style={{ marginBottom: '0.5rem' }}>
                   {ocr.analysis.candidates.map((cand) => (
                     <li key={cand.normalizedMark} className="ocr-candidate-row">
                       <div>

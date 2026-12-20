@@ -579,7 +579,9 @@ function TopicEditor({ topic, actors, onChange, onRemove }: {
           className="text-input"
           value=""
           disabled={!actors.length}
-          onChange={(e) => onChange({ actorIds: [...topic.actorIds, e.target.value] })}
+          onChange={(e) => {
+            if (e.target.value) onChange({ actorIds: [...topic.actorIds, e.target.value] });
+          }}
         >
           <option value="">{actors.length ? 'Firma auswählen' : 'Erst Daten laden'}</option>
           {actors.filter((a) => !topic.actorIds.includes(a.id)).map((a) => (

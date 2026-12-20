@@ -5,8 +5,8 @@ export function ReasonList({ answer }: { answer: Answer }) {
   if (!answer.reasons.length) return null;
   return (
     <ul className="reasons">
-      {answer.reasons.map(reason => (
-        <li key={reason.text + (reason.criterion ?? '')}>
+      {answer.reasons.map((reason, idx) => (
+        <li key={`${idx}-${reason.criterion ?? ''}-${reason.text}`}>
           {reason.criterion && <TopicTile criterion={reason.criterion} />}
           <span>
             <span className="reason-text">{reason.text}</span>

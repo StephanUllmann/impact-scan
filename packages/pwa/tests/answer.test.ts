@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { expect, it } from 'vitest';
 import { DEFAULT_RULE_PROFILE, DEFAULT_TOPICS, type EvaluationResult } from '@impact-scan/shared';
 import { getAnswer } from '../src/components/answer.js';
+import { provisionalEvaluation } from '../src/services/snapshotSync.js';
 import { getLocalDb, getRuleProfile } from '../src/storage/db.js';
 
 const firm: EvaluationResult['involvedActors'][number] = {
@@ -34,12 +35,18 @@ it('separates a checked no, nothing known and unclear', () => {
   expect(answer({ automaticStatus: 'stale', stalePriorStatus: 'avoid', involvedActors: [firm] }).kind).toBe('unclear');
 });
 
-it('shows at most two reasons and prefers different topics', () => {
-  const result = answer({ automaticStatus: 'avoid', hits: [
+it('shows at most two reasons, prefers different topics, and backfills within the same topic', () => {
+  const mixed = answer({ automaticStatus: 'avoid', hits: [
     hit('topic:petro', 'Öl'), hit('topic:petro', 'Gas'), hit('topic:far_right', 'Spende'), hit('concern:labor', 'Urteil'),
   ] });
-  expect(result.reasons.map(r => r.text)).toEqual(['Öl', 'Spende']);
-  expect(result.moreCount).toBe(2);
+  expect(mixed.reasons.map(r => r.text)).toEqual(['Öl', 'Spende']);
+  expect(mixed.moreCount).toBe(2);
+
+  const sameTopic = answer({ automaticStatus: 'avoid', hits: [
+    hit('topic:petro', 'Öl'), hit('topic:petro', 'Gas'),
+  ] });
+  expect(sameTopic.reasons.map(r => r.text)).toEqual(['Öl', 'Gas']);
+  expect(sameTopic.moreCount).toBe(0);
 });
 
 it('keeps the automatic answer visible next to a personal one', () => {
@@ -52,4 +59,29 @@ it('switches the new topics on for profiles saved before topics existed', async 
   const { topics: _, ...old } = { ...DEFAULT_RULE_PROFILE, activeCriteria: ['labor'] };
   await (await getLocalDb()).put('meta', { key: 'ruleProfile', value: old });
   expect((await getRuleProfile()).activeCriteria).toEqual(['topic:far_right', 'topic:russia_war', 'topic:petro', 'labor']);
+});
+
+it('preserves default-topic avoid verdicts in provisionalEvaluation, but withholds server exclusions and customized topics', () => {
+  const baseEval: EvaluationResult = {
+    gtin: '2000000000206', productName: 'Musterkeks', automaticStatus: 'avoid', effectiveStatus: 'avoid',
+    isPersonalOverride: false, personalOverrideNote: null, primaryReason: 'Konzern fördert Erdöl',
+    hits: [hit('topic:petro', 'Konzern fördert Erdöl')], infoNotes: [], gaps: [], involvedActors: [firm],
+    evidenceIds: [], checkedScope: [...DEFAULT_RULE_PROFILE.activeCriteria], earliestExpiry: null,
+    stalePriorStatus: null, staleLastCheckedAt: null, needsOvalHint: false,
+    ruleVersion: DEFAULT_RULE_PROFILE.ruleVersion, evaluatedAt: '2026-12-20T10:00:00Z',
+  };
+
+  // Default profile keeps the server's default-topic avoid hit.
+  expect(provisionalEvaluation(baseEval, DEFAULT_RULE_PROFILE, [])?.automaticStatus).toBe('avoid');
+
+  // Server personal-exclusion avoid hit is still withheld before local sync.
+  const serverExclusion = { ...baseEval, hits: [hit('exclusion:actor:a', 'Ausschluss')] };
+  expect(provisionalEvaluation(serverExclusion, DEFAULT_RULE_PROFILE, [])?.automaticStatus).toBe('unknown');
+
+  // Customized local topics withhold the server verdict until local snapshot evaluation.
+  const customProfile = {
+    ...DEFAULT_RULE_PROFILE,
+    topics: DEFAULT_TOPICS.map(t => t.id === 'petro' ? { ...t, actorIds: ['a'] } : t),
+  };
+  expect(provisionalEvaluation(baseEval, customProfile, [])?.automaticStatus).toBe('unknown');
 });

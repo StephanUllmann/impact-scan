@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_RULE_PROFILE, evaluateProduct, type EventRecord, type RuleProfile, type SnapshotData,
+  computeSnapshotCategoryCoverage,
+  DEFAULT_RULE_PROFILE,
+  DEFAULT_TOPICS,
+  evaluateProduct,
+  type EventRecord,
+  type RuleProfile,
+  type SnapshotData,
 } from '../src/index.js';
 
 const now = '2026-12-20T10:00:00Z';
@@ -72,5 +78,58 @@ describe('topics', () => {
       activeCriteria: ['topic:mine'],
     });
     expect(result.hits.map(h => h.ruleId)).toEqual(['topic:mine']);
+  });
+
+  it('requires a donation check when custom recipients are added to a topic, and reports missing custom topic checks as gaps', () => {
+    const data = makeData();
+    data.productActorLinks.push({
+      id: 'pal-fac', productId: 'p', observationId: null, actorId: 'firm', role: 'manufactured_by',
+      validFrom: '2015-01-01', validTo: null, checkedAt: '2026-12-01', recheckBy: null, evidenceStatus: 'confirmed',
+    });
+    data.statementEvidence.push({ statementType: 'product_actor_link', statementId: 'pal-fac', evidenceId: 'ev', stance: 'supports' });
+    for (const actorId of ['firm', 'group']) {
+      const id = `chk-petro-${actorId}`;
+      data.checkRecords.push({
+        id, actorId, criterion: 'topic:petro',
+        periodStart: '2023-12-01T00:00:00Z', periodEnd: '2026-12-01T00:00:00Z',
+        sourceVersion: '2026-12', coverageScope: 'Petro-Prüfung', gaps: [],
+        outcome: 'no_findings', checkedAt: '2026-12-01T00:00:00Z', recheckBy: '2027-06-01T00:00:00Z',
+      });
+      data.statementEvidence.push({ statementType: 'check_record', statementId: id, evidenceId: 'ev', stance: 'supports' });
+    }
+
+    // Without custom recipients, topic:petro check suffices for clear.
+    expect(run(data, { activeCriteria: ['topic:petro'] }).automaticStatus).toBe('clear');
+
+    // Adding a custom donation recipient to topic:petro requires a political_donation check.
+    const petroWithDonation = DEFAULT_TOPICS.map(t =>
+      t.id === 'petro' ? { ...t, donationRecipients: ['Partei X'] } : t
+    );
+    const withCustomRecipient = run(data, { topics: petroWithDonation, activeCriteria: ['topic:petro'] });
+    expect(withCustomRecipient.automaticStatus).toBe('unknown');
+    expect(withCustomRecipient.gaps.some(g => g.includes('Spendenprüfung'))).toBe(true);
+
+    // An active custom topic without a server check cannot be clear and reports a gap explicitly.
+    const withCustomTopic = run(data, {
+      topics: [...DEFAULT_TOPICS, { id: 'eigenes-1', label: 'Massentierhaltung', donationRecipients: [], actorIds: [] }],
+      activeCriteria: ['topic:petro', 'topic:eigenes-1'],
+    });
+    expect(withCustomTopic.automaticStatus).toBe('unknown');
+    expect(withCustomTopic.gaps.some(g => g.includes('Massentierhaltung'))).toBe(true);
+  });
+
+  it('counts proven topic facts as coverage findings and remediated or alleged facts as info only', () => {
+    const data = makeData(
+      { eventType: 'support:petro', proceduralStatus: 'official_disclosure' },
+      { eventType: 'support:petro', proceduralStatus: 'remediated' },
+      { eventType: 'support:petro', proceduralStatus: 'allegation' },
+      donation('legal_entity', 'donation', 'AfD'),
+    );
+    const coverage = computeSnapshotCategoryCoverage(data, now);
+    const petro = coverage.find(c => c.category === 'topic:petro');
+    const farRight = coverage.find(c => c.category === 'topic:far_right');
+
+    expect(petro).toMatchObject({ findingsCount: 1, infoCount: 2 });
+    expect(farRight).toMatchObject({ findingsCount: 1, infoCount: 0 });
   });
 });

@@ -442,6 +442,8 @@ function runEvaluationPass(
         hasMissingChecks = true;
         if (criterion.startsWith('political_donation')) {
           gaps.push(`Für ${node.actor.name} fehlt eine passende Spendenprüfung über ${months} Monate.`);
+        } else if (criterion.startsWith('topic:')) {
+          gaps.push(`Für ${node.actor.name} fehlt eine Prüfung für „${formatCriterionDe(criterion, profile.topics)}“.`);
         }
         continue;
       }

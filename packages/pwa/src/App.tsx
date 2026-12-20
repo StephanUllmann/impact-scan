@@ -64,6 +64,8 @@ export function App() {
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
   const [checkingGtin, setCheckingGtin] = useState<string | null>(null);
   const scanCounter = useRef(0);
+  const profileQueue = useRef(Promise.resolve());
+  const profileVersion = useRef(0);
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
 
   const refreshLocalState = useCallback(async () => {
@@ -329,9 +331,16 @@ export function App() {
 
   const handleChangeRuleProfile = useCallback(
     async (next: RuleProfile) => {
-      await saveRuleProfile(next);
-      await reevaluateHistoryLocally();
-      await refreshLocalState();
+      const version = ++profileVersion.current;
+      setRuleProfile(next);
+      const task = profileQueue.current.then(async () => {
+        await saveRuleProfile(next);
+        if (version !== profileVersion.current) return;
+        await reevaluateHistoryLocally();
+        if (version === profileVersion.current) await refreshLocalState();
+      });
+      profileQueue.current = task.catch(() => {});
+      await task;
     },
     [refreshLocalState]
   );

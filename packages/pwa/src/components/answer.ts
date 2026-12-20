@@ -46,10 +46,11 @@ const STATUS_KIND: Record<EvaluationStatus, AnswerKind> = {
 
 function automaticAnswer(ev: EvaluationResult, topics: Topic[]): Answer {
   if (ev.automaticStatus === 'avoid' || ev.automaticStatus === 'concern') {
-    // One reason per topic first, so two topics are never hidden behind one.
+    // One reason per topic first, so two topics are never hidden behind one; backfill up to two.
     const byRule = new Map(ev.hits.map(h => [h.ruleId, h] as const).reverse());
     const distinct = ev.hits.filter(h => byRule.get(h.ruleId) === h);
-    const reasons = distinct.slice(0, 2).map((h): Reason => {
+    const ordered = [...distinct, ...ev.hits.filter(h => !distinct.includes(h))];
+    const reasons = ordered.slice(0, 2).map((h): Reason => {
       const criterion = hitCriterion(h.ruleId);
       return { text: h.summary, criterion, label: criterion && formatCriterionDe(criterion, topics) };
     });

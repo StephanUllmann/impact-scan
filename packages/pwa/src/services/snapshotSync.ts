@@ -45,12 +45,14 @@ export function provisionalEvaluation(
 ): EvaluationResult | null {
   if (!evaluation) return null;
   const { gtin, checkedScope, automaticStatus } = evaluation;
+  const hasServerExclusionHit = evaluation.hits.some(h => h.ruleId.startsWith('exclusion:'));
   const compatible = evaluation.ruleVersion === profile.ruleVersion &&
     profile.violationLookbackMonths === DEFAULT_RULE_PROFILE.violationLookbackMonths &&
     checkedScope.length === profile.activeCriteria.length &&
     profile.activeCriteria.every(c => checkedScope.includes(c)) &&
     JSON.stringify(profile.topics) === JSON.stringify(DEFAULT_RULE_PROFILE.topics) &&
-    automaticStatus !== 'avoid' && !profile.excludedActorIds.length && !profile.donationExclusions.length &&
+    !hasServerExclusionHit && (automaticStatus !== 'avoid' || evaluation.hits.length > 0) &&
+    !profile.excludedActorIds.length && !profile.donationExclusions.length &&
     !decisions.some(d => d.decisionKind === 'exclusion_actor' || d.decisionKind === 'exclusion_donation');
   if (compatible) return { ...evaluation, ...personalStatus(gtin, automaticStatus, decisions) };
   const reason = 'Lokale Regeln werden nach dem nächsten Datenabgleich ausgewertet.';

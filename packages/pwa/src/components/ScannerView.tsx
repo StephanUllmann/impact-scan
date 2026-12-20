@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CameraOff, Keyboard } from 'lucide-react';
+import { CameraOff, Keyboard, X } from 'lucide-react';
 import { formatCriterionDe, validateGtin, type Topic } from '@impact-scan/shared';
 import { createBarcodeDecoder, ScannerDeduplicator } from '../services/barcodeScanner.js';
 import type { LocalScanEntry } from '../storage/db.js';
@@ -175,7 +175,22 @@ export function ScannerView({
 
         {manualOpen ? (
           <form className="manual" onSubmit={handleManualSubmit} noValidate aria-label="Manuelle Barcode-Eingabe">
-            <label htmlFor="manual-gtin-input">Barcode manuell eingeben</label>
+            <div className="row-between" style={{ marginBottom: '0.375rem' }}>
+              <label htmlFor="manual-gtin-input" style={{ marginBottom: 0 }}>Barcode manuell eingeben</label>
+              {!noCamera && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Manuelle Eingabe schließen"
+                  onClick={() => {
+                    setShowManual(false);
+                    setManualError(null);
+                  }}
+                >
+                  <X size={20} aria-hidden="true" />
+                </button>
+              )}
+            </div>
             <div className="input-row">
               <input
                 id="manual-gtin-input"
@@ -214,7 +229,9 @@ export function ScannerView({
             className="dev-scan"
             aria-label="Testprodukt scannen (nur Entwicklung)"
             value=""
-            onChange={(e) => void onScanGtin(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value) void onScanGtin(e.target.value);
+            }}
           >
             <option value="">Test</option>
             {TEST_SHORTCUTS.map((item) => (

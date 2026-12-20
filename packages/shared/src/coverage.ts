@@ -99,17 +99,18 @@ function buildCategorySummary(
   let infoCount = 0;
   for (const ev of events) {
     if (!requirements.has(ev.actorId)) continue;
-    if (topic ? !topicReason(ev, topic) && supportedTopicId(ev) !== topic.id : ev.category !== category) continue;
+    const matchedTopic = topic ? topicReason(ev, topic) : null;
+    if (topic ? !matchedTopic && supportedTopicId(ev) !== topic.id : ev.category !== category) continue;
     const proof = getEvidenceFor('event', ev.id);
     if (!proof.supports.length || proof.disputes.length) continue;
     const retractedMs = parseIsoMs(ev.retractedAt);
     if (retractedMs !== null && retractedMs <= evalMs) continue;
-    if (
-      (topic && topicReason(ev, topic)) ||
-      ev.proceduralStatus === 'final_ruling' ||
-      ev.proceduralStatus === 'confirmed_violation' ||
-      ev.proceduralStatus === 'remediated'
-    ) {
+    const isFinding = topic
+      ? Boolean(matchedTopic)
+      : ev.proceduralStatus === 'final_ruling' ||
+        ev.proceduralStatus === 'confirmed_violation' ||
+        ev.proceduralStatus === 'remediated';
+    if (isFinding) {
       findingsCount++;
     } else if (ev.proceduralStatus !== 'overturned') {
       infoCount++;
