@@ -23,6 +23,7 @@ import {
   type SnapshotData,
   type StatementEvidenceLink,
 } from '@impact-scan/shared';
+import { UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 
 export function publishVersion(db: D1Database, nowIso: string) {
   return db.prepare(
@@ -547,8 +548,9 @@ export class ImpactScanRepository {
       ).bind(params.gtin),
       this.db.prepare("DELETE FROM pack_observations WHERE gtin = ? AND read_method = 'off_candidate'")
         .bind(params.gtin),
-      this.db.prepare("UPDATE evidence SET retracted_at = ? WHERE dataset_id = ? AND source_name = 'Open Food Facts API v3'")
-        .bind(params.nowIso, params.gtin),
+      this.db.prepare(`UPDATE evidence SET retracted_at = ?
+        WHERE dataset_id = ? AND source_name = 'Open Food Facts API v3' AND id <> ? AND retracted_at IS NULL`)
+        .bind(params.nowIso, params.gtin, evidenceId),
       this.db
         .prepare(
           `INSERT INTO products (id, gtin, name, brand_text, source, source_updated_at, created_at, updated_at)
@@ -570,9 +572,10 @@ export class ImpactScanRepository {
         ),
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO evidence
+          `INSERT INTO evidence
            (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-           VALUES (?, 'Open Food Facts API v3', ?, ?, ?, ?, ?, ?, 'ODbL 1.0 (Open Food Facts Contributors); Nutzerbeitrag, kein amtlicher Nachweis', NULL, ?)`
+           VALUES (?, 'Open Food Facts API v3', ?, ?, ?, ?, ?, ?, 'ODbL 1.0 (Open Food Facts Contributors); Nutzerbeitrag, kein amtlicher Nachweis', NULL, ?)
+           ${UPDATE_EXISTING_EVIDENCE}`
         )
         .bind(
           evidenceId,

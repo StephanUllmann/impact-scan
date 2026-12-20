@@ -7,6 +7,11 @@ import {
   RelationshipRoleSchema,
 } from './schemas.js';
 
+// Other formats are dropped or misread (12.05. as December 5) by Date.parse and SQLite, which hides violations.
+const IsoDateSchema = z.union([z.iso.date(), z.iso.datetime({ offset: true })], {
+  error: 'Datum muss im ISO-Format vorliegen (z. B. 2026-05-12).',
+});
+
 export const ResearchScopeSchema = z.enum([
   'wikidata',
   'gleif',
@@ -197,14 +202,17 @@ export const DipDonationInputSchema = z.object({
   amountCents: z.number().int().positive(),
   currency: z.string().min(3).max(8).default('EUR'),
   reportType: z.enum(['single_major_donation', 'annual_summary']),
-  donationDate: z.string().nullable().default(null), // Eingang der Spende/Ankündigung
-  noticeReceivedDate: z.string().nullable().default(null), // Eingang der Anzeige
-  publishedAt: z.string().nullable().default(null), // Veröffentlichung
-  periodStart: z.string().nullable().default(null),
-  periodEnd: z.string().nullable().default(null),
+  donationDate: IsoDateSchema.nullable().default(null), // Eingang der Spende/Ankündigung
+  noticeReceivedDate: IsoDateSchema.nullable().default(null), // Eingang der Anzeige
+  publishedAt: IsoDateSchema.nullable().default(null), // Veröffentlichung
+  periodStart: IsoDateSchema.nullable().default(null),
+  periodEnd: IsoDateSchema.nullable().default(null),
   url: z.string().url().nullable().default(null),
   supersedesSourceKey: z.string().nullable().default(null),
   retracted: z.boolean().default(false),
+}).refine((rec) => rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt ?? rec.periodEnd ?? rec.periodStart, {
+  path: ['donationDate'],
+  error: 'Datum oder Zeitraum fehlt – ohne Datum bleibt die Spende in der Bewertung unberücksichtigt.',
 });
 export type DipDonationInput = z.infer<typeof DipDonationInputSchema>;
 
@@ -235,9 +243,11 @@ type DipIdentity = Pick<DipDonationInput,
   'noticeReceivedDate' | 'publishedAt' | 'amountCents' | 'documentNumber' | 'currency'>;
 
 export function dipIdentity(rec: DipIdentity): string {
-  const period = rec.reportType === 'annual_summary'
-    ? [rec.periodStart?.slice(0, 4), rec.periodEnd?.slice(0, 4)]
-    : (rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt ?? '').slice(0, 10);
+  const date = rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt;
+  const precision = rec.reportType === 'annual_summary' ? 4 : 10;
+  const period = rec.reportType === 'single_major_donation' && date
+    ? date.slice(0, 10)
+    : [rec.periodStart?.slice(0, precision), rec.periodEnd?.slice(0, precision)];
   return JSON.stringify([
     rec.actorId, normalizeLookupKey(rec.recipient), rec.reportType, period,
     rec.amountCents, rec.currency, normalizeLookupKey(rec.documentNumber),
@@ -351,7 +361,7 @@ export const PrtrReleaseInputSchema = z.object({
   unit: z.string().min(1).max(32),
   medium: z.enum(['air', 'water', 'soil', 'waste']),
   sourceUrl: z.string().url(),
-  retrievedAt: z.string().optional(),
+  retrievedAt: IsoDateSchema.optional(),
 });
 export type PrtrReleaseInput = z.infer<typeof PrtrReleaseInputSchema>;
 
@@ -364,8 +374,8 @@ export const EvidenceInputSchema = z.object({
   url: z.string().url().nullable().optional(),
   documentVersion: z.string().max(128).nullable().optional(),
   citationLocator: z.string().min(1).max(500),
-  publishedAt: z.string().nullable().optional(),
-  retrievedAt: z.string().optional(),
+  publishedAt: IsoDateSchema.nullable().optional(),
+  retrievedAt: IsoDateSchema.optional(),
   usageRestriction: z.string().max(500).nullable().optional(),
 });
 export type EvidenceInput = z.infer<typeof EvidenceInputSchema>;
@@ -380,13 +390,16 @@ export const VerifiedIncidentInputSchema = z.object({
   location: z.string().max(200).nullable().optional(),
   caseNumber: z.string().min(1).max(120),
   authorityOrCourt: z.string().min(1).max(200),
-  occurredOn: z.string().nullable().optional(),
-  periodStart: z.string().nullable().optional(),
-  periodEnd: z.string().nullable().optional(),
+  occurredOn: IsoDateSchema.nullable().optional(),
+  periodStart: IsoDateSchema.nullable().optional(),
+  periodEnd: IsoDateSchema.nullable().optional(),
   proceduralStatus: ProceduralStatusSchema,
   remediationNote: z.string().max(1000).nullable().optional(),
   retracted: z.boolean().optional().default(false),
   evidence: EvidenceInputSchema,
+}).refine((rec) => rec.occurredOn ?? rec.periodEnd ?? rec.periodStart, {
+  path: ['occurredOn'],
+  error: 'Datum oder Zeitraum fehlt – ohne Datum bleibt der Verstoß in der Bewertung unberücksichtigt.',
 });
 export type VerifiedIncidentInput = z.infer<typeof VerifiedIncidentInputSchema>;
 
@@ -518,8 +531,8 @@ export const DipImportBatchRequestSchema = z.object({
   checkedPeriod: z.string().min(1).max(128),
   sourceVersion: z.string().max(128).nullable().optional(),
   checkedActorIds: z.array(z.string().min(1)).default([]),
-  periodStart: z.string().nullable().optional(),
-  periodEnd: z.string().nullable().optional(),
+  periodStart: IsoDateSchema.nullable().optional(),
+  periodEnd: IsoDateSchema.nullable().optional(),
   allowEmptyConfirmedZero: z.boolean().optional().default(false),
   records: z.array(DipDonationInputSchema),
 });

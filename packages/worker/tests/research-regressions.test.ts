@@ -48,6 +48,15 @@ describe('Primary evidence and conflict resolution', () => {
     }
   );
 
+  it('rejects attempts to confirm another link with a revoked document', async () => {
+    const { review, snapshot } = setup();
+    const evidence = { ...primary, id: 'revoked' };
+    await review({ ...link, action: 'confirm', evidence });
+    await review({ statementType: 'evidence', statementId: evidence.id, action: 'revoke' });
+    await review({ ...link, statementId: 'pal-test-a11', action: 'confirm', evidence }, 422);
+    expect((await snapshot()).evidence.find(e => e.id === evidence.id)?.retractedAt).toBe(evaluationDate);
+  });
+
   it('reopens the candidate only when the last primary source is revoked', async () => {
     const { request, review, lookup } = setup();
     await request('decisions/exclude-ferrero', {
@@ -205,6 +214,33 @@ it.each(['direct-parent-relationship', 'direct-parent', 'direct-parent-reporting
 );
 
 describe('Import integrity', () => {
+  it.each(['periodStart', 'periodEnd'])('distinguishes and counts donations dated only by %s', async field => {
+    const { dip, snapshot } = setup();
+    const records = ['2026-03-01', '2026-04-01'].map(date => ({
+      ...final, sourceKey: date, donationDate: null, [field]: date,
+    }));
+    const check = { checkedActorIds: [actorId], periodStart: '2026-04-01', periodEnd: '2026-04-30' };
+    await dip(records, check);
+    const data = await snapshot();
+    expect(data.events.filter(e => e.donation && !e.retractedAt)).toHaveLength(2);
+    expect(data.checkRecords.find(c => c.criterion.startsWith('political_donation'))?.outcome).toBe('findings');
+    await dip(records, { ...check, periodStart: '2026-04-02' });
+    expect((await snapshot()).checkRecords.find(c => c.criterion.startsWith('political_donation'))?.outcome)
+      .toBe('no_findings');
+  });
+
+  it('matches old period-only DIP identities on replay and replacement', async () => {
+    const { db, dip, snapshot } = setup();
+    const record = { ...donation, donationDate: null, periodEnd: '2026-07-27' };
+    await dip([record]);
+    await db.prepare(`UPDATE events SET dip_identity = json_set(dip_identity, '$[3]', '')
+      WHERE category = 'political_donation'`).run();
+    await dip([record]);
+    await dip([{ ...record, sourceKey: 'replacement', documentVersion: 'final' }]);
+    expect((await snapshot()).events.filter(e => e.donation && !e.retractedAt).map(e => e.donation!.sourceKey))
+      .toEqual(['replacement']);
+  });
+
   it('handles a preliminary donation stored before the identity migration', async () => {
     const { db, dip, snapshot } = setup();
     await dip([donation]);
@@ -247,16 +283,76 @@ describe('Import integrity', () => {
     expect(active.map(e => e.actorId)).toEqual([actorId]);
   });
 
+  const incident = {
+    actorId, category: 'labor', eventType: 'ruling', title: 'Fall', summary: 'Test', occurredOn: '2026-05-12',
+    caseNumber: '1', authorityOrCourt: 'Gericht', proceduralStatus: 'final_ruling', evidence: primary,
+  };
+  const importIncidents = (records: object[]) => ({ importVersion: crypto.randomUUID(), checkedPeriod: '2026', records });
+
+  it.each([
+    ['occurredOn', '15.12.2025'], ['occurredOn', '2026-02-30'], ['occurredOn', null], ['periodStart', '2026'],
+  ])('rejects incidents with %s = %s instead of hiding them from the evaluation', async (field, value) => {
+    const { request, lookup } = setup();
+    await request('imports/incidents', importIncidents([{ ...incident, [field]: value }]), 400);
+    await request('imports/incidents', importIncidents([{ ...incident, occurredOn: null, periodEnd: '2026-05-12' }]));
+    expect((await lookup()).effectiveStatus).toBe('concern');
+  });
+
+  it.each(['27.07.2026', null])('rejects a donation dated %s before recording a clean check', async (donationDate) => {
+    const { dip, snapshot } = setup();
+    await dip([{ ...final, donationDate }], { checkedActorIds: [actorId] }, 400);
+    await dip([], { allowEmptyConfirmedZero: true, checkedActorIds: [actorId], periodStart: '01.12.2021' }, 400);
+    expect((await snapshot()).checkRecords.some(c => c.criterion.startsWith('political_donation'))).toBe(false);
+  });
+
+  it('keeps every incident that shares an evidence document supported', async () => {
+    const { request, lookup } = setup();
+    const evidence = { ...primary, id: 'ruling' };
+    const hits = async () => [...new Set((await lookup()).hits.map(h => h.eventId))].sort();
+    await request('imports/incidents', importIncidents([
+      { ...incident, id: 'a', evidence }, { ...incident, id: 'b', occurredOn: '2026-04-03', evidence },
+    ]));
+    expect(await hits()).toEqual(['a', 'b']);
+    await request('imports/incidents', importIncidents([{ ...incident, id: 'a', evidence, retracted: true }]));
+    expect(await hits()).toEqual(['b']);
+  });
+
+  it('keeps a document revoked when another incident cites it, even on retraction', async () => {
+    const { request, review, snapshot, lookup, advance } = setup();
+    const evidence = { ...primary, id: 'ruling' };
+    await request('imports/incidents', importIncidents([{ ...incident, id: 'a', evidence }]));
+    await review({ statementType: 'evidence', statementId: evidence.id, action: 'revoke' });
+    advance(1000);
+    for (const retracted of [true, false]) {
+      await request('imports/incidents', importIncidents([{ ...incident, id: 'b', evidence, retracted }]));
+      expect((await lookup()).hits).toHaveLength(0);
+      expect((await snapshot()).evidence.find(e => e.id === evidence.id)?.retractedAt).toBe(evaluationDate);
+    }
+  });
+
+  it('rejects conflicting citations atomically within a batch, across imports and in reviews', async () => {
+    const { request, snapshot, review } = setup();
+    const a = { ...incident, id: 'a', evidence: { ...primary, id: 'ruling', citationLocator: 'S. 1' } };
+    const b = { ...a, id: 'b', evidence: { ...a.evidence, citationLocator: 'S. 2' } };
+    const before = await request('snapshot/meta');
+    await request('imports/incidents', importIncidents([a, b]), 422);
+    expect(await request('snapshot/meta')).toEqual(before);
+    expect((await snapshot()).events.some(e => e.id === 'a')).toBe(false);
+    await request('imports/incidents', importIncidents([a]));
+    const after = await request('snapshot/meta');
+    await request('imports/incidents', importIncidents([b]), 422);
+    await request('imports/incidents', importIncidents([{ ...a, id: 'b', caseNumber: '2' }]), 422);
+    await review({ statementType: 'event', statementId: 'a', action: 'dispute', evidence: b.evidence }, 422);
+    expect(await request('snapshot/meta')).toEqual(after);
+    expect((await snapshot()).evidence.find(e => e.id === 'ruling')?.citationLocator).toBe('Gericht, Az. 1: S. 1');
+  });
+
   it('checks all actor IDs in one query per batch and rejects partial PRTR and incident imports', async () => {
     const { db, request, snapshot } = setup();
     const prepare = vi.spyOn(db, 'prepare');
     const prtr = {
       actorId, facilityId: 'F1', facilityName: 'Test', location: 'Ort', reportingYear: 2025,
       pollutant: 'CO2', quantity: 20, unit: 'kg', medium: 'air', sourceUrl: 'https://example.org',
-    };
-    const incident = {
-      actorId, category: 'labor', eventType: 'ruling', title: 'Fall', summary: 'Test',
-      caseNumber: '1', authorityOrCourt: 'Gericht', proceduralStatus: 'final_ruling', evidence: primary,
     };
     for (const [type, record] of [['prtr', prtr], ['incidents', incident], ['dip-donations', final]] as const) {
       prepare.mockClear();
@@ -283,4 +379,40 @@ it('keeps a failed GLEIF parent lookup retryable and publishes no partial result
     scopes: ['gleif'], lei: '254900RVLKQM46QQVA12',
   })).toMatchObject({ jobs: [{ job: { status: 'queued', errorCode: 'gleif_http_503' } }] });
   expect(await request('snapshot/meta')).toEqual(before);
+});
+
+it('stops supporting the former GLEIF parent when the parent changes', async () => {
+  let parent = 'KY37LUS27QQX7BB93L28';
+  const { request, snapshot, lookup } = setup(async input => {
+    const url = String(input);
+    if (url.includes('ultimate-parent') || (!parent && url.includes('direct-parent'))) {
+      return new Response(null, { status: 404 });
+    }
+    return Response.json({ data: { id: parent, attributes: {
+      entity: { legalName: { name: 'Test' } }, relationship: { relationshipStatus: 'ACTIVE' },
+    } } });
+  });
+  const supported = async () => {
+    await request('research/actors/' + actorId, {
+      scopes: ['gleif'], lei: '254900RVLKQM46QQVA12', forceRefresh: true,
+    });
+    return (await snapshot()).statementEvidence
+      .filter(s => s.evidenceId.startsWith('ev-gleif-')).map(s => s.statementId);
+  };
+  const [former] = await supported();
+  expect(former).toContain('ky37lus27qqx7bb93l28');
+  const legacy = await snapshot();
+  legacy.statementEvidence = legacy.statementEvidence.filter(s => s.statementId !== former);
+  expect(evaluateProduct({ data: legacy, gtin, evaluationDate }).involvedActors
+    .some(a => a.role === 'consolidated_by' && a.evidenceStatus === 'confirmed')).toBe(false);
+  parent = '529900T8BM49AURSDO55';
+  expect(await supported()).toEqual([expect.stringContaining('529900t8bm49aursdo55')]);
+  expect((await snapshot()).actorRelationships.find(r => r.id === former)?.evidenceStatus).toBe('revoked');
+  const activeParents = async () => [...new Set((await lookup()).involvedActors
+    .filter(a => a.role === 'consolidated_by' && !a.isHistoricalOnly && a.evidenceStatus === 'confirmed')
+    .map(a => a.actorId))];
+  expect(await activeParents()).toEqual(['actor-lei-529900t8bm49aursdo55']);
+  parent = '';
+  expect(await supported()).toEqual([]);
+  expect(await activeParents()).toEqual([]);
 });

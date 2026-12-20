@@ -74,34 +74,50 @@ describe('Worker API & Cloudflare Access integration', () => {
       CF_ACCESS_AUD: 'aud-impact-scan-123',
     });
 
+    const nowSec = Math.floor(FIXED_NOW.getTime() / 1000);
+    const claims = { aud: ['aud-impact-scan-123'], exp: nowSec + 3600, email: 'user@example.com' };
+    const sign = async (payload: object, key = keyPair.privateKey, header: object = { alg: 'RS256', kid: 'k1' }) => {
+      const input = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
+      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(input));
+      return `${input}.${base64UrlEncode(new Uint8Array(signature))}`;
+    };
+    const request = (headers: Record<string, string>) =>
+      app.request('/api/snapshot/meta', { headers }, prodEnv);
+
     // Missing JWT -> 401 access_session_expired
-    const unauth = await app.request('/api/snapshot/meta', {}, prodEnv);
+    const unauth = await request({});
     expect(unauth.status).toBe(401);
-    const unauthBody = (await unauth.json()) as { error: string };
-    expect(unauthBody.error).toBe('access_session_expired');
+    expect(await unauth.json()).toMatchObject({ error: 'access_session_expired' });
 
-    // Valid RS256 JWT -> 200
-    const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', kid: 'k1' }));
-    const payload = base64UrlEncode(
-      JSON.stringify({
-        aud: ['aud-impact-scan-123'],
-        exp: Math.floor(FIXED_NOW.getTime() / 1000) + 3600,
-        email: 'user@example.com',
-      })
-    );
-    const sigBuf = await crypto.subtle.sign(
-      'RSASSA-PKCS1-v1_5',
-      keyPair.privateKey,
-      new TextEncoder().encode(`${header}.${payload}`)
-    );
-    const jwt = `${header}.${payload}.${base64UrlEncode(new Uint8Array(sigBuf))}`;
+    // Valid RS256 JWT -> 200, from the header or the Access cookie
+    const jwt = await sign(claims);
+    expect((await request({ 'Cf-Access-Jwt-Assertion': jwt })).status).toBe(200);
+    expect((await request({ Cookie: `other=1; CF_Authorization=${jwt}` })).status).toBe(200);
 
-    const authed = await app.request(
-      '/api/snapshot/meta',
-      { headers: { 'Cf-Access-Jwt-Assertion': jwt } },
-      prodEnv
+    const attacker = await crypto.subtle.generateKey(
+      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      true,
+      ['sign', 'verify']
     );
-    expect(authed.status).toBe(200);
+    const [header, , signature] = jwt.split('.');
+    const tampered = base64UrlEncode(JSON.stringify({ ...claims, email: 'other@example.com' }));
+    const rejected: Array<[reason: string, token: string]> = [
+      ['invalid_signature', await sign(claims, attacker.privateKey)],
+      ['invalid_signature', `${header}.${tampered}.${signature}`],
+      ['unsupported_alg', await sign(claims, undefined, { alg: 'none', kid: 'k1' })],
+      ['unknown_kid', await sign(claims, undefined, { alg: 'RS256', kid: 'k2' })],
+      ['invalid_audience', await sign({ ...claims, aud: ['aud-other-app'] })],
+      ['invalid_audience', await sign({ ...claims, aud: undefined })],
+      ['token_expired', await sign({ ...claims, exp: nowSec })],
+      ['token_expired', await sign({ ...claims, exp: undefined })],
+      ['token_not_yet_valid', await sign({ ...claims, nbf: nowSec + 61 })],
+      ['malformed_jwt', 'not-a-jwt'],
+    ];
+    for (const [reason, token] of rejected) {
+      const response = await request({ 'Cf-Access-Jwt-Assertion': token });
+      expect(response.status, reason).toBe(401);
+      expect(await response.json()).toMatchObject({ error: 'access_session_expired', reason });
+    }
   });
 
   it('publishes only the four real products in production and refuses to overwrite a live snapshot', async () => {
@@ -350,6 +366,18 @@ function setupCatalog(status = 404) {
 }
 
 describe('Catalog freshness and durable scan claims', () => {
+  it('keeps an explicit OFF revocation across a catalog refresh', async () => {
+    const api = setupCatalog(200);
+    expect((await api.post('first-job')).status).toBe(200);
+    const id = 'ev-off-4008452027596';
+    await api.db.prepare('UPDATE evidence SET retracted_at = ? WHERE id = ?').bind(FIXED_NOW.toISOString(), id).run();
+    api.setTime('2027-02-01T12:00:00Z');
+    expect((await api.post('second-job')).status).toBe(200);
+    expect(api.calls()).toBe(2);
+    expect(await api.db.prepare('SELECT retracted_at FROM evidence WHERE id = ?').bind(id).first('retracted_at'))
+      .toBe(FIXED_NOW.toISOString());
+  });
+
   it.each([200, 404])('reuses OFF %i for one month across jobs and manual observations', async status => {
     const api = setupCatalog(status);
     api.setTime('2027-01-31T12:00:00Z');
@@ -363,6 +391,7 @@ describe('Catalog freshness and durable scan claims', () => {
     if (status === 200) {
       expect(fresh.product?.name).toBe('Version 2');
       const lookup = await (await api.get('/api/lookup?gtin=4008452027596')).json() as LookupResponse;
+      expect(lookup.evidence).toContainEqual(expect.objectContaining({ id: 'ev-off-4008452027596', retractedAt: null }));
       expect(lookup.observations.map(o => o.readMethod).sort()).toEqual(['manual_mark', 'off_candidate']);
       expect(lookup.observations.every(o => o.normalizedMark === 'DE BY-103 EG')).toBe(true);
     } else {

@@ -545,6 +545,28 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     expect(greenRes.effectiveStatus).toBe('clear');
     expect(greenRes.checkedScope).toEqual(['environment']);
 
+    // A confirmed oval on an earlier pack does not prove this pack's facility (A07)
+    const earlierPack = structuredClone(data);
+    earlierPack.productActorLinks.pop();
+    const barcodeOnly = () => evaluateProduct({
+      gtin: '2000000000121',
+      data: earlierPack,
+      ruleProfile: { ...DEFAULT_RULE_PROFILE, activeCriteria: ['environment'] },
+      evaluationDate: EVAL_DATE,
+    });
+    expect(barcodeOnly()).toMatchObject({ effectiveStatus: 'unknown', needsOvalHint: false });
+    earlierPack.observations.push({
+      id: 'obs-earlier', productId: 'prod-a12', gtin: '2000000000121', observedAt: '2026-11-15T00:00:00Z',
+      rawMark: 'DE BY-103 EG', normalizedMark: 'DE BY-103 EG', countryCode: 'DE', establishmentCode: 'BY-103',
+      readMethod: 'manual_mark', confirmationStatus: 'confirmed', resolvedActorId: 'actor-klar',
+      ambiguousCandidateActorIds: [], notes: null,
+    });
+    expect(barcodeOnly()).toMatchObject({
+      effectiveStatus: 'unknown',
+      needsOvalHint: true,
+      gaps: ['Kein konkreter Herstellungs- oder Abfüllbetrieb für diese Packung belegt.'],
+    });
+
     // Adding unchecked 'labor' -> unknown!
     const grayRes = evaluateProduct({
       gtin: '2000000000121',

@@ -1,4 +1,5 @@
 import { isPrimaryLinkEvidence, type EvidenceInput, type PendingReviewItem, type StatementReviewRequest } from '@impact-scan/shared';
+import { EVIDENCE_CONFLICT, insertManualEvidence, publishEvidenceBatch } from './manualEvidence.js';
 import { addDaysIso } from './researchUtils.js';
 import { publishVersion } from './repository.js';
 
@@ -175,24 +176,7 @@ export class ReviewRepository {
       const evId = ev.id ?? `evid-rev-${crypto.randomUUID().slice(0, 12)}`;
       newEvidenceId = evId;
       statements.push(
-        this.db
-          .prepare(
-            `INSERT OR REPLACE INTO evidence
-             (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
-          )
-          .bind(
-            evId,
-            ev.sourceName,
-            ev.datasetId ?? null,
-            ev.url ?? null,
-            ev.documentVersion ?? null,
-            ev.citationLocator,
-            ev.publishedAt ?? null,
-            ev.retrievedAt ?? nowIso,
-            ev.usageRestriction ?? null,
-            nowIso
-          ),
+        insertManualEvidence(this.db, { ...ev, id: evId }, nowIso, 'review'),
         this.db
           .prepare(
             `INSERT OR REPLACE INTO statement_evidence (statement_type, statement_id, evidence_id, stance)
@@ -227,6 +211,14 @@ export class ReviewRepository {
       await this.db.batch(statements);
       return { ok: true, newEvidenceId: null };
     }
+
+    const publishReview = async () => {
+      statements.push(publishVersion(this.db, nowIso));
+      if (!await publishEvidenceBatch(this.db, statements)) {
+        return { ok: false as const, errorCode: 'evidence_conflict', message: EVIDENCE_CONFLICT };
+      }
+      return { ok: true as const, newEvidenceId };
+    };
 
     if (req.action === 'confirm') {
       statements.push(this.db.prepare(
@@ -278,9 +270,7 @@ export class ReviewRepository {
         );
       }
 
-      statements.push(publishVersion(this.db, nowIso));
-      await this.db.batch(statements);
-      return { ok: true, newEvidenceId };
+      return publishReview();
     }
 
     // Event review (dispute / revoke / confirm)
@@ -313,8 +303,6 @@ export class ReviewRepository {
       if (req.evidence) addEvidence(req.evidence, 'supports');
     }
 
-    statements.push(publishVersion(this.db, nowIso));
-    await this.db.batch(statements);
-    return { ok: true, newEvidenceId };
+    return publishReview();
   }
 }
