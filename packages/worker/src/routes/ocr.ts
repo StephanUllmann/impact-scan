@@ -64,7 +64,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps = {}) {
-  const fetchFn = deps.fetchFn ?? fetch;
+  const fetchFn: typeof fetch = deps.fetchFn ?? ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => new Date());
 
   let cachedClient: VertexOcrClient | null = null;

@@ -30,7 +30,7 @@ export class OpenFoodFactsClient {
   constructor(
     private readonly baseUrl: string,
     private readonly userAgent: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   async fetchProduct(gtin: string): Promise<OffLookupResult> {
@@ -42,9 +42,10 @@ export class OpenFoodFactsClient {
     let response: Response;
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4500);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const doFetch = this.fetchFn;
       try {
-        response = await this.fetchFn(sourceUrl, {
+        response = await doFetch(sourceUrl, {
           method: 'GET',
           headers: {
             Accept: 'application/json',

@@ -10,6 +10,23 @@ interface HistoryViewProps {
   onSelectEntry: (entry: LocalScanEntry) => void;
 }
 
+function formatScanErrorDe(errorCode: string): string {
+  switch (errorCode) {
+    case 'off_network_or_timeout':
+      return 'Open Food Facts vorübergehend nicht erreichbar – wird automatisch erneut versucht.';
+    case 'off_rate_limited':
+      return 'Abfragelimit bei Open Food Facts erreicht – wird später fortgesetzt.';
+    case 'off_pending':
+    case 'off_deferred':
+      return 'Katalogabfrage noch offen – wird beim nächsten Abgleich fortgesetzt.';
+    default:
+      if (errorCode.startsWith('off_http_')) {
+        return `Open Food Facts meldete Fehler (${errorCode.replace('off_http_', 'HTTP ')}) – wird später erneut versucht.`;
+      }
+      return errorCode;
+  }
+}
+
 export function HistoryView({
   entries,
   isOnline,
@@ -75,7 +92,7 @@ export function HistoryView({
               <strong>{entry.productName ?? `Produkt ${entry.gtin}`}</strong>
               <p className="muted" style={{ margin: '0.25rem 0 0 0' }}>
                 {entry.lastError
-                  ? entry.lastError
+                  ? formatScanErrorDe(entry.lastError)
                   : 'Für später gespeichert – automatische Fortsetzung bei Verbindung.'}
               </p>
             </button>

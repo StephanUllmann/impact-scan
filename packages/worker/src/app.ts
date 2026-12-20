@@ -22,7 +22,7 @@ import { OpenFoodFactsClient } from './services/openFoodFacts.js';
 import type { Env, WorkerDeps } from './types.js';
 
 export function createApp(deps: WorkerDeps = {}) {
-  const fetchFn = deps.fetchFn ?? fetch;
+  const fetchFn: typeof fetch = deps.fetchFn ?? ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => new Date());
 
   const app = new Hono<{ Bindings: Env }>();

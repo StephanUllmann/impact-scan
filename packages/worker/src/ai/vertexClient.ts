@@ -141,7 +141,7 @@ export class VertexOcrClient {
 
   constructor(
     public readonly config: VertexConfig,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
     private readonly now: () => Date = () => new Date()
   ) {
     this.tokenProvider = new VertexTokenProvider(config, fetchFn, now);
@@ -195,7 +195,10 @@ export class VertexOcrClient {
         },
       ],
       generationConfig: {
-        temperature: 0,
+        ...(this.config.ocrModel.toLowerCase().includes('helium') ? {} : { temperature: 0 }),
+        ...(this.config.thinkingLevel
+          ? { thinkingConfig: { thinkingLevel: this.config.thinkingLevel } }
+          : {}),
         maxOutputTokens: this.config.maxOutputTokens,
         responseMimeType: 'application/json',
         responseSchema: VERTEX_RESPONSE_SCHEMA,
@@ -203,8 +206,9 @@ export class VertexOcrClient {
     };
 
     let response: Response;
+    const doFetch = this.fetchFn;
     try {
-      response = await this.fetchFn(endpoint, {
+      response = await doFetch(endpoint, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,

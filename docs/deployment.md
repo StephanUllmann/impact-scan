@@ -76,7 +76,7 @@ Die App bleibt ohne Vertex AI vollständig nutzbar (Barcode-Scan, Offline-Bestan
 pnpm --filter @impact-scan/worker exec wrangler secret put VERTEX_SERVICE_ACCOUNT_JSON
 ```
 
-4. `VERTEX_LOCATION`, `VERTEX_OCR_MODEL` und die atomaren Tageskontingente (`AI_OCR_DAILY_LIMIT`, `AI_DOC_DAILY_LIMIT`) stehen konfigurierbar in `packages/worker/wrangler.json`. Im Tab **Daten** der PWA siehst du täglich Verbrauch, Tokens einschließlich Reasoning und geschätzte Kosten je bestätigter Zuordnung.
+4. `VERTEX_LOCATION` (Standard: `global` für `gemini-helium`), `VERTEX_OCR_MODEL`, `AI_OCR_THINKING_LEVEL` (Standard: `LOW`) und die atomaren Tageskontingente (`AI_OCR_DAILY_LIMIT`, `AI_DOC_DAILY_LIMIT`) stehen konfigurierbar in `packages/worker/wrangler.json`. Im Tab **Daten** der PWA siehst du täglich Verbrauch, Tokens einschließlich Reasoning und geschätzte Kosten je bestätigter Zuordnung.
 
 ## Spätere Releases
 

@@ -457,3 +457,43 @@ it('migrates existing catalog products without using the upstream modification d
   expect(await db.prepare('SELECT next_check_at FROM catalog_checks WHERE found = 1').first('next_check_at'))
     .toBe('2028-02-29T12:00:00.000Z');
 });
+
+it('invokes Open Food Facts fetch without binding this to the client instance (Cloudflare Workers compatibility)', async () => {
+  const db = createTestD1([MIGRATION_PATH, CATALOG_PATH]);
+  const strictFetch = (async function (this: unknown, input: RequestInfo | URL) {
+    if (this !== undefined && this !== globalThis) {
+      throw new TypeError('Illegal invocation: function called with incorrect this reference');
+    }
+    const url = typeof input === 'string' ? input : input.toString();
+    expect(url).toContain('/api/v3/product/4056489338475.json');
+    return Response.json({
+      status: 'success',
+      product: {
+        code: '4056489338475',
+        product_name: 'Espresso Ground Coffee',
+        brands: 'Bellarom',
+        last_modified_t: 1792591789,
+      },
+    });
+  }) as typeof fetch;
+
+  const app = createApp({ fetchFn: strictFetch, now: () => FIXED_NOW });
+  const res = await app.request(
+    '/api/scans',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'scan-workerd-fetch-test',
+        gtin: '4056489338475',
+        scannedAt: FIXED_NOW.toISOString(),
+      }),
+    },
+    makeEnv(db)
+  );
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as ScanJobResponse;
+  expect(body.status).toBe('completed');
+  expect(body.catalogLookupStatus).toBe('off_hit');
+  expect(body.product?.name).toBe('Espresso Ground Coffee');
+});

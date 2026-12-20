@@ -47,15 +47,16 @@ function makeFakeVertexClient(
   const client = {
     config: {
       projectId: 'test-proj',
-      location: 'europe-west3',
-      ocrModel: 'gemini-2.5-flash-lite',
+      location: 'global',
+      ocrModel: 'gemini-helium',
+      thinkingLevel: 'LOW',
       clientEmail: 'ocr@test-proj.iam.gserviceaccount.com',
       privateKey: '',
-      maxOutputTokens: 512,
+      maxOutputTokens: 1024,
       uiTimeoutMs: 10_000,
       bgTimeoutMs: 25_000,
-      inputPricePer1mMicroUsd: 100_000,
-      outputPricePer1mMicroUsd: 400_000,
+      inputPricePer1mMicroUsd: 1_500_000,
+      outputPricePer1mMicroUsd: 7_500_000,
     },
     async extractLabel() {
       count++;
@@ -135,7 +136,7 @@ describe('Phase 2 Worker OCR & per-pack observation correction APIs', () => {
         totalTokens: 1100,
         estimatedCostMicroUsd: 170,
         latencyMs: 420,
-        model: 'gemini-2.5-flash-lite',
+        model: 'gemini-helium',
       },
     }));
 
@@ -304,7 +305,7 @@ describe('Phase 2 Worker OCR & per-pack observation correction APIs', () => {
         totalTokens: 530,
         estimatedCostMicroUsd: 62,
         latencyMs: 250,
-        model: 'gemini-2.5-flash-lite',
+        model: 'gemini-helium',
       },
     }));
 

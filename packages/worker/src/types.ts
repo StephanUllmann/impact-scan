@@ -12,6 +12,7 @@ export interface Env {
   VERTEX_PROJECT_ID?: string;
   VERTEX_LOCATION?: string;
   VERTEX_OCR_MODEL?: string;
+  AI_OCR_THINKING_LEVEL?: string;
   VERTEX_SERVICE_ACCOUNT_JSON?: string;
   VERTEX_CLIENT_EMAIL?: string;
   VERTEX_PRIVATE_KEY?: string;

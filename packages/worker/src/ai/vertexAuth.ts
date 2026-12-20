@@ -3,10 +3,21 @@ import type { Env } from '../types.js';
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 
+export type VertexThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH';
+
+const VALID_THINKING_LEVELS = new Set<VertexThinkingLevel>([
+  'MINIMAL',
+  'LOW',
+  'MEDIUM',
+  'HIGH',
+  'XHIGH',
+]);
+
 export interface VertexConfig {
   projectId: string;
   location: string;
   ocrModel: string;
+  thinkingLevel?: VertexThinkingLevel;
   clientEmail: string;
   privateKey: string;
   maxOutputTokens: number;
@@ -21,6 +32,17 @@ function parsePositiveInt(raw: string | undefined, fallback: number, min: number
   const n = Number.parseInt(raw, 10);
   if (!Number.isFinite(n) || n < min) return fallback;
   return Math.min(n, max);
+}
+
+function parseThinkingLevel(
+  raw: string | undefined,
+  ocrModel: string
+): VertexThinkingLevel | undefined {
+  const normalized = raw?.trim().toUpperCase();
+  if (normalized && VALID_THINKING_LEVELS.has(normalized as VertexThinkingLevel)) {
+    return normalized as VertexThinkingLevel;
+  }
+  return ocrModel.toLowerCase().includes('helium') ? 'LOW' : undefined;
 }
 
 /**
@@ -53,29 +75,31 @@ export function parseVertexConfig(env: Env): VertexConfig | null {
     return null;
   }
 
-  const location = (env.VERTEX_LOCATION?.trim() || 'europe-west3').toLowerCase();
-  const ocrModel = env.VERTEX_OCR_MODEL?.trim() || 'gemini-2.5-flash-lite';
+  const location = (env.VERTEX_LOCATION?.trim() || 'global').toLowerCase();
+  const ocrModel = env.VERTEX_OCR_MODEL?.trim() || 'gemini-helium';
+  const thinkingLevel = parseThinkingLevel(env.AI_OCR_THINKING_LEVEL, ocrModel);
 
   return {
     projectId,
     location,
     ocrModel,
+    ...(thinkingLevel ? { thinkingLevel } : {}),
     clientEmail,
     privateKey: privateKey.replace(/\\n/g, '\n'),
-    maxOutputTokens: parsePositiveInt(env.AI_OCR_MAX_OUTPUT_TOKENS, 512, 128, 1024),
+    maxOutputTokens: parsePositiveInt(env.AI_OCR_MAX_OUTPUT_TOKENS, 1024, 128, 4096),
     uiTimeoutMs: parsePositiveInt(env.AI_OCR_UI_TIMEOUT_MS, 10_000, 2_000, 30_000),
     bgTimeoutMs: parsePositiveInt(env.AI_OCR_BG_TIMEOUT_MS, 25_000, 5_000, 60_000),
-    // Default rates aligned with Vertex AI Flash-Lite ($0.10 / 1M input, $0.40 / 1M output+thinking);
-    // override via env vars to match the active model's live Google Cloud Model Garden pricing.
+    // Default rates aligned with Vertex AI Gemini Helium on the global endpoint ($1.50 / 1M input,
+    // $7.50 / 1M output+thinking); override via env vars to match the active model's live pricing.
     inputPricePer1mMicroUsd: parsePositiveInt(
       env.AI_OCR_INPUT_PRICE_PER_1M_MICROUSD,
-      100_000,
+      1_500_000,
       1,
       100_000_000
     ),
     outputPricePer1mMicroUsd: parsePositiveInt(
       env.AI_OCR_OUTPUT_PRICE_PER_1M_MICROUSD,
-      400_000,
+      7_500_000,
       1,
       100_000_000
     ),
@@ -128,7 +152,7 @@ export class VertexTokenProvider {
 
   constructor(
     private readonly config: VertexConfig,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
     private readonly now: () => Date = () => new Date()
   ) {}
 
@@ -194,7 +218,8 @@ export class VertexTokenProvider {
       assertion,
     });
 
-    const response = await this.fetchFn(GOOGLE_OAUTH_TOKEN_URL, {
+    const doFetch = this.fetchFn;
+    const response = await doFetch(GOOGLE_OAUTH_TOKEN_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',

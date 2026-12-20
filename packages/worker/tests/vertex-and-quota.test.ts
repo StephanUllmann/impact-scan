@@ -41,12 +41,35 @@ describe('VertexTokenProvider & config parsing', () => {
     expect(parseVertexConfig(env)).toBeNull();
   });
 
-  it('signs RS256 service-account JWT, caches OAuth token until expiry buffer, and refreshes cleanly', async () => {
+  it('defaults to gemini-helium on global endpoint with LOW thinking level and updated pricing', () => {
+    const db = createTestD1(MIGRATIONS);
+    const env: Env = {
+      DB: db,
+      ALLOW_DEV_AUTH: 'true',
+      VERTEX_PROJECT_ID: 'impact-scan-private',
+      VERTEX_CLIENT_EMAIL: 'ocr@impact-scan-private.iam.gserviceaccount.com',
+      VERTEX_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\\nTEST\\n-----END PRIVATE KEY-----',
+    };
+    const cfg = parseVertexConfig(env);
+    expect(cfg).not.toBeNull();
+    expect(cfg?.ocrModel).toBe('gemini-helium');
+    expect(cfg?.location).toBe('global');
+    expect(cfg?.thinkingLevel).toBe('LOW');
+    expect(cfg?.maxOutputTokens).toBe(1024);
+    expect(cfg?.inputPricePer1mMicroUsd).toBe(1_500_000);
+    expect(cfg?.outputPricePer1mMicroUsd).toBe(7_500_000);
+  });
+
+  it('signs RS256 service-account JWT, caches OAuth token until expiry buffer, and invokes fetch without binding this to class instance', async () => {
     const privateKey = await generateTestPemPrivateKey();
     let nowMs = Date.parse('2026-12-20T10:00:00Z');
     let tokenCalls = 0;
 
-    const mockFetch: typeof fetch = async (input, init) => {
+    // Simulate Cloudflare Workers workerd brand-check on globalThis.fetch
+    const mockFetch = (async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError('Illegal invocation: function called with incorrect this reference');
+      }
       const url = typeof input === 'string' ? input : input.toString();
       expect(url).toBe('https://oauth2.googleapis.com/token');
       const body = String(init?.body ?? '');
@@ -58,20 +81,21 @@ describe('VertexTokenProvider & config parsing', () => {
         expires_in: 3600,
         token_type: 'Bearer',
       });
-    };
+    }) as typeof fetch;
 
     const provider = new VertexTokenProvider(
       {
         projectId: 'impact-scan-private',
-        location: 'europe-west3',
-        ocrModel: 'gemini-2.5-flash-lite',
+        location: 'global',
+        ocrModel: 'gemini-helium',
+        thinkingLevel: 'LOW',
         clientEmail: 'ocr@impact-scan-private.iam.gserviceaccount.com',
         privateKey,
-        maxOutputTokens: 512,
+        maxOutputTokens: 1024,
         uiTimeoutMs: 10_000,
         bgTimeoutMs: 25_000,
-        inputPricePer1mMicroUsd: 100_000,
-        outputPricePer1mMicroUsd: 400_000,
+        inputPricePer1mMicroUsd: 1_500_000,
+        outputPricePer1mMicroUsd: 7_500_000,
       },
       mockFetch,
       () => new Date(nowMs)
@@ -94,21 +118,31 @@ describe('VertexTokenProvider & config parsing', () => {
 });
 
 describe('VertexOcrClient multimodal structured JSON & error handling', () => {
-  it('calls regional or global Vertex endpoint with bounded JSON schema and tracks reasoning tokens', async () => {
+  it('calls global gemini-helium Vertex endpoint with thinkingLevel, bounded JSON schema, strict fetch binding, and tracks reasoning tokens', async () => {
     const privateKey = await generateTestPemPrivateKey();
     const seenUrls: string[] = [];
 
-    const mockFetch: typeof fetch = async (input, init) => {
+    const mockFetch = (async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError('Illegal invocation: function called with incorrect this reference');
+      }
       const url = typeof input === 'string' ? input : input.toString();
       seenUrls.push(url);
       if (url.includes('oauth2.googleapis.com')) {
         return Response.json({ access_token: 'ya29.ok', expires_in: 3600 });
       }
       const reqJson = JSON.parse(String(init?.body ?? '{}')) as {
-        generationConfig?: { maxOutputTokens?: number; responseMimeType?: string };
+        generationConfig?: {
+          maxOutputTokens?: number;
+          responseMimeType?: string;
+          temperature?: number;
+          thinkingConfig?: { thinkingLevel?: string };
+        };
       };
       expect(reqJson.generationConfig?.responseMimeType).toBe('application/json');
-      expect(reqJson.generationConfig?.maxOutputTokens).toBe(512);
+      expect(reqJson.generationConfig?.maxOutputTokens).toBe(1024);
+      expect(reqJson.generationConfig?.thinkingConfig?.thinkingLevel).toBe('LOW');
+      expect(reqJson.generationConfig?.temperature).toBeUndefined();
 
       return Response.json({
         candidates: [
@@ -143,20 +177,21 @@ describe('VertexOcrClient multimodal structured JSON & error handling', () => {
           totalTokenCount: 1430,
         },
       });
-    };
+    }) as typeof fetch;
 
     const client = new VertexOcrClient(
       {
         projectId: 'my-proj',
         location: 'global',
-        ocrModel: 'gemini-2.5-flash-lite',
+        ocrModel: 'gemini-helium',
+        thinkingLevel: 'LOW',
         clientEmail: 'ocr@my-proj.iam.gserviceaccount.com',
         privateKey,
-        maxOutputTokens: 512,
+        maxOutputTokens: 1024,
         uiTimeoutMs: 8_000,
         bgTimeoutMs: 25_000,
-        inputPricePer1mMicroUsd: 100_000,
-        outputPricePer1mMicroUsd: 400_000,
+        inputPricePer1mMicroUsd: 1_500_000,
+        outputPricePer1mMicroUsd: 7_500_000,
       },
       mockFetch,
       () => new Date('2026-12-20T10:00:00Z')
@@ -166,15 +201,15 @@ describe('VertexOcrClient multimodal structured JSON & error handling', () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(seenUrls[1]).toBe(
-      'https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/google/models/gemini-2.5-flash-lite:generateContent'
+      'https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/google/models/gemini-helium:generateContent'
     );
     expect(res.extraction.marks[0]?.rawText).toBe('DE BY-016 EG');
     expect(res.usage.promptTokens).toBe(1200);
     expect(res.usage.outputTokens).toBe(150);
     expect(res.usage.thoughtsTokens).toBe(80);
     expect(res.usage.totalTokens).toBe(1430);
-    // Input: 1200 * 100_000 / 1_000_000 = 120; Output+Thoughts: 230 * 400_000 / 1_000_000 = 92 => 212 microUSD
-    expect(res.usage.estimatedCostMicroUsd).toBe(212);
+    // Input: 1200 * 1_500_000 / 1_000_000 = 1800; Output+Thoughts: 230 * 7_500_000 / 1_000_000 = 1725 => 3525 microUSD
+    expect(res.usage.estimatedCostMicroUsd).toBe(3525);
   });
 
   it('classifies HTTP 429 rate limits with Retry-After cleanly', async () => {
@@ -190,15 +225,16 @@ describe('VertexOcrClient multimodal structured JSON & error handling', () => {
     const client = new VertexOcrClient(
       {
         projectId: 'my-proj',
-        location: 'europe-west3',
-        ocrModel: 'gemini-2.5-flash-lite',
+        location: 'global',
+        ocrModel: 'gemini-helium',
+        thinkingLevel: 'LOW',
         clientEmail: 'ocr@my-proj.iam.gserviceaccount.com',
         privateKey,
-        maxOutputTokens: 512,
+        maxOutputTokens: 1024,
         uiTimeoutMs: 8_000,
         bgTimeoutMs: 25_000,
-        inputPricePer1mMicroUsd: 100_000,
-        outputPricePer1mMicroUsd: 400_000,
+        inputPricePer1mMicroUsd: 1_500_000,
+        outputPricePer1mMicroUsd: 7_500_000,
       },
       mockFetch
     );
@@ -241,8 +277,8 @@ describe('AiUsageRepository atomic daily quotas & telemetry', () => {
       feature: 'ocr',
       requestId: 'ocr-req-1',
       scanId: 'scan-1',
-      model: 'gemini-2.5-flash-lite',
-      location: 'europe-west3',
+      model: 'gemini-helium',
+      location: 'global',
       status: 'succeeded',
       attempt: 1,
       promptTokens: 1000,
@@ -260,8 +296,8 @@ describe('AiUsageRepository atomic daily quotas & telemetry', () => {
       ocrDailyLimit: 2,
       docDailyLimit: 1,
       configured: true,
-      model: 'gemini-2.5-flash-lite',
-      location: 'europe-west3',
+      model: 'gemini-helium',
+      location: 'global',
     });
 
     const ocrFeat = summary.features.find((f) => f.feature === 'ocr')!;
