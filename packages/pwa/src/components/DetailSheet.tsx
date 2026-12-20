@@ -1,19 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { Camera, Check, Edit3, ExternalLink, Trash2, X } from 'lucide-react';
 import {
+  formatOcrIssueDe,
   formatRoleDe,
   parseHealthMark,
   type EvaluationStatus,
   type PersonalDecision,
 } from '@impact-scan/shared';
 import type { LocalScanEntry } from '../storage/db.js';
+import { LabelPhotoCapture } from './LabelPhotoCapture.js';
 import { getEvaluationDisplay, StatusBadge } from './StatusBadge.js';
 
 interface DetailSheetProps {
   entry: LocalScanEntry;
   existingOverride: PersonalDecision | null;
   onClose: () => void;
-  onSubmitMark: (gtin: string, rawMark: string) => Promise<void>;
+  onConfirmPackMark: (
+    scanId: string,
+    rawMark: string,
+    readMethod: 'ocr' | 'manual_mark',
+    ocrRequestId: string | null
+  ) => Promise<void>;
+  onUploadLabelPhoto: (scanId: string, imageBlob: Blob) => Promise<void>;
+  onDismissOcr: (scanId: string) => Promise<void>;
   onSaveOverride: (gtin: string, status: EvaluationStatus, note: string) => Promise<void>;
   onRemoveOverride: (decisionId: string) => Promise<void>;
 }
@@ -29,20 +38,29 @@ export function DetailSheet({
   entry,
   existingOverride,
   onClose,
-  onSubmitMark,
+  onConfirmPackMark,
+  onUploadLabelPhoto,
+  onDismissOcr,
   onSaveOverride,
   onRemoveOverride,
 }: DetailSheetProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const markInputRef = useRef<HTMLInputElement | null>(null);
+
   const [markInput, setMarkInput] = useState(entry.rawMark ?? '');
   const [markError, setMarkError] = useState<string | null>(null);
   const [submittingMark, setSubmittingMark] = useState(false);
+  const [showPhotoCapture, setShowPhotoCapture] = useState(false);
 
   const [overrideStatus, setOverrideStatus] = useState<EvaluationStatus>(
     existingOverride?.overrideStatus ?? 'clear'
   );
   const [overrideNote, setOverrideNote] = useState(existingOverride?.note ?? '');
   const [savingDecision, setSavingDecision] = useState(false);
+
+  useEffect(() => {
+    setMarkInput(entry.rawMark ?? '');
+  }, [entry.id, entry.rawMark]);
 
   useEffect(() => {
     closeBtnRef.current?.focus();
@@ -54,6 +72,7 @@ export function DetailSheet({
   }, [onClose]);
 
   const ev = entry.evaluation;
+  const ocr = entry.ocr ?? null;
 
   async function handleMarkSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -65,10 +84,31 @@ export function DetailSheet({
     setMarkError(null);
     setSubmittingMark(true);
     try {
-      await onSubmitMark(entry.gtin, parsed.mark.raw);
+      await onConfirmPackMark(entry.id, parsed.mark.raw, 'manual_mark', ocr?.requestId ?? null);
+    } catch (err) {
+      setMarkError(err instanceof Error ? err.message : 'Kennzeichen konnte nicht gespeichert werden.');
     } finally {
       setSubmittingMark(false);
     }
+  }
+
+  async function handleAcceptCandidate(normalizedMark: string) {
+    setMarkError(null);
+    setSubmittingMark(true);
+    try {
+      await onConfirmPackMark(entry.id, normalizedMark, 'ocr', ocr?.requestId ?? null);
+      setMarkInput(normalizedMark);
+    } catch (err) {
+      setMarkError(err instanceof Error ? err.message : 'Vorschlag konnte nicht übernommen werden.');
+    } finally {
+      setSubmittingMark(false);
+    }
+  }
+
+  function handleEditCandidate(normalizedMark: string) {
+    setMarkInput(normalizedMark);
+    setMarkError(null);
+    markInputRef.current?.focus();
   }
 
   async function handleSaveDecision(e: React.FormEvent) {
@@ -153,18 +193,184 @@ export function DetailSheet({
           )}
         </section>
 
-        {/* Optional Manual Health Mark Entry */}
-        <section className="card" aria-label="Identitätskennzeichen eingeben">
-          <form onSubmit={handleMarkSubmit} noValidate>
-            <label htmlFor="detail-mark-input" className="section-heading" style={{ display: 'block' }}>
-              Identitätskennzeichen (Oval) dieser Packung erfassen (optional)
+        {/* Optional Label Photo OCR Proposal & Manual Health Mark Entry */}
+        <section className="card" aria-label="Identitätskennzeichen und Etikettenfoto">
+          <div className="row-between" style={{ marginBottom: '0.5rem' }}>
+            <h3 className="section-heading" style={{ margin: 0 }}>
+              Identitätskennzeichen (Oval) dieser Packung
+            </h3>
+            <button
+              type="button"
+              className="btn btn--sm"
+              aria-expanded={showPhotoCapture}
+              onClick={() => setShowPhotoCapture((v) => !v)}
+            >
+              <Camera size={15} aria-hidden="true" />
+              {showPhotoCapture ? 'Foto schließen' : 'Oval fotografieren'}
+            </button>
+          </div>
+
+          {showPhotoCapture && (
+            <LabelPhotoCapture
+              onSubmitPhoto={async (blob) => {
+                await onUploadLabelPhoto(entry.id, blob);
+                setShowPhotoCapture(false);
+              }}
+              onCancel={() => setShowPhotoCapture(false)}
+            />
+          )}
+
+          {/* Pending / Deferred / Error OCR status */}
+          {ocr &&
+            (ocr.state === 'uploading' ||
+              ocr.state === 'pending_upload' ||
+              ocr.state === 'retry_scheduled' ||
+              ocr.state === 'auth_required') && (
+              <div className="banner" style={{ margin: '0.75rem 0' }} role="status">
+                <div>
+                  <strong>
+                    {ocr.state === 'uploading'
+                      ? 'Etikettenfoto wird ausgewertet …'
+                      : 'Etikettenfoto für später gespeichert'}
+                  </strong>
+                  {ocr.message && <div className="muted">{ocr.message}</div>}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void onDismissOcr(entry.id)}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  Verwerfen
+                </button>
+              </div>
+            )}
+
+          {ocr && ocr.state === 'error' && (
+            <div className="banner banner--error" style={{ margin: '0.75rem 0' }} role="alert">
+              <div>
+                <strong>OCR nicht verfügbar</strong>
+                {ocr.message && <div>{ocr.message}</div>}
+              </div>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => void onDismissOcr(entry.id)}
+              >
+                OK
+              </button>
+            </div>
+          )}
+
+          {/* Reviewable OCR Proposal (never auto-assigned!) */}
+          {ocr && ocr.state === 'proposal_ready' && ocr.analysis && (
+            <div
+              className={`ocr-proposal-box ${ocr.analysis.isUncertain ? 'ocr-proposal-box--uncertain' : ''}`}
+              role="region"
+              aria-label="OCR-Vorschlag prüfen"
+            >
+              <div className="row-between" style={{ marginBottom: '0.375rem' }}>
+                <strong>
+                  {ocr.analysis.isUncertain
+                    ? 'Unsicherer OCR-Vorschlag – nicht automatisch übernommen'
+                    : 'OCR-Vorschlag – bitte kurz prüfen'}
+                </strong>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void onDismissOcr(entry.id)}
+                >
+                  Vorschlag verwerfen
+                </button>
+              </div>
+
+              <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.875rem' }}>
+                {ocr.analysis.summaryMessage}
+              </p>
+
+              {ocr.analysis.issues.length > 0 && (
+                <div className="chip-grid" style={{ marginBottom: '0.5rem' }}>
+                  {ocr.analysis.issues.map((issue) => (
+                    <span key={issue} className="pill pill--offline">
+                      {formatOcrIssueDe(issue)}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {ocr.analysis.candidates.length > 0 && (
+                <ul className="detail-list" style={{ marginBottom: '0.5rem' }}>
+                  {ocr.analysis.candidates.map((cand) => (
+                    <li key={cand.normalizedMark} className="ocr-candidate-row">
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap' }}>
+                          <strong className="mono">{cand.normalizedMark}</strong>
+                          {cand.formatKind === 'de_legacy_category' && (
+                            <span className="pill">Altformat</span>
+                          )}
+                          {cand.isAlternative && <span className="pill">Alternative</span>}
+                        </div>
+                        <div className="muted">
+                          {cand.matchedActors.length > 0
+                            ? cand.matchedActors
+                                .map((a) => (a.seat ? `${a.name} (${a.seat})` : a.name))
+                                .join(', ')
+                            : 'Kein Registertreffer im Bestand'}
+                        </div>
+                        {cand.warnings.length > 0 && (
+                          <div className="muted" style={{ fontSize: '0.75rem' }}>
+                            {cand.warnings.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                      <div className="input-row" style={{ flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn--primary btn--sm"
+                          disabled={submittingMark}
+                          aria-label={`${cand.normalizedMark} übernehmen`}
+                          onClick={() => void handleAcceptCandidate(cand.normalizedMark)}
+                        >
+                          <Check size={14} aria-hidden="true" />
+                          Übernehmen
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          aria-label={`${cand.normalizedMark} bearbeiten`}
+                          onClick={() => handleEditCandidate(cand.normalizedMark)}
+                        >
+                          <Edit3 size={14} aria-hidden="true" />
+                          Bearbeiten
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {(ocr.analysis.brandText || ocr.analysis.manufacturerText) && (
+                <p className="muted" style={{ margin: 0, fontSize: '0.75rem' }}>
+                  Nur vom Etikett abgelesen (nicht automatisch verknüpft):{' '}
+                  {[ocr.analysis.brandText, ocr.analysis.manufacturerText]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
+
+          <form onSubmit={handleMarkSubmit} noValidate style={{ marginTop: '0.75rem' }}>
+            <label htmlFor="detail-mark-input" className="muted" style={{ display: 'block', marginBottom: '0.25rem' }}>
+              Identitätskennzeichen manuell eingeben oder korrigieren (optional)
             </label>
             <div className="input-row">
               <input
+                ref={markInputRef}
                 id="detail-mark-input"
                 type="text"
                 className="text-input mono"
-                placeholder="z. B. DE BY-901 EG"
+                placeholder="z. B. DE BY-901 EG oder DE BY-901 EU"
                 value={markInput}
                 onChange={(e) => {
                   setMarkInput(e.target.value);
@@ -181,7 +387,7 @@ export function DetailSheet({
               </p>
             )}
             <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
-              Gilt nur für diese Packung – frühere Beobachtungen anderer Packungen bleiben getrennt.
+              Gilt nur für diese Packung – frühere Beobachtungen anderer Packungen bleiben unverändert.
             </p>
           </form>
         </section>
