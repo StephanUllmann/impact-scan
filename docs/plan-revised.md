@@ -1,250 +1,96 @@
-# Projektplan (Überarbeitet): `impact-scan`
+# impact-scan · Projektplan
 
-Eine schlanke, private, offline-fähige Web-App (PWA), um im Supermarkt per Barcode-Scan oder Etikettenfoto (inkl. ovalem EG-Identitätskennzeichen) Konzernverflechtungen, politische Kritikpunkte (z. B. Parteispenden) sowie ökologische/soziale Auswirkungen nachvollziehbar und quellenbasiert aufzudecken.
+Stand 20.12.2026 · Phase 0 abgeschlossen · Umsetzung ab Phase 1
 
-> Dieser Plan überarbeitet [plan-initial.md](./plan-initial.md) auf Basis einer kritischen Architektur-, Datenmodell-, UX- und Kostenprüfung.
+**Einmal scannen, eine kurze Antwort bekommen, weiter einkaufen.** Die private PWA zeigt, welche Unternehmen mit der Packung verbunden sind und welche belegten Ereignisse für die eigenen Kaufkriterien zählen. Fehlende Daten bleiben sichtbar. Die App trifft keine pauschale Aussage über die Nachhaltigkeit eines Produkts.
 
----
+## 1. Was im Supermarkt passiert
 
-## 1. Kernprinzip: Mehrstufiger Read-Through-Cache (Deterministic First)
+Die App öffnet den Scanner. Nach dem Scan erscheinen Produktname, ein Status mit Text und Symbol und höchstens eine kurze Begründung. Direkt weiterzuscannen ist jederzeit möglich. Ein Tipp auf das Ergebnis öffnet bei Bedarf Akteur, Rolle, Belege, Datenstand, Prüfumfang und eigene Notizen. Kein Anmelde- oder Bewertungsdialog pro Produkt.
 
-Vor jedem KI-Aufruf werden kostenlose, deterministische Datenquellen und ein lokaler Offline-Cache ausgeschöpft. Ein einzelner Scan läuft entlang einer klaren Kaskade:
-
-1. **Stufe 0a – Lokaler PWA-Offline-Cache (IndexedDB, < 5 ms):**
-   Die PWA synchronisiert periodisch die kompakte D1-Datenbank (Entities, Aliase, bekannte Produkte sowie optional BVL-Kennzeichen) via Delta-Sync lokal aufs Smartphone. Bekannte Produkte funktionieren damit auch in Supermärkten ohne Mobilfunkempfang.
-2. **Stufe 0b – Server-Cache-Check (D1, < 50 ms):**
-   Lookup über normalisiertes `id_mark` (hat bei Eigenmarken immer Vorrang), `ean` oder normalisierten Namen/Alias. Die gesamte Konzernkette (`parent_id`) wird rekursiv aufgelöst.
-3. **Stufe 0c – Deterministische Datenquellen (kostenlos, ohne KI):**
-   * **BVL-ZLMB-Tabelle (in D1 importiert):** Amtliche Liste aller zugelassenen deutschen Lebensmittelbetriebe löst jedes `DE XX YYY`-Kennzeichen exakt auf den realen Betrieb auf.
-   * **Open Food Facts API:** Liefert bei einem EAN-Cache-Miss oft bereits `product_name`, `brands`, `manufacturing_places` und teilweise `emb_codes` (EG-Kennzeichen) – häufig ohne dass überhaupt ein Foto nötig ist.
-4. **Stufe 1 – Vision-Extraktion (nur bei Bedarf, ca. 1–2 s):**
-   Wenn kein Foto/Barcode ausreicht oder es sich um eine Eigenmarke mit regional wechselndem Abfüller handelt, extrahiert ein günstiges Vision-Modell aus einem gezielten Etiketten-/Oval-Foto `brand`, `product_name`, `manufacturer_text`, `id_mark` und `is_private_label`.
-   * **Zwischenschritt im UI (Human-in-the-loop):** Das erkannte Kennzeichen / der erkannte Hersteller wird sofort angezeigt (mit 1-Tap-Korrektur für OCR-Verleser wie `016` vs. `018`), *bevor* eine Web-Recherche ausgelöst wird.
-5. **Stufe 2 – Zweiter D1-Check (inkl. Alias- & BVL-Auflösung):**
-   Steckt das normalisierte Kennzeichen oder ein Alias des Betriebs/Herstellers bereits in D1, wird die EAN (sofern keine variable Eigenmarke) direkt verknüpft – keine Web-Recherche nötig.
-6. **Stufe 3 – Grounded Search (nur für wirklich unbekannte/abgelaufene Hersteller):**
-   KI-Web-Recherche extrahiert ausschließlich **strukturierte Fakten mit Quellen und Konfidenz**. Die eigentliche Ampel-Bewertung berechnet anschließend die eigene deterministische Regel-Engine im Worker.
-
----
-
-## 2. Tech-Stack & Architektur-Entscheidungen
-
-* **Frontend (PWA):**
-  * Schlanke PWA mit Service Worker + **IndexedDB-Offline-Cache** (Delta-Sync über `GET /api/sync?since=...`).
-  * **Barcode-Scan:** Feature-Detection auf native `BarcodeDetector`-API (Android/Chrome) mit **WASM-Fallback** (`barcode-detector` Polyfill / `zxing-wasm`) für iOS Safari.
-  * **Kamera-UX:** Dedizierter Crop-/Sucher-Rahmen für Etikett/Oval-Kennzeichen; Bildkomprimierung auf **1600px** (oder 1024px *nach* gezieltem Zuschnitt auf den Textbereich), damit kleine EG-Kennzeichen auf glänzenden Deckeln nicht unlesbar werden.
-* **Backend:** Cloudflare Worker mit **Hono** (Routing) und **Zod** (strenge Schema-Validierung).
-* **Datenbank:** Cloudflare D1 (SQLite) mit WAL/Batch-Upserts (`ON CONFLICT DO UPDATE`).
-* **Absicherung & Kostenbremse:**
-  * **Cloudflare Access** (Zero Trust, kostenlos bis 50 Nutzer) vor PWA und Worker – kein statisches Secret im Frontend-Bundle.
-  * **Hard Rate-Limit / Tagesbudget im Worker** (z. B. max. 30 Grounded-Search-Calls/Tag) + Billing Alert beim KI-Anbieter.
-* **KI-Anbindung:**
-  * **Bevorzugt für Privatbetrieb:** **Gemini Developer API (Paid Tier)** per einfachem API-Key-Secret im Worker (kein manueller GCP-Service-Account-JWT-Flow nötig).
-  * **Optional Vertex AI:** Falls zwingend GCP-Billing/EU-Residency benötigt wird, Anbindung über **Cloudflare AI Gateway** oder Web-Crypto-JWT mit gecachtem OAuth2-Access-Token.
-  * **Modelle:**
-    * Stufe 1 (Vision/OCR): `Gemini 3.5 Flash-Lite`
-    * Stufe 2 (Faktenrecherche + Google Search Grounding + Structured Output): `Gemini Helium` (optional `Gemini 4 Neon` für tief verschachtelte Beteiligungsstrukturen)
-
----
-
-## 3. Überarbeitetes D1-Datenbankschema (SQLite)
-
-Wichtige Änderungen gegenüber dem Entwurf:
-* **1:n-Trennung** für Identitätskennzeichen (`entity_id_marks`) und Schreibvarianten (`entity_aliases`).
-* **Separate BVL-Referenztabelle (`bvl_establishments`)** als deterministische Quelle für deutsche EG-Kennzeichen.
-* **Eigenmarken-Schutz:** `products.is_private_label` verhindert falsche Zuordnungen bei regional wechselnden Abfüllern; Verknüpfung erfolgt über `product_id_marks` oder expliziten Hinweis.
-* **Trennung von KI-Fakten und Nutzer-Overrides** (`ai_*` vs. `user_*`) + `expires_at` für gezieltes Re-Research.
-
-```sql
--- Amtliche BVL-ZLMB-Referenzliste (einmalig importiert, periodisch aktualisierbar)
-CREATE TABLE bvl_establishments (
-  id_mark_norm TEXT PRIMARY KEY,        -- z. B. "DESN016" (normalisiert ohne Leerzeichen/EG/EU)
-  id_mark_raw TEXT NOT NULL,            -- z. B. "DE SN 016 EG"
-  company_name TEXT NOT NULL,           -- z. B. "Sachsenmilch Leppersdorf GmbH"
-  street TEXT,
-  postal_code TEXT,
-  city TEXT,
-  state_code TEXT,                      -- z. B. "SN", "BY"
-  categories TEXT,                      -- Betriebskategorien laut BVL
-  imported_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
--- Konzerne, Markeninhaber, Molkereien & Werke (hierarchisch über parent_id)
-CREATE TABLE entities (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  canonical_name TEXT NOT NULL UNIQUE,  -- z. B. "Unternehmensgruppe Theo Müller"
-  normalized_name TEXT NOT NULL UNIQUE, -- kleingeschrieben, ohne Rechtsform/Sonderzeichen
-  entity_type TEXT NOT NULL DEFAULT 'company', -- 'group' | 'company' | 'brand' | 'plant'
-  parent_id INTEGER REFERENCES entities(id),
-
-  -- KI-extrahierte Rohdaten (werden bei Re-Research aktualisiert)
-  ai_summary TEXT,                      -- Kurze sachliche Einordnung (2-3 Sätze)
-  facts_json TEXT,                      -- Strukturierte Fakten: [{ category, claim, severity, year, source_url }]
-  grounding_sources_json TEXT,          -- Serverseitig aus groundingMetadata validierte Quellen
-  confidence TEXT NOT NULL DEFAULT 'low', -- 'high' | 'medium' | 'low'
-  computed_status TEXT NOT NULL DEFAULT 'unknown', -- 'unflagged' | 'caution' | 'avoid' | 'unknown'
-  researched_at TEXT,
-  expires_at TEXT,                      -- z. B. +180 Tage für automatischen Re-Check-Hinweis
-
-  -- Nutzer-Overrides (bleiben bei Re-Research unangetastet)
-  user_status TEXT,                     -- NULL | 'unflagged' | 'caution' | 'avoid'
-  user_note TEXT,
-
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_entities_parent ON entities(parent_id);
-
--- 1:n Zuordnung von normalisierten EG-Identitätskennzeichen zu Entities
-CREATE TABLE entity_id_marks (
-  id_mark_norm TEXT PRIMARY KEY,        -- z. B. "DESN016"
-  id_mark_display TEXT NOT NULL,        -- z. B. "DE SN 016 EG"
-  entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_entity_id_marks_entity ON entity_id_marks(entity_id);
-
--- Aliase & Schreibvarianten (verhindert Duplikate beim 2. Cache-Check)
-CREATE TABLE entity_aliases (
-  normalized_alias TEXT PRIMARY KEY,    -- z. B. "sachsenmilch leppersdorf"
-  raw_alias TEXT NOT NULL,
-  entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE
-);
-
-CREATE INDEX idx_entity_aliases_entity ON entity_aliases(entity_id);
-
--- Produkte / Barcodes
-CREATE TABLE products (
-  ean TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  brand TEXT,
-  is_private_label INTEGER NOT NULL DEFAULT 0, -- 1 = Eigenmarke (Abfüller kann regional variieren!)
-  entity_id INTEGER REFERENCES entities(id),   -- Primärer Markeninhaber / bekannter Hersteller
-  source TEXT NOT NULL DEFAULT 'vision',       -- 'manual' | 'openfoodfacts' | 'vision'
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
--- Optionale Verknüpfung bekannter Abfüller-Kennzeichen pro EAN (v. a. für Eigenmarken)
-CREATE TABLE product_id_marks (
-  ean TEXT NOT NULL REFERENCES products(ean) ON DELETE CASCADE,
-  id_mark_norm TEXT NOT NULL,
-  last_seen_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (ean, id_mark_norm)
-);
-
--- Einfaches Tages-Rate-Limit für Grounded-Search-Aufrufe
-CREATE TABLE usage_daily (
-  day TEXT PRIMARY KEY,                 -- 'YYYY-MM-DD'
-  vision_calls INTEGER NOT NULL DEFAULT 0,
-  search_calls INTEGER NOT NULL DEFAULT 0
-);
-```
-
-### Rekursive Konzernketten-Auflösung (Beispiel-Query)
-
-Beim Lookup eines Werks (z. B. `Sachsenmilch`) löst eine SQLite-CTE die gesamte Kette bis zur Konzernmutter auf, sodass Status und Fakten aller übergeordneten Einheiten automatisch einfließen:
-
-```sql
-WITH RECURSIVE chain(id, canonical_name, parent_id, computed_status, user_status, facts_json, depth) AS (
-  SELECT id, canonical_name, parent_id, computed_status, user_status, facts_json, 0
-  FROM entities
-  WHERE id = ?
-  UNION ALL
-  SELECT e.id, e.canonical_name, e.parent_id, e.computed_status, e.user_status, e.facts_json, c.depth + 1
-  FROM entities e
-  JOIN chain c ON e.id = c.parent_id
-  WHERE c.depth < 6
-)
-SELECT * FROM chain ORDER BY depth ASC;
-```
-
----
-
-## 4. Überarbeitete API-Endpunkte (Zweistufig & Concurrency-sicher)
-
-Durch die Trennung von **Extraktion** und **Recherche** wartet der Nutzer nicht 15 Sekunden blind im Gang, und OCR-Fehler können vor dem teuren Search-Call korrigiert werden:
-
-* **`GET /api/lookup?ean=...&id_mark=...&name=...`**
-  1. Prüft D1 (`entity_id_marks` → `products` → `entity_aliases`) inkl. rekursiver `parent_id`-Auflösung.
-  2. Falls `id_mark` unbekannt in `entities`, aber in `bvl_establishments`: liefert sofort den amtlichen Betriebsnamen zurück (`bvl_match`).
-  3. Falls `ean` unbekannt: optional schneller Server-Side-Check gegen **Open Food Facts** (mit kurzem Timeout, z. B. 1,5 s).
-* **`POST /api/extract`** (`multipart/form-data`: `image`, optional `ean`)
-  * Führt **nur** Stufe 1 (Vision/OCR via Flash-Lite) + Normalisierung + BVL-Abgleich + zweiten D1-Check aus (< 2 s).
-  * **Bei Cache-Hit:** Verknüpft ggf. die mitgesendete `ean` per Upsert und gibt direkt das fertige Ergebnis zurück.
-  * **Bei Cache-Miss:** Gibt die erkannten Felder (`brand`, `product_name`, `manufacturer_text`, `id_mark`, `bvl_match`, `is_private_label`) an die UI zurück, damit der Nutzer sie bestätigen oder kurz korrigieren kann.
-* **`POST /api/research`** (`application/json`: `{ ean?, brand?, product_name?, manufacturer_text?, id_mark?, force_refresh? }`)
-  * Prüft Tageslimit (`usage_daily`), startet Stufe 2 (Gemini + Google Search Grounding + JSON Schema), validiert per Zod + `groundingMetadata`, berechnet `computed_status` über die lokale Regel-Engine und persistiert atomar per `INSERT ... ON CONFLICT DO UPDATE`.
-* **`PATCH /api/entities/:id`**
-  * Schreibt ausschließlich in `user_status`, `user_note` sowie ggf. `parent_id` oder neue Aliase – überschreibt keine KI-Rohdaten.
-* **`GET /api/sync?since=<ISO-Timestamp>`**
-  * Liefert geänderte `entities`, `entity_id_marks`, `entity_aliases` und `products` für den lokalen IndexedDB-Offline-Cache der PWA.
-
----
-
-## 5. KI-Richtlinien, Grounding-Validierung & Regel-Engine
-
-1. **KI liefert Fakten, kein Urteil:**
-   Die KI füllt ein striktes JSON-Schema mit:
-   * `canonical_name`, `parent_company_name` (aktuelle Eigentumsverhältnisse inkl. Verkäufen/Übernahmen)
-   * `facts[]`: `{ category: "political" | "ecology" | "labor" | "ownership" | "other", severity: "low" | "medium" | "high", claim, year, source_title, source_url }`
-   * `confidence`: `"high" | "medium" | "low"`
-   * `summary`: sachliche 2–3-Sätze-Einordnung
-2. **Serverseitige Grounding-Verifikation (gegen Halluzinationen):**
-   * Der Worker prüft `response.candidates[0].groundingMetadata.groundingChunks`.
-   * Liefert Grounding **keine** Quellen zurück, wird jedes Kritik-Faktum verworfen und `computed_status = "unknown"` gesetzt – unabhängig davon, was die KI im JSON behauptet.
-   * Die tatsächlich abgerufenen Quellen aus `groundingChunks` werden getrennt in `grounding_sources_json` gespeichert.
-3. **Deterministische Regel-Engine im Worker:**
-   * Der finale Status (`avoid` | `caution` | `unflagged` | `unknown`) wird aus `facts_json` (über die gesamte Konzernkette) + dem eigenen Regelset berechnet.
-   * `user_status` übersteuert `computed_status` immer in der Anzeige.
-   * Kein Ergebnis heißt explizit `unflagged` („keine Treffer nach deinen Kriterien“), nicht pauschal `ok`.
-4. **Quellen-Qualität im Prompt:**
-   Priorisierung von amtlichen Registern/BVL, Unternehmensimpressum, Wikipedia, seriösen Nachrichtenmedien, LobbyRegister/Bundestag-Parteispendenberichten; Abwertung veralteter Foreneinträge.
-
----
-
-## 6. Realistische Kostenschätzung (Stand 2026)
-
-### Token-Preise (Global Endpoint)
-
-* **Gemini 3.5 Flash-Lite:** $0,30 Input / $2,50 Output pro 1M Tokens
-* **Gemini Helium:** $1,50 Input / $7,50 Output pro 1M Tokens
-* **Gemini 4 Neon:** $3,00 Input / $15,00 Output pro 1M Tokens
-* **Google Search Grounding:** 5.000 Grounding-Queries/Monat frei (danach $14 / 1.000 Queries)
-
-### Realistische Kosten pro unbekanntem Hersteller
-
-Bei Thinking-/Reasoning-Modellen zählen **Reasoning-Tokens als Output-Tokens**, und Search-Grounding-Kontext bläht die Input-Tokens auf. Realistische Annahme pro Recherche: **~8.000 Input / ~2.500 Output Tokens** (inkl. Reasoning) und 1–3 Grounding-Queries:
-
-| Modell | Token-Kosten / Recherche | Hinweis |
+| Situation | Sichtbare Antwort | Was die App erledigt |
 | --- | --- | --- |
-| **Gemini 3.5 Flash-Lite** (Vision/OCR) | < $0,001 (~0,1 Cent) | Nur wenn EAN/OFF/BVL nicht ausreichen |
-| **Gemini Helium** (Recherche + Grounding) | **~$0,031 (~3,1 Cent)** | Standard für Stufe 2 |
-| **Gemini 4 Neon** (komplexe Konzerngeflechte) | **~$0,062 (~6,2 Cent)** | Optionales Fallback |
+| Bekannt, auch ohne Netz | „🟠 Bedenken · Bestätigter Verstoß beim Markeninhaber.“ | Aus lokalem Bestand antworten. Status auch ohne Farbe lesbar machen. |
+| Online, noch unbekannt | „Wird geprüft“ | Sofort nachschlagen. Dauert es länger, im Verlauf fortsetzen und Scanner freigeben. |
+| Offline oder Anfrage unterbrochen | „Für später gespeichert“ | Lokal sichern und beim nächsten erreichbaren Abgleich nachholen. |
+| Prüfung beendet, wenig Material | „⚪ Unbekannt · Zu wenige verlässliche Angaben zur Firma.“ | Lücke im Detail benennen. Keine Endlosschleife bei ergebnisloser Recherche. |
+| Werk unklar | „⚪ Unbekannt · Betrieb dieser Packung unklar.“ | Optional „Oval scannen“ oder Nummer eingeben. Ein fehlendes Foto blockiert keinen weiteren Scan. |
+| Daten überholt | „🕓 Veraltet · Zuletzt im Mai geprüft.“ | Frühere Einschätzung mit Datum im Detail zeigen und Aktualisierung vormerken. |
 
-* **Privatbetrieb (z. B. 100 neue Hersteller/Monat):** ca. **$3–4 / Monat** mit Gemini Helium; Grounding bleibt auch bei 3 Queries pro Recherche (~300/Monat) weit innerhalb der 5.000 kostenlosen Queries.
-* **Einsparpotenzial durch Stufe 0:** Durch BVL-Import, Open Food Facts und Alias-Matching sinkt die Zahl der nötigen Vision- und Search-Calls erheblich.
+**„Gespeichert“ beschreibt den Auftrag. „Unbekannt“ beschreibt die Datenlage.** Ein bereits verfügbares Ergebnis bleibt bei Netzverlust sichtbar. Wenn eine kleine Firma nachweislich wenig dokumentiert ist, lautet der Hinweis etwa „Zu diesem kleinen Betrieb gibt es zu wenige verlässliche Angaben.“ Aus wenigen Treffern lässt sich die Firmengröße nicht ableiten.
 
----
+Der Verlauf enthält offene und abgeschlossene Scans. Ein späteres Ergebnis ersetzt den offenen Eintrag. Keine Push-Pflicht, keine Bestätigungsrunde. Fehlt der Kamera-Zugriff, bleibt die manuelle Eingabe möglich.
 
-## 7. Überarbeiteter Umsetzungsplan (Schritte)
+## 2. Phase 0 · Ergebnisse und Beschlüsse
 
-### Phase 1: Fundament & Datenbasis
-- [ ] Cloudflare-Worker-Projekt initialisieren (`wrangler`, Hono, Zod, TypeScript).
-- [ ] D1-Datenbank anlegen und SQL-Migration für das überarbeitete Schema ausführen.
-- [ ] Import-Skript für die amtliche **BVL-ZLMB-CSV** schreiben und in `bvl_establishments` laden.
-- [ ] Initiale Seed-Daten für bekannte Konzernketten & Werke (z. B. Müller / Sachsenmilch / Weihenstephan) inkl. Aliasen anlegen.
-- [ ] Normalisierungs-Utilities (`normalizeIdMark`, `normalizeCompanyName`) + Unit-Tests schreiben.
+- [x] [Recherche- und Speicherstrategie festgelegt](phase-0-quellen.md). Offene Register und belegte Einzelangaben bilden den Bestand. Google Search Grounding entfällt für die Datenbank. Einschränkungen einzelner Quellen haben jeweils einen Ausweichweg.
+- [x] [Unternehmensrollen, Belege und zeitliche Gültigkeit definiert](phase-0-regeln.md). Eine Packung kann mit mehreren Unternehmen in verschiedenen Rollen verbunden sein.
+- [x] [Fünf Zustände und ein konservatives Startprofil festgelegt](phase-0-regeln.md#bewertung). Persönliche Ausschlüsse bleiben frei wählbar. Das Startprofil unterstellt keine Parteipräferenz.
+- [x] [Reale Datenstichproben geprüft und Abnahmefälle ausgewählt](phase-0-prueffaelle.md). Die Ergebnisse sind Sollvorgaben für die spätere App. Hardware-, Offline- und Laufzeittests folgen ab Phase 1.
 
-### Phase 2: Backend-Pipeline & KI-Integration
-- [ ] `GET /api/lookup` inkl. rekursiver CTE-Konzernauflösung, BVL-Match und Open-Food-Facts-Fallback implementieren.
-- [ ] `POST /api/extract` mit Flash-Lite Vision/OCR + zweitem D1-Check anbinden.
-- [ ] `POST /api/research` mit Gemini + Google Search Grounding + Zod-Schema + `groundingMetadata`-Validierung + deterministischer Regel-Engine + Tages-Rate-Limit implementieren.
-- [ ] `PATCH /api/entities/:id` (Nutzer-Overrides) und `GET /api/sync` umsetzen.
-- [ ] **Cloudflare Access** vor Worker & PWA konfigurieren.
+Die frühere Planung in diesem Dokument ist ersetzt. Der [erste Entwurf](plan-initial.md) dient der Historie. Diese Entscheidungen gelten für eine private Nutzung in Deutschland, zunächst mit Lebensmitteln und deutschsprachigen Quellen.
 
-### Phase 3: Offline-fähige Supermarkt-PWA
-- [ ] Minimalistisches PWA-Frontend (Manifest, Service Worker, IndexedDB-Sync).
-- [ ] Barcode-Scanner mit `BarcodeDetector` + WASM-Fallback (`zxing-wasm`) für iOS.
-- [ ] Kamera-Capture mit Etiketten-/Oval-Sucherrahmen und angepasster Komprimierung (1600px / Cropping).
-- [ ] Zweistufiges UI: Sofortige Anzeige von OCR-/BVL-Ergebnis mit 1-Tap-Korrektur vor Start der Web-Recherche; transparente Darstellung von Konzernkette, Fakten, Quellen-Links und Override-Buttons.
+## 3. Architektur und Datenfluss
+
+**Cloudflare Workers, D1, Access und Vertex AI** bilden die Basis. Access schützt App und API. Ein Worker mit TypeScript, Hono und Zod liest und validiert die Daten. D1 genügt für Beziehungen und Ereignisse. Eine PWA mit Service Worker und IndexedDB hält den relevanten Datenbestand und die persönliche Warteschlange auf dem Gerät.
+
+### Der schnelle Weg beim Scan
+
+1. Barcode lokal lesen, Prüfziffer kontrollieren, führende Nullen erhalten. Native Erkennung bei Verfügbarkeit, sonst lokal gebündelter WASM-Scanner. Kein Netzwerkbedarf zum Start nach erfolgreicher Ersteinrichtung.
+2. Zuerst lokal nachschlagen. Nur fehlende oder veraltete Informationen online anfordern. Bei einem neuen Scan vor dem Senden eine lokale Auftrags-ID sichern. Doppelte Kameratreffer unterdrücken.
+3. Der Worker prüft zuerst den eigenen Bestand. Bei unbekannter GTIN gezielt Open Food Facts abfragen. Die Angaben zur konkreten Packung haben für deren Betrieb Vorrang vor früheren Beobachtungen. Andere Rollen bleiben erhalten.
+4. Eine eindeutige Antwort sofort zeigen. Bei langen Abfragen asynchron fortfahren. Ohne sichere Zuordnung sind Teilinformationen und eine ehrliche Lücke ein gültiges Ergebnis.
+5. Optionales Etikettenfoto gezielt zuschneiden, vor Ort lesbar anzeigen und komprimieren. OCR nur bei Bedarf. Unsichere Treffer als Vorschlag zeigen, auch bei vermeintlichem Datenbanktreffer. Nur übernommene Korrekturen und bestätigte Zuordnungen dauerhaft verwenden.
+
+### Was außerhalb des Scans geschieht
+
+- Register und Referenzdaten getrennt nach Quelle aktualisieren. Die [Quellenmatrix](phase-0-quellen.md) bestimmt Zugang, erlaubte Speicherung und Grenzen. Keine parallele Websuche über alle Anbieter an der Kasse.
+- Eingänge nach Schema, Herkunft, Gültigkeit und Änderungen prüfen. Fehlerhafte Importe nie als leeren Bestand veröffentlichen. Letzten gültigen Stand samt Warnung behalten. Korrekturen und Löschungen bis zum Gerät weitergeben.
+- Ereignisse und Beziehungen gezielt den Akteuren zuordnen. Berechnete Bewertungen beim Wechsel von Belegen, Beziehungen, Ablaufdaten oder Regeln für alle betroffenen Produkte neu bestimmen.
+- Vertex AI übernimmt bei Bedarf OCR und später die Extraktion aus dafür freigegebenen Dokumenten. Das Modell liefert Kandidaten mit Fundstelle. Die Bewertungsregeln bleiben lokal nachvollziehbar. Kein automatischer Wechsel zu Google Search oder einer anderen Such-API.
+
+### Offline und Wiederaufnahme
+
+Für den privaten Datenumfang genügt zunächst ein versionierter, komprimierter Gesamtexport der benötigten Einträge mit Belegverweisen, Rollen, Zuordnungen, Prüfumfang, Regelversion und Ablaufdaten. Große Referenzbestände nur bei geklärter Nutzung separat versionieren. Keine Roharchive aufs Smartphone kopieren. Erst nach vollständiger Prüfung atomar umschalten. Dadurch verschwinden gelöschte Verknüpfungen. Verlauf, Korrekturen und offene Aufträge überleben einen Austausch.
+
+Die App versucht die Übertragung beim Öffnen, bei Rückkehr in den Vordergrund und nach Wiederverbindung. Hintergrundbetrieb bei geschlossener PWA wird nicht vorausgesetzt. Ein fehlender Serverkontakt, eine abgelaufene Access-Sitzung oder ein vorübergehender Fehler behalten den Auftrag lokal. Bei ausgeschöpftem Budget auf den nächsten Zeitraum verschieben. Mit Abstand erneut versuchen. Gleiche Auftrags-ID erzeugt serverseitig maximal einen Auftrag. Nach verlorener Antwort den Status abrufen. Erst nach bestätigter Übernahme lokale Nutzdaten löschen.
+
+Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ein bewusst aufgenommenes Etikett speichern. Bilder nach abgeschlossener Extraktion oder Verwerfen löschen. Kein Fotoarchiv, kein Standort, keine Bildinhalte in Logs. Bei fehlendem Speicher „Speichern fehlgeschlagen“ anzeigen. Lokale Daten sind gerätegebunden und können beim Löschen der Browserdaten verloren gehen. Offline-Zugriff auf bereits synchronisierte Daten setzt ein vertrauenswürdiges Privatgerät voraus. „Gerät leeren“ entfernt auch lokale Daten nach Bestätigung.
+
+## 4. Technische Leitplanken
+
+| Aufgabe | Geplanter Vertrag |
+| --- | --- |
+| Schnelle Auskunft | `GET /api/lookup` liefert vorhandene Treffer, Quellenstand und Lücken. Keine kostenauslösenden Schreibvorgänge. |
+| Scan übernehmen | `POST /api/scans` akzeptiert dieselbe Auftrags-ID mehrfach und liefert Ergebnis oder offenen Auftrag. `GET /api/scans/:id` liefert den Stand. |
+| Korrekturen | Änderungen an Beobachtungen und persönlichen Regeln getrennt von Quellendaten speichern. Nutzerentscheidungen bleiben bei Aktualisierungen erhalten. |
+| Geräteabgleich | Versionsabfrage und vollständiger Snapshot bei Änderung. Delta-Sync erst prüfen, wenn Messwerte einen Bedarf zeigen. |
+| Recherche | Deduplizierte Aufträge pro Akteur und Prüfumfang. Abgelaufene Sperren wieder freigeben. Zusammengehörige Änderungen in D1 atomar veröffentlichen. |
+
+**Wiederverwendung aus Tilsyn-Log.** Die Muster aus `packages/worker/src/ai/vertexAuth.ts`, `vertexClient.ts` und `db/aiUsage.ts` für OAuth-Token-Cache, multimodales JSON, Fehlerbehandlung und atomare Tageskontingente übernehmen. Separate Projektkonfiguration und Zugangsdaten verwenden. Eigene kurze Wartezeit für die Oberfläche, getrennt von der Laufzeit des Hintergrundauftrags. Modell und Region konfigurierbar halten.
+
+**Kosten und Messung.** Zuerst direkte Datenquellen nutzen. OCR und Dokumentauswertung getrennt begrenzen, je Versuch vor dem Versand einen Platz atomar reservieren. Ausgabegröße begrenzen, Tokens einschließlich Reasoning, Wiederholungen und Kosten je erfolgreicher Zuordnung messen. Billing-Alarm ergänzen. Die frühere Monatsprognose setzte eine andere Recherchepipeline voraus. Preise zur Inbetriebnahme gegen die [Preisliste](https://cloud.google.com/model-garden/pricing) prüfen. Vor einer belastbaren Schätzung reale Scan-Serien auswerten. Dabei auch Zeit bis zur ersten Anzeige, Anteil eindeutiger Treffer, Fehlzuordnungen und verlorene Aufträge erfassen.
+
+## 5. Umsetzungsreihenfolge
+
+### Phase 1 · Vom Scan bis zur Antwort
+
+- [ ] Worker, D1, Access und die installierbare PWA gemeinsam aufsetzen. Scanner und lokalen Verlauf zuerst mit dem Testbestand verbinden.
+- [ ] Kleine belegte Datenbasis, Open-Food-Facts-Abfrage, manuelle Kennzeicheneingabe, Quellenansicht und erste Regelberechnung integrieren. BLtU-Import nur im geklärten Umfang.
+- [ ] Versionierten Offline-Stand, Wiederaufnahme und Schutz vor Doppelverarbeitung auf dem Zieltelefon prüfen. Die App muss ohne Vertex nutzbar sein.
+
+### Phase 2 · Packung genauer erkennen
+
+- [ ] Etikettenfoto und Vertex-OCR ergänzen. Alte und neue Kennzeichen, Reflexionen, Verwechslungen und wechselnde Betriebe testen.
+- [ ] Unsichere Treffer korrigierbar machen, ohne den Scanablauf mit Pflichtfragen zu unterbrechen.
+
+### Phase 3 · Belegte Recherche ausbauen
+
+- [ ] Wikidata und Wikipedia für Kandidaten, GLEIF für Konsolidierungsbeziehungen und DIP für Unternehmensspenden integrieren. Lobbyregister gemäß Quellenmatrix einbinden.
+- [ ] Versionierte Importe, Belegprüfung, Konfliktbehandlung und persönliche Auswahlregeln vervollständigen. Quellenabdeckung je Kategorie sichtbar machen.
+- [ ] Umwelt- und Arbeitsereignisse über geprüfte Einzelnachweise ergänzen. KI-Extraktion nur dort ergänzen, wo deterministische Verarbeitung Lücken lässt.
+
+### Phase 4 · Mit realen Einkäufen verbessern
+
+- [ ] Fehlzuordnungen, offene Produkte, Zeitbedarf und laufende Kosten auswerten. Quellen und Abdeckung gezielt erweitern.
+- [ ] Historische Wechsel, Widerrufe und Korrekturen im Verlauf besser nachvollziehbar machen. Synchronisierung erst bei gemessenem Bedarf aufteilen.
