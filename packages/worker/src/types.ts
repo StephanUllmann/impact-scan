@@ -1,3 +1,5 @@
+import type { VertexOcrClient } from './ai/vertexClient.js';
+
 export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
@@ -6,9 +8,24 @@ export interface Env {
   CF_ACCESS_AUD?: string;
   OFF_USER_AGENT?: string;
   OFF_API_BASE_URL?: string;
+  // Optional Phase 2 Vertex AI OCR configuration (separate project/credentials; app works without Vertex)
+  VERTEX_PROJECT_ID?: string;
+  VERTEX_LOCATION?: string;
+  VERTEX_OCR_MODEL?: string;
+  VERTEX_SERVICE_ACCOUNT_JSON?: string;
+  VERTEX_CLIENT_EMAIL?: string;
+  VERTEX_PRIVATE_KEY?: string;
+  AI_OCR_DAILY_LIMIT?: string;
+  AI_DOC_DAILY_LIMIT?: string;
+  AI_OCR_UI_TIMEOUT_MS?: string;
+  AI_OCR_BG_TIMEOUT_MS?: string;
+  AI_OCR_MAX_OUTPUT_TOKENS?: string;
+  AI_OCR_INPUT_PRICE_PER_1M_MICROUSD?: string;
+  AI_OCR_OUTPUT_PRICE_PER_1M_MICROUSD?: string;
 }
 
 export interface WorkerDeps {
   fetchFn?: typeof fetch;
   now?: () => Date;
+  vertexOcrClient?: VertexOcrClient;
 }
