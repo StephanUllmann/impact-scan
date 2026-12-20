@@ -447,6 +447,7 @@ export function App() {
           <ScannerView
             latestScan={latestScan}
             checkingGtin={checkingGtin}
+            paused={detailEntry !== null}
             topics={ruleProfile.topics}
             activeCriteria={ruleProfile.activeCriteria}
             onScanGtin={handleScanGtin}

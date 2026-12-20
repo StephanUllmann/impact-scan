@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CameraOff, Keyboard, X } from 'lucide-react';
+import { CameraOff, Keyboard, RefreshCw, X } from 'lucide-react';
 import { formatCriterionDe, validateGtin, type Topic } from '@impact-scan/shared';
 import { createBarcodeDecoder, ScannerDeduplicator } from '../services/barcodeScanner.js';
 import type { LocalScanEntry } from '../storage/db.js';
@@ -11,10 +11,56 @@ interface ScannerViewProps {
   latestScan: LocalScanEntry | null;
   /** GTIN whose lookup is still running; hides the previous product's answer. */
   checkingGtin?: string | null;
+  /** Release camera hardware while an overlay (e.g. DetailSheet / label photo) is open. */
+  paused?: boolean;
   topics: Topic[];
   activeCriteria: string[];
   onScanGtin: (gtin: string) => Promise<void>;
   onOpenDetail: (entry: LocalScanEntry) => void;
+}
+
+function getErrorName(err: unknown): string {
+  if (err instanceof Error) return err.name;
+  if (err && typeof err === 'object' && 'name' in err && typeof err.name === 'string') {
+    return err.name;
+  }
+  return '';
+}
+
+async function acquireCameraStream(): Promise<MediaStream> {
+  const attempts: MediaStreamConstraints[] = [
+    {
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    },
+    {
+      video: { facingMode: 'environment' },
+      audio: false,
+    },
+    {
+      video: true,
+      audio: false,
+    },
+  ];
+
+  let lastError: unknown;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastError = err;
+      const name = getErrorName(err);
+      if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
 }
 
 const TEST_SHORTCUTS: Array<{ gtin: string; label: string }> = [
@@ -35,6 +81,7 @@ const TEST_SHORTCUTS: Array<{ gtin: string; label: string }> = [
 export function ScannerView({
   latestScan,
   checkingGtin = null,
+  paused = false,
   topics,
   activeCriteria,
   onScanGtin,
@@ -43,6 +90,7 @@ export function ScannerView({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
+  const restartCameraRef = useRef<(() => void) | null>(null);
   const dedupRef = useRef(new ScannerDeduplicator(3500));
 
   const [cameraState, setCameraState] = useState<'idle' | 'active' | 'denied' | 'unavailable'>(
@@ -65,11 +113,56 @@ export function ScannerView({
   }, [showManual]);
 
   useEffect(() => {
-    let cancelled = false;
-    let stream: MediaStream | null = null;
-    let timerId: number | null = null;
+    if (paused) return;
 
-    async function startCamera() {
+    let disposed = false;
+    let generation = 0;
+    let activeStream: MediaStream | null = null;
+    let scanTimerId: number | null = null;
+    let retryTimerId: number | null = null;
+    let trackCleanup: Array<() => void> = [];
+
+    function stopCamera() {
+      generation += 1;
+      if (scanTimerId !== null) {
+        window.clearTimeout(scanTimerId);
+        scanTimerId = null;
+      }
+      if (retryTimerId !== null) {
+        window.clearTimeout(retryTimerId);
+        retryTimerId = null;
+      }
+      for (const off of trackCleanup) off();
+      trackCleanup = [];
+
+      if (activeStream) {
+        for (const track of activeStream.getTracks()) {
+          track.stop();
+        }
+        activeStream = null;
+      }
+
+      const video = videoRef.current;
+      if (video && video.srcObject) {
+        try {
+          video.pause();
+        } catch {
+          // Ignore pause errors if the media element is not ready
+        }
+        video.srcObject = null;
+      }
+    }
+
+    const isPageHidden = () => document.visibilityState === 'hidden';
+
+    async function startCamera(busyRetriesLeft = 1) {
+      if (disposed || isPageHidden()) return;
+
+      stopCamera();
+      const myGen = generation;
+      setCameraState('idle');
+      setCameraMessage(null);
+
       if (
         typeof navigator === 'undefined' ||
         !navigator.mediaDevices ||
@@ -80,34 +173,58 @@ export function ScannerView({
         return;
       }
 
+      let acquiredStream: MediaStream | null = null;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
+        acquiredStream = await acquireCameraStream();
 
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+        if (disposed || generation !== myGen || isPageHidden()) {
+          for (const track of acquiredStream.getTracks()) track.stop();
           return;
         }
 
         const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
+        if (!video) {
+          for (const track of acquiredStream.getTracks()) track.stop();
+          return;
+        }
+
+        activeStream = acquiredStream;
+        acquiredStream = null;
+
+        for (const track of activeStream.getVideoTracks()) {
+          const onTrackEnded = () => {
+            if (disposed || generation !== myGen) return;
+            stopCamera();
+            if (!isPageHidden()) {
+              setCameraState('unavailable');
+              setCameraMessage(
+                'Die Kamera-Verbindung wurde unterbrochen. Tippe auf „Kamera erneut starten“ oder gib die Nummer ein.'
+              );
+            }
+          };
+          track.addEventListener('ended', onTrackEnded);
+          trackCleanup.push(() => track.removeEventListener('ended', onTrackEnded));
+        }
+
+        video.srcObject = activeStream;
         await video.play();
 
+        if (disposed || generation !== myGen || isPageHidden()) {
+          stopCamera();
+          return;
+        }
+
         const decoder = await createBarcodeDecoder();
-        if (cancelled) return;
+        if (disposed || generation !== myGen || isPageHidden()) {
+          stopCamera();
+          return;
+        }
 
         setCameraState('active');
         setCameraMessage(null);
 
         const tick = async () => {
-          if (cancelled) return;
+          if (disposed || generation !== myGen) return;
           try {
             if (videoRef.current && canvasRef.current) {
               const gtin = await decoder.decodeFromVideo(videoRef.current, canvasRef.current);
@@ -118,36 +235,80 @@ export function ScannerView({
           } catch {
             // Keep scanning loop alive across occasional frame errors
           }
-          if (!cancelled) {
-            timerId = window.setTimeout(tick, 220);
+          if (!disposed && generation === myGen) {
+            scanTimerId = window.setTimeout(tick, 220);
           }
         };
 
-        timerId = window.setTimeout(tick, 250);
+        scanTimerId = window.setTimeout(tick, 250);
       } catch (err) {
-        if (cancelled) return;
-        const isDenied =
-          err instanceof DOMException &&
-          (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
+        if (acquiredStream) {
+          for (const track of acquiredStream.getTracks()) track.stop();
+        }
+        if (disposed || generation !== myGen) return;
+        stopCamera();
+
+        const errName = getErrorName(err);
+        if (errName === 'NotReadableError' && busyRetriesLeft > 0) {
+          const retryGen = generation;
+          retryTimerId = window.setTimeout(() => {
+            if (!disposed && generation === retryGen && document.visibilityState === 'visible') {
+              void startCamera(busyRetriesLeft - 1);
+            }
+          }, 450);
+          return;
+        }
+
+        const isDenied = errName === 'NotAllowedError' || errName === 'PermissionDeniedError';
+        const isBusy = errName === 'NotReadableError' || errName === 'AbortError';
         setCameraState(isDenied ? 'denied' : 'unavailable');
         setCameraMessage(
           isDenied
             ? 'Die Kamera ist gesperrt. Erlaube den Zugriff im Browser oder gib die Nummer unter dem Barcode ein.'
-            : 'Die Kamera startet nicht. Gib die Nummer unter dem Barcode ein.'
+            : isBusy
+              ? 'Die Kamera wird gerade von einem anderen Tab oder einer anderen App genutzt.'
+              : 'Die Kamera startet nicht. Gib die Nummer unter dem Barcode ein.'
         );
       }
     }
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        stopCamera();
+      } else if (document.visibilityState === 'visible') {
+        void startCamera();
+      }
+    };
+
+    const handlePageHide = () => {
+      stopCamera();
+    };
+
+    const handlePageShow = () => {
+      if (document.visibilityState === 'visible' && !activeStream) {
+        void startCamera();
+      }
+    };
+
+    restartCameraRef.current = () => {
+      void startCamera();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+
     void startCamera();
 
     return () => {
-      cancelled = true;
-      if (timerId !== null) window.clearTimeout(timerId);
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
+      disposed = true;
+      restartCameraRef.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+      stopCamera();
     };
-  }, []);
+  }, [paused]);
 
   async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -174,19 +335,32 @@ export function ScannerView({
       <section className="camera" aria-label="Barcode-Scanner">
         <video
           ref={videoRef}
-          className="camera-video"
+          className={
+            cameraState === 'active' ? 'camera-video' : 'camera-video camera-video--hidden'
+          }
+          autoPlay
           playsInline
           muted
           aria-label="Kamera-Vorschau zum Barcode-Scannen"
-          hidden={cameraState !== 'active'}
+          aria-hidden={cameraState !== 'active'}
         />
         <canvas ref={canvasRef} hidden aria-hidden="true" />
         {cameraState === 'active' && <div className="camera-frame" aria-hidden="true" />}
         {cameraState !== 'active' && (
-          <p className="camera-message" role="status">
+          <div className="camera-message" role="status">
             {noCamera && <CameraOff size={24} aria-hidden="true" />}
-            {cameraMessage ?? 'Kamera wird gestartet …'}
-          </p>
+            <p>{cameraMessage ?? 'Kamera wird gestartet …'}</p>
+            {noCamera && (
+              <button
+                type="button"
+                className="btn btn--sm camera-retry"
+                onClick={() => restartCameraRef.current?.()}
+              >
+                <RefreshCw size={16} aria-hidden="true" />
+                Kamera erneut starten
+              </button>
+            )}
+          </div>
         )}
 
         {manualOpen ? (

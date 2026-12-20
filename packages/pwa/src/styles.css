@@ -279,6 +279,11 @@ svg {
   object-fit: cover;
 }
 
+.camera-video--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .camera-frame {
   position: absolute;
   width: min(72%, 22rem);
@@ -287,6 +292,7 @@ svg {
 }
 
 .camera-message {
+  position: relative;
   max-width: 34ch;
   margin-block: auto;
   padding: 1rem 1.25rem;
@@ -294,6 +300,11 @@ svg {
   justify-items: center;
   gap: 0.5rem;
   text-align: center;
+}
+
+.camera-retry {
+  margin-top: 0.25rem;
+  color: var(--ink);
 }
 
 .camera-btn {
@@ -1115,7 +1126,7 @@ details[open] > summary svg {
     margin-top: 0.75rem;
   }
 
-  .camera-message svg {
+  .camera-message > svg {
     display: none;
   }
 }
