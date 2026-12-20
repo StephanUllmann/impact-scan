@@ -1,0 +1,23 @@
+{
+  "name": "@impact-scan/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply impact-scan-db --local -y",
+    "db:seed:local": "wrangler d1 execute impact-scan-db --local --file=./seeds/0001_products.sql -y && wrangler d1 execute impact-scan-db --local --file=./seeds/0002_local_fixtures.sql -y"
+  },
+  "dependencies": {
+    "@impact-scan/shared": "workspace:*",
+    "hono": "^4.7.10"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250520.0",
+    "@types/node": "^26.6.12",
+    "wrangler": "^4.16.1"
+  }
+}

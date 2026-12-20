@@ -1,0 +1,5 @@
+# Lokale Entwicklung ohne Cloudflare Access (niemals in Produktion aktivieren)
+ALLOW_DEV_AUTH=true
+CF_ACCESS_TEAM_DOMAIN=
+CF_ACCESS_AUD=
+OFF_USER_AGENT="impact-scan/0.1 (local dev; private)"

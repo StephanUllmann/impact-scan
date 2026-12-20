@@ -8,6 +8,10 @@ build/
 .dev.vars
 .env
 .env.*
+*.pem
+*.key
+*.p12
+*credentials*.json
 
 # Local data dumps / caches
 *.sqlite
@@ -18,3 +22,7 @@ data/raw/
 # OS & Editor
 .DS_Store
 Thumbs.db
+
+# Cloudflare account-specific settings and transient deployment config
+/packages/worker/production.local.json
+/packages/worker/wrangler.production-*.json

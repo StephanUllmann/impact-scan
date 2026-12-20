@@ -38,7 +38,7 @@ Die frühere Planung in diesem Dokument ist ersetzt. Der [erste Entwurf](plan-in
 
 1. Barcode lokal lesen, Prüfziffer kontrollieren, führende Nullen erhalten. Native Erkennung bei Verfügbarkeit, sonst lokal gebündelter WASM-Scanner. Kein Netzwerkbedarf zum Start nach erfolgreicher Ersteinrichtung.
 2. Zuerst lokal nachschlagen. Nur fehlende oder veraltete Informationen online anfordern. Bei einem neuen Scan vor dem Senden eine lokale Auftrags-ID sichern. Doppelte Kameratreffer unterdrücken.
-3. Der Worker prüft zuerst den eigenen Bestand. Bei unbekannter GTIN gezielt Open Food Facts abfragen. Die Angaben zur konkreten Packung haben für deren Betrieb Vorrang vor früheren Beobachtungen. Andere Rollen bleiben erhalten.
+3. Der Worker prüft zuerst den eigenen Bestand. Bei unbekannter GTIN oder nach Ablauf eines Monats seit dem letzten Treffer oder HTTP 404 gezielt Open Food Facts abfragen. Die Frist läuft bis zum gleichen UTC-Zeitpunkt im Folgemonat, bei kürzeren Monaten bis zu deren letztem Tag. Vorübergehende Fehler werden mit Abstand erneut versucht. Die Angaben zur konkreten Packung haben für deren Betrieb Vorrang vor früheren Beobachtungen. Andere Rollen bleiben erhalten.
 4. Eine eindeutige Antwort sofort zeigen. Bei langen Abfragen asynchron fortfahren. Ohne sichere Zuordnung sind Teilinformationen und eine ehrliche Lücke ein gültiges Ergebnis.
 5. Optionales Etikettenfoto gezielt zuschneiden, vor Ort lesbar anzeigen und komprimieren. OCR nur bei Bedarf. Unsichere Treffer als Vorschlag zeigen, auch bei vermeintlichem Datenbanktreffer. Nur übernommene Korrekturen und bestätigte Zuordnungen dauerhaft verwenden.
 
@@ -51,7 +51,7 @@ Die frühere Planung in diesem Dokument ist ersetzt. Der [erste Entwurf](plan-in
 
 ### Offline und Wiederaufnahme
 
-Für den privaten Datenumfang genügt zunächst ein versionierter, komprimierter Gesamtexport der benötigten Einträge mit Belegverweisen, Rollen, Zuordnungen, Prüfumfang, Regelversion und Ablaufdaten. Große Referenzbestände nur bei geklärter Nutzung separat versionieren. Keine Roharchive aufs Smartphone kopieren. Erst nach vollständiger Prüfung atomar umschalten. Dadurch verschwinden gelöschte Verknüpfungen. Verlauf, Korrekturen und offene Aufträge überleben einen Austausch.
+Für den privaten Datenumfang genügt zunächst ein versionierter, komprimierter Gesamtexport der benötigten Einträge mit Belegverweisen, Rollen, Zuordnungen, Prüfumfang, Regelversion und Ablaufdaten. Große Referenzbestände nur bei geklärter Nutzung separat versionieren. Keine Roharchive aufs Smartphone kopieren. Erst nach vollständiger Prüfung atomar umschalten. Dadurch verschwinden gelöschte Verknüpfungen. Verlauf, Korrekturen und offene Aufträge überleben einen Austausch. Das Gerät synchronisiert Änderungen und Löschungen persönlicher Regeln unabhängig von der Katalogversion. Der Worker speichert Prüfsumme und Anzahl der Einträge beim ersten Abruf je veröffentlichter Version. Jede Veröffentlichung ersetzt die Metadaten zusammen mit den Quelldaten in einem D1-Batch.
 
 Die App versucht die Übertragung beim Öffnen, bei Rückkehr in den Vordergrund und nach Wiederverbindung. Hintergrundbetrieb bei geschlossener PWA wird nicht vorausgesetzt. Ein fehlender Serverkontakt, eine abgelaufene Access-Sitzung oder ein vorübergehender Fehler behalten den Auftrag lokal. Bei ausgeschöpftem Budget auf den nächsten Zeitraum verschieben. Mit Abstand erneut versuchen. Gleiche Auftrags-ID erzeugt serverseitig maximal einen Auftrag. Nach verlorener Antwort den Status abrufen. Erst nach bestätigter Übernahme lokale Nutzdaten löschen.
 
@@ -75,9 +75,9 @@ Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ei
 
 ### Phase 1 · Vom Scan bis zur Antwort
 
-- [ ] Worker, D1, Access und die installierbare PWA gemeinsam aufsetzen. Scanner und lokalen Verlauf zuerst mit dem Testbestand verbinden.
-- [ ] Kleine belegte Datenbasis, Open-Food-Facts-Abfrage, manuelle Kennzeicheneingabe, Quellenansicht und erste Regelberechnung integrieren. BLtU-Import nur im geklärten Umfang.
-- [ ] Versionierten Offline-Stand, Wiederaufnahme und Schutz vor Doppelverarbeitung auf dem Zieltelefon prüfen. Die App muss ohne Vertex nutzbar sein.
+- [x] Worker, D1, Access und die installierbare PWA gemeinsam aufsetzen. Scanner und lokalen Verlauf zuerst mit dem Testbestand verbinden.
+- [x] Kleine belegte Datenbasis, Open-Food-Facts-Abfrage, manuelle Kennzeicheneingabe, Quellenansicht und erste Regelberechnung integrieren. BLtU-Import nur im geklärten Umfang.
+- [ ] Versionierten Offline-Stand, Wiederaufnahme und Schutz vor Doppelverarbeitung auf dem Zieltelefon prüfen (implementiert und automatisiert getestet; physischer Gerätetest A01–A05, A07, A19 steht noch aus). Die App ist ohne Vertex nutzbar.
 
 ### Phase 2 · Packung genauer erkennen
 
