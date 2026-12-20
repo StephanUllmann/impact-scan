@@ -4,6 +4,10 @@
 
 Das Ziel ist eine kurze, erklärbare Kaufhilfe. Die folgenden Startwerte sind Produktentscheidungen für den ersten Test. Sie lassen sich ändern, ohne Quelldaten umzuschreiben.
 
+> **Geändert am 20.12.2026 (Themen).** Das Startprofil umfasst fünf aktive Themen: rechte und rechtsextreme Parteien, russische Kriegsanstrengungen, Petrokonzerne, Umweltverstöße, Arbeitsrechtsverstöße. Belegte Handlungen beherrschender Eigentümer zählen jetzt als Treffer (`owner_…`). Die Oberfläche übersetzt die Status: Meiden und Bedenken → „Ja“, Unauffällig → „Nein“, Unbekannt oder Veraltet → „Nichts bekannt“ bei belegter Firma ohne früheren Treffer, sonst „Unklar“. Wo der Text unten abweicht, gilt dieser Absatz.
+>
+> Datenformat: Ereignis mit `category: other` und `event_type: support:<thema>` oder `owner_support:<thema>`. Spenden von Eigentümern tragen `event_type: owner_donation` und hängen an der Firma. Eine vollständige Prüfung trägt das Kriterium `topic:<thema>`.
+
 ## Was als gesichert gilt
 
 1. **Produkt finden.** Eine valide GTIN identifiziert den Produktdatensatz. Jede beobachtete Packung darf einen anderen Betrieb haben. Bei fehlender Prüfziffer oder unlesbarem Code keine stillschweigende Ergänzung. Manuelle Eingabe und Foto bleiben möglich.

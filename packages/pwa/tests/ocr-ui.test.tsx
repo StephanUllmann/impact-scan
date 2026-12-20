@@ -117,6 +117,8 @@ describe('Phase 2 non-blocking OCR proposal & A08 correction UI', () => {
     render(
       <ScannerView
         latestScan={entry}
+        topics={[]}
+        activeCriteria={[]}
         onScanGtin={onScan}
         onOpenDetail={onOpenDetail}
       />
@@ -140,7 +142,7 @@ describe('Phase 2 non-blocking OCR proposal & A08 correction UI', () => {
 
     render(
       <DetailSheet
-        entry={entry}
+        entry={entry} topics={[]}
         existingOverride={null}
         onClose={vi.fn()}
         onConfirmPackMark={onConfirmPackMark}

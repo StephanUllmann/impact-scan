@@ -8,6 +8,8 @@ import {
   type OcrAnalysisResult,
   type PersonalDecision,
   type ReadMethod,
+  DEFAULT_TOPICS,
+  topicCriterion,
   type RuleProfile,
   type SnapshotPayload,
 } from '@impact-scan/shared';
@@ -264,9 +266,15 @@ export async function getRuleProfile(
   const conn = db ?? (await getLocalDb());
   const rec = await conn.get('meta', 'ruleProfile');
   if (rec?.value && typeof rec.value === 'object') {
+    const saved = rec.value as Partial<RuleProfile>;
+    // Profiles saved before topics existed get the new topics switched on, once.
+    const activeCriteria = saved.topics || !saved.activeCriteria
+      ? saved.activeCriteria ?? DEFAULT_RULE_PROFILE.activeCriteria
+      : [...DEFAULT_TOPICS.map(t => topicCriterion(t.id)), ...saved.activeCriteria];
     return {
       ...DEFAULT_RULE_PROFILE,
-      ...(rec.value as Partial<RuleProfile>),
+      ...saved,
+      activeCriteria,
       ruleVersion: DEFAULT_RULE_PROFILE.ruleVersion,
     };
   }

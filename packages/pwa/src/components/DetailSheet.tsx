@@ -1,23 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Check, Edit3, ExternalLink, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Camera, Check, ChevronDown, Edit3, ExternalLink, Trash2, X } from 'lucide-react';
 import {
   computeProductCategoryCoverage,
+  formatCriterionDe,
   formatOcrIssueDe,
   formatRoleDe,
   parseHealthMark,
   type CategoryCoverageStatus,
   type CoverageOptions,
   type EvaluationStatus,
+  type EvidenceStatus,
   type PersonalDecision,
   type SnapshotData,
+  type Topic,
 } from '@impact-scan/shared';
 import type { LocalScanEntry } from '../storage/db.js';
 import { LabelPhotoCapture } from './LabelPhotoCapture.js';
-import { getEvaluationDisplay, StatusBadge } from './StatusBadge.js';
+import { getAnswer, hitCriterion } from './answer.js';
+import { AnswerMark, TopicTile } from './Pictogram.js';
 
 interface DetailSheetProps {
   coverageOptions?: CoverageOptions;
   entry: LocalScanEntry;
+  topics: Topic[];
   snapshotData?: SnapshotData | null;
   existingOverride: PersonalDecision | null;
   onClose: () => void;
@@ -34,11 +39,19 @@ interface DetailSheetProps {
 }
 
 const OVERRIDE_OPTIONS: Array<{ value: EvaluationStatus; label: string }> = [
-  { value: 'avoid', label: 'Meiden' },
-  { value: 'concern', label: 'Bedenken' },
-  { value: 'unknown', label: 'Unbekannt' },
-  { value: 'clear', label: 'Unauffällig' },
+  { value: 'avoid', label: 'Ja, will ich nicht unterstützen' },
+  { value: 'clear', label: 'Nein, ist für mich in Ordnung' },
+  { value: 'unknown', label: 'Unklar' },
 ];
+
+const EVIDENCE_STATUS_DE: Record<EvidenceStatus, string> = {
+  confirmed: 'belegt',
+  candidate: 'unbestätigter Hinweis',
+  disputed: 'strittig',
+  revoked: 'widerrufen',
+};
+
+const COMPANY_SIZE_DE = { small: 'klein', medium: 'mittel', large: 'groß' };
 
 function formatCoverageStatusDe(status: CategoryCoverageStatus): string {
   switch (status) {
@@ -53,9 +66,30 @@ function formatCoverageStatusDe(status: CategoryCoverageStatus): string {
   }
 }
 
+function formatDateDe(iso: string): string {
+  return new Date(iso).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+}
+
+function Fold({ title, hint, defaultOpen = false, children }: {
+  title: string; hint?: string; defaultOpen?: boolean; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <details className="fold" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <span>{title}</span>
+        {hint && <span className="fold-hint">{hint}</span>}
+        <ChevronDown size={20} aria-hidden="true" />
+      </summary>
+      <div className="fold-body">{children}</div>
+    </details>
+  );
+}
+
 export function DetailSheet({
   coverageOptions,
   entry,
+  topics,
   snapshotData = null,
   existingOverride,
   onClose,
@@ -77,7 +111,8 @@ export function DetailSheet({
   const [showPhotoCapture, setShowPhotoCapture] = useState(false);
 
   const [overrideStatus, setOverrideStatus] = useState<EvaluationStatus>(
-    existingOverride?.overrideStatus ?? 'clear'
+    // Older overrides may say 'concern', which now reads as "Ja" too.
+    existingOverride?.overrideStatus === 'concern' ? 'avoid' : existingOverride?.overrideStatus ?? 'clear'
   );
   const [overrideNote, setOverrideNote] = useState(existingOverride?.note ?? '');
   const [savingDecision, setSavingDecision] = useState(false);
@@ -85,6 +120,12 @@ export function DetailSheet({
   useEffect(() => {
     setMarkInput(entry.rawMark ?? '');
   }, [entry.id, entry.rawMark]);
+
+  // Read during render: once the page behind turns inert, the browser drops its focus.
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => () => {
+    if (opener instanceof HTMLElement) opener.focus();
+  }, [opener]);
 
   useEffect(() => {
     closeBtnRef.current?.focus();
@@ -145,6 +186,9 @@ export function DetailSheet({
     }
   }
 
+  const answer = getAnswer(entry, topics);
+  const evidenceById = new Map(entry.evidence.map((item) => [item.id, item]));
+
   return (
     <div
       className="sheet-backdrop"
@@ -154,85 +198,76 @@ export function DetailSheet({
       onClick={onClose}
     >
       <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="row-between">
-          <div>
-            <h2 id="detail-sheet-title" className="card-title" style={{ marginBottom: '0.125rem' }}>
-              {entry.productName ?? `Produkt ${entry.gtin}`}
-            </h2>
-            <p className="muted mono" style={{ margin: 0, fontSize: '0.8125rem' }}>
-              GTIN {entry.gtin}
-              {entry.rawMark ? ` · Oval: ${entry.rawMark}` : ''}
-            </p>
+        <header className={`sheet-head answer--${answer.kind}`}>
+          <AnswerMark kind={answer.kind} size={44} />
+          <div className="sheet-title">
+            <p className="sheet-word">{answer.word}</p>
+            <h2 id="detail-sheet-title">{entry.productName ?? `Produkt ${entry.gtin}`}</h2>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
-            className="btn btn--sm"
+            className="icon-btn"
             onClick={onClose}
             aria-label="Detailansicht schließen"
           >
-            <X size={18} aria-hidden="true" />
-            Schließen
+            <X size={24} aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
-        {/* Status Summary */}
-        <section className="stack" aria-label="Bewertungsübersicht">
-          <div className="row-between">
-            <StatusBadge
-              evaluationStatus={ev?.effectiveStatus ?? null}
-              syncState={entry.syncState}
-              isPersonalOverride={ev?.isPersonalOverride}
-            />
-            {ev && (
-              <span className="muted" style={{ fontSize: '0.75rem' }}>
-                Regelstand {ev.ruleVersion} · geprüft {ev.evaluatedAt.slice(0, 10)}
-              </span>
-            )}
-          </div>
-
-          {ev && <p style={{ margin: 0 }}>{ev.primaryReason}</p>}
-
-          {ev?.isPersonalOverride && (
-            <div className="banner banner--warn" role="status">
-              <div>
-                <strong>Deine Einschätzung aktiv</strong>
-                {ev.personalOverrideNote && <div>Notiz: {ev.personalOverrideNote}</div>}
-                <div style={{ marginTop: '0.25rem' }}>
-                  Automatische Einschätzung bleibt sichtbar:{' '}
-                  <strong>{getEvaluationDisplay(ev.automaticStatus).label}</strong> – {ev.primaryReason}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {ev?.stalePriorStatus && (
-            <div className="banner">
-              <div>
-                <strong>Frühere Einschätzung:</strong>{' '}
-                {getEvaluationDisplay(ev.stalePriorStatus).label}
-                {ev.staleLastCheckedAt && ` (Stand ${ev.staleLastCheckedAt.slice(0, 10)})`}
-              </div>
-            </div>
+        <section className="sheet-summary" aria-label="Gründe">
+          <p>{answer.meaning}</p>
+          {ev?.isPersonalOverride && ev.personalOverrideNote && <p>Notiz: {ev.personalOverrideNote}</p>}
+          {ev && ev.hits.length > 0 ? (
+            <ul className="plain-list">
+              {ev.hits.map((hit, idx) => {
+                const criterion = hitCriterion(hit.ruleId);
+                return (
+                  <li key={`${hit.ruleId}-${hit.eventId ?? idx}-${hit.actorId}`} className="hit">
+                    <TopicTile criterion={criterion} />
+                    <div>
+                      <strong>{hit.summary}</strong>
+                      {criterion && <div className="muted">{formatCriterionDe(criterion, topics)}</div>}
+                      <div className="muted">
+                        {hit.actorName} ({formatRoleDe(hit.path.at(-1)?.role ?? hit.directRole)})
+                        {hit.eventDate ? ` · ${formatDateDe(hit.eventDate)}` : ''}
+                      </div>
+                      {hit.remediationNote && <div>Abhilfe: {hit.remediationNote}</div>}
+                      {hit.evidenceIds.map((id) => {
+                        const item = evidenceById.get(id);
+                        return item?.url ? (
+                          <a key={id} className="source-link" href={item.url} target="_blank" rel="noreferrer">
+                            {item.sourceName} <ExternalLink size={14} aria-hidden="true" />
+                          </a>
+                        ) : null;
+                      })}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            answer.reasons.map((reason) => <p key={reason.text}>{reason.text}</p>)
           )}
         </section>
 
-        {/* Optional Label Photo OCR Proposal & Manual Health Mark Entry */}
-        <section className="card" aria-label="Identitätskennzeichen und Etikettenfoto">
-          <div className="row-between" style={{ marginBottom: '0.5rem' }}>
-            <h3 className="section-heading" style={{ margin: 0 }}>
-              Identitätskennzeichen (Oval) dieser Packung
-            </h3>
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-expanded={showPhotoCapture}
-              onClick={() => setShowPhotoCapture((v) => !v)}
-            >
-              <Camera size={15} aria-hidden="true" />
-              {showPhotoCapture ? 'Foto schließen' : 'Oval fotografieren'}
-            </button>
-          </div>
+        <Fold
+          title="Packung genauer bestimmen"
+          hint={entry.rawMark ?? (ev?.needsOvalHint ? 'hilft hier weiter' : undefined)}
+          defaultOpen={Boolean(ocr) || Boolean(ev?.needsOvalHint)}
+        >
+          <p className="muted">
+            Das ovale Kennzeichen auf tierischen Lebensmitteln nennt den Betrieb, aus dem diese Packung kommt.
+          </p>
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={showPhotoCapture}
+            onClick={() => setShowPhotoCapture((v) => !v)}
+          >
+            <Camera size={18} aria-hidden="true" />
+            {showPhotoCapture ? 'Foto schließen' : 'Oval fotografieren'}
+          </button>
 
           {showPhotoCapture && (
             <LabelPhotoCapture
@@ -271,7 +306,7 @@ export function DetailSheet({
             )}
 
           {ocr && ocr.state === 'error' && (
-            <div className="banner banner--error" style={{ margin: '0.75rem 0' }} role="alert">
+            <div className="banner" style={{ margin: '0.75rem 0' }} role="alert">
               <div>
                 <strong>OCR nicht verfügbar</strong>
                 {ocr.message && <div>{ocr.message}</div>}
@@ -315,7 +350,7 @@ export function DetailSheet({
               {ocr.analysis.issues.length > 0 && (
                 <div className="chip-grid" style={{ marginBottom: '0.5rem' }}>
                   {ocr.analysis.issues.map((issue) => (
-                    <span key={issue} className="pill pill--offline">
+                    <span key={issue} className="pill">
                       {formatOcrIssueDe(issue)}
                     </span>
                   ))}
@@ -385,7 +420,7 @@ export function DetailSheet({
           )}
 
           <form onSubmit={handleMarkSubmit} noValidate style={{ marginTop: '0.75rem' }}>
-            <label htmlFor="detail-mark-input" className="muted" style={{ display: 'block', marginBottom: '0.25rem' }}>
+            <label htmlFor="detail-mark-input" className="field-label">
               Identitätskennzeichen manuell eingeben oder korrigieren (optional)
             </label>
             <div className="input-row">
@@ -414,177 +449,114 @@ export function DetailSheet({
               Gilt nur für diese Packung – frühere Beobachtungen anderer Packungen bleiben unverändert.
             </p>
           </form>
-        </section>
+        </Fold>
 
-        {/* Hits & Notes */}
-        {ev && ev.hits.length > 0 && (
-          <section aria-label="Treffer">
-            <h3 className="section-heading">Auslösende Treffer</h3>
-            <ul className="detail-list">
-              {ev.hits.map((hit, idx) => (
-                <li key={`${hit.ruleId}-${hit.eventId ?? idx}`}>
-                  <strong>{hit.summary}</strong>
-                  <div className="muted">
-                    Akteur: {hit.actorName} ({formatRoleDe(hit.directRole)})
-                    {hit.eventDate ? ` · Datum: ${hit.eventDate.slice(0, 10)}` : ''}
-                  </div>
-                  {hit.path.length > 0 && (
-                    <div className="muted">
-                      Pfad: {hit.path.map((p) => `${p.actorName} (${formatRoleDe(p.role)})`).join(' → ')}
-                    </div>
-                  )}
-                  {hit.remediationNote && (
-                    <div style={{ marginTop: '0.25rem' }}>
-                      <strong>Abhilfe dokumentiert:</strong> {hit.remediationNote}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {ev && ev.infoNotes.length > 0 && (
-          <section aria-label="Sachliche Hinweise">
-            <h3 className="section-heading">Sachliche Hinweise (ohne Warnfarbe)</h3>
-            <ul className="detail-list">
-              {ev.infoNotes.map((note, idx) => (
-                <li key={`${note.ruleId}-${note.eventId ?? idx}`}>
-                  <strong>{note.actorName}:</strong> {note.summary}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {/* Involved Actors */}
         {ev && ev.involvedActors.length > 0 && (
-          <section aria-label="Beteiligte Akteure">
-            <h3 className="section-heading">Beteiligte Akteure & Rollen</h3>
-            <ul className="detail-list">
+          <Fold title="Firmen und Eigentümer" hint={String(new Set(ev.involvedActors.map((a) => a.actorId)).size)}>
+            <ul className="plain-list">
               {ev.involvedActors.map((a, idx) => (
-                <li key={`${a.actorId}-${a.role}-${idx}`}>
-                  <strong>{a.actorName}</strong> · {formatRoleDe(a.role)}
+                <li
+                  key={`${a.actorId}-${a.role}-${idx}`}
+                  style={{ paddingInlineStart: `${Math.min(a.path.length, 4) * 1.25}rem` }}
+                >
+                  <strong>{a.actorName}</strong>
                   <div className="muted">
-                    Status: {a.isHistoricalOnly ? 'historisch (nicht mehr aktiv)' : a.evidenceStatus}
-                    {a.companySize !== 'unknown' ? ` · Größe: ${a.companySize}` : ''}
+                    {formatRoleDe(a.role)}
+                    {' · '}
+                    {a.isHistoricalOnly ? 'früher, heute nicht mehr' : EVIDENCE_STATUS_DE[a.evidenceStatus]}
+                    {a.companySize !== 'unknown' ? ` · Größe: ${COMPANY_SIZE_DE[a.companySize]}` : ''}
                   </div>
                 </li>
               ))}
             </ul>
-          </section>
+          </Fold>
         )}
 
-        {/* Gaps & Scope */}
-        {ev && (
-          <section aria-label="Prüfumfang und Lücken">
-            <h3 className="section-heading">Prüfumfang & offene Lücken</h3>
-            <p className="muted" style={{ margin: '0 0 0.5rem 0' }}>
-              Aktive Kriterien:{' '}
-              {ev.checkedScope.length > 0 ? ev.checkedScope.join(', ') : 'keine aktiviert'}
-              {ev.earliestExpiry ? ` · nächste Prüfung bis ${ev.earliestExpiry.slice(0, 10)}` : ''}
-            </p>
-            {snapshotData && (
-              <div style={{ marginBottom: '0.75rem' }} aria-label="Quellenabdeckung je Kategorie">
-                <h4 className="section-heading" style={{ fontSize: '0.8125rem' }}>
-                  Quellenabdeckung je Kategorie
-                </h4>
-                <ul className="detail-list">
-                  {categoryCoverage.map((cat) => (
-                    <li key={cat.category}>
-                      <div className="row-between">
-                        <strong>{cat.label}</strong>
-                        <span className={`pill ${cat.status === 'covered' ? 'pill--online' : 'pill--offline'}`}>
-                          {formatCoverageStatusDe(cat.status)}
-                        </span>
-                      </div>
-                      <div className="muted" style={{ fontSize: '0.8125rem' }}>
-                        {cat.totalActors > 0
-                          ? `${cat.checkedActors}/${cat.totalActors} Akteure geprüft`
-                          : 'Noch kein bestätigter Akteur zugeordnet'}
-                        {cat.latestCheckedAt ? ` · Stand ${cat.latestCheckedAt.slice(0, 10)}` : ''}
-                        {cat.infoCount > 0 ? ` · ${cat.infoCount} Hinweis(e)` : ''}
-                        {cat.findingsCount > 0 ? ` · ${cat.findingsCount} Befund(e)` : ''}
-                      </div>
-                      {cat.sourceVersions.length > 0 && (
-                        <div className="muted" style={{ fontSize: '0.75rem' }}>
-                          Quellenstand: {cat.sourceVersions.join(', ')}
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {ev.gaps.length > 0 ? (
-              <ul className="detail-list">
-                {ev.gaps.map((gap, idx) => (
-                  <li key={idx}>{gap}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted" style={{ margin: 0 }}>
-                Keine offenen Lücken im gewählten Prüfumfang.
-              </p>
-            )}
-          </section>
-        )}
-
-        {/* Evidence / Quellenansicht */}
-        <section aria-label="Belege und Quellen">
-          <h3 className="section-heading">Belege & Quellen ({entry.evidence.length})</h3>
+        <Fold title="Belege" hint={String(entry.evidence.length)}>
           {entry.evidence.length === 0 ? (
-            <p className="muted" style={{ margin: 0 }}>
-              Noch keine verknüpften Belege für diesen Eintrag geladen.
-            </p>
+            <p className="muted">Für diesen Eintrag sind noch keine Belege geladen.</p>
           ) : (
-            <ul className="detail-list">
+            <ul className="plain-list">
               {entry.evidence.map((item) => (
                 <li key={item.id}>
-                  <div className="row-between">
-                    <strong>{item.sourceName}</strong>
-                    <span className="muted" style={{ fontSize: '0.75rem' }}>
-                      Abruf {item.retrievedAt.slice(0, 10)}
-                    </span>
-                  </div>
+                  <strong>{item.sourceName}</strong>
                   <div>{item.citationLocator}</div>
-                  {item.usageRestriction && (
-                    <div className="muted" style={{ marginTop: '0.25rem' }}>
-                      Lizenz / Hinweis: {item.usageRestriction}
-                    </div>
-                  )}
+                  <div className="muted">
+                    Abgerufen {formatDateDe(item.retrievedAt)}
+                    {item.usageRestriction ? ` · ${item.usageRestriction}` : ''}
+                  </div>
                   {item.url && (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.25rem',
-                        marginTop: '0.25rem',
-                        fontSize: '0.8125rem',
-                      }}
-                    >
-                      Quelle öffnen <ExternalLink size={13} aria-hidden="true" />
+                    <a className="source-link" href={item.url} target="_blank" rel="noreferrer">
+                      Quelle öffnen <ExternalLink size={14} aria-hidden="true" />
                     </a>
                   )}
                 </li>
               ))}
             </ul>
           )}
-        </section>
+        </Fold>
 
-        {/* Personal Decision ("Deine Einschätzung", A17) */}
-        <section className="card" aria-label="Eigene Einschätzung">
+        {ev && ev.infoNotes.length > 0 && (
+          <Fold title="Weitere Angaben ohne Wertung" hint={String(ev.infoNotes.length)}>
+            <ul className="plain-list">
+              {ev.infoNotes.map((note, idx) => (
+                <li key={`${note.ruleId}-${note.eventId ?? idx}`}>
+                  <strong>{note.actorName}:</strong> {note.summary}
+                </li>
+              ))}
+            </ul>
+          </Fold>
+        )}
+
+        {ev && (
+          <Fold title="Was geprüft wurde und was fehlt">
+            <p className="muted">
+              Aktive Themen:{' '}
+              {ev.checkedScope.length > 0
+                ? ev.checkedScope.map((c) => formatCriterionDe(c, topics)).join(', ')
+                : 'keine'}
+            </p>
+            {snapshotData && (
+              <ul className="plain-list" aria-label="Quellenabdeckung je Kategorie">
+                {categoryCoverage.map((cat) => (
+                  <li key={cat.category}>
+                    <div className="row-between">
+                      <strong>{cat.label}</strong>
+                      <span className="pill">{formatCoverageStatusDe(cat.status)}</span>
+                    </div>
+                    <div className="muted">
+                      {cat.totalActors > 0
+                        ? `${cat.checkedActors} von ${cat.totalActors} Firmen geprüft`
+                        : 'Noch keine belegte Firma zugeordnet'}
+                      {cat.latestCheckedAt ? ` · Stand ${formatDateDe(cat.latestCheckedAt)}` : ''}
+                      {cat.sourceVersions.length > 0 ? ` · Quellenstand ${cat.sourceVersions.join(', ')}` : ''}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {ev.gaps.length > 0 ? (
+              <>
+                <h3 className="section-heading">Offene Lücken</h3>
+                <ul className="bullets">
+                  {ev.gaps.map((gap) => (
+                    <li key={gap}>{gap}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="muted">Keine offenen Lücken in deinen Themen.</p>
+            )}
+            <p className="muted">
+              GTIN {entry.gtin} · Geprüft {formatDateDe(ev.evaluatedAt)} · Regelstand {ev.ruleVersion}
+            </p>
+          </Fold>
+        )}
+
+        <Fold title="Eigene Einschätzung" hint={existingOverride ? 'gesetzt' : undefined} defaultOpen={Boolean(existingOverride)}>
           <form onSubmit={handleSaveDecision} className="stack">
-            <h3 className="section-heading" style={{ marginBottom: 0 }}>
-              Deine Einschätzung & Notiz
-            </h3>
+            <label htmlFor="override-select">Unterstützt das etwas, das ich nicht will?</label>
             <div className="input-row">
-              <label htmlFor="override-select" className="muted" style={{ alignSelf: 'center' }}>
-                Status:
-              </label>
               <select
                 id="override-select"
                 className="text-input"
@@ -613,15 +585,15 @@ export function DetailSheet({
               {existingOverride && (
                 <button
                   type="button"
-                  className="btn btn--danger btn--sm"
+                  className="btn btn--sm"
                   onClick={() => void onRemoveOverride(existingOverride.id)}
                 >
-                  Aufheben (Automatik wiederherstellen)
+                  Einschätzung aufheben
                 </button>
               )}
             </div>
           </form>
-        </section>
+        </Fold>
       </div>
     </div>
   );

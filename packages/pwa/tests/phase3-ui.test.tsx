@@ -252,7 +252,7 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
 
     render(
       <DetailSheet
-        entry={entry}
+        entry={entry} topics={[]}
         snapshotData={data}
         coverageOptions={{ ruleProfile }}
         existingOverride={null}
@@ -265,7 +265,7 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
       />
     );
 
-    expect(screen.getByText('Quellenabdeckung je Kategorie')).toBeTruthy();
+    expect(screen.getByLabelText('Quellenabdeckung je Kategorie')).toBeTruthy();
     expect(screen.getByText('Umwelt')).toBeTruthy();
     expect(screen.getByText('Arbeit & Soziales')).toBeTruthy();
     expect(screen.getByText('Parteispenden')).toBeTruthy();

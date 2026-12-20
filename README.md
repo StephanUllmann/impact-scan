@@ -1,6 +1,6 @@
 # impact-scan
 
-Private, offline-fähige PWA für den Supermarkt. Ein Scan zeigt eine kurze Einschätzung mit Begründung oder merkt das Produkt für später vor. Die Grundlage bilden überprüfbare Angaben zu Produkten, Betrieben, Eigentumsverhältnissen und konkreten Ereignissen.
+Private, offline-fähige PWA für den Supermarkt. Ein Scan beantwortet die Frage, ob der Kauf etwas unterstützt, das du nicht unterstützen willst: Ja, Nein, Nichts bekannt oder Unklar, mit ein bis zwei Gründen. Die Themen wählst und ergänzt du selbst. Die Grundlage bilden überprüfbare Angaben zu Produkten, Betrieben, Eigentumsverhältnissen und konkreten Ereignissen.
 
 **Stand 20.12.2026** · Phase 0 abgeschlossen · Phase 1, Phase 2 & Phase 3 implementiert (belegte Quellen-Clients für Wikidata/Wikipedia, GLEIF Level 2, Bundestag DIP & Lobbyregister, versionierte Importe, Konfliktprüfung, PRTR/Einzelnachweise, optionale Dokumentextraktion & erweiterte persönliche Regeln).
 

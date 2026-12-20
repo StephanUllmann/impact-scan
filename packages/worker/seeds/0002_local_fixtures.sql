@@ -56,7 +56,13 @@ INSERT OR REPLACE INTO events (id, actor_id, category, event_type, title, summar
 INSERT OR REPLACE INTO check_records (id, actor_id, criterion, period_start, period_end, source_version, coverage_scope, gaps_json, outcome, checked_at, recheck_by) VALUES
 ('chk-test-a12-env', 'actor-test-obstgut', 'environment', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Umweltregister & Behördenbescheide DE (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
 ('chk-test-a12-lab', 'actor-test-obstgut', 'labor', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Arbeitsrechtliche Einzelnachweise DE (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
+('chk-test-a12-far_right', 'actor-test-obstgut', 'topic:far_right', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Themenprüfung (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
+('chk-test-a12-russia_war', 'actor-test-obstgut', 'topic:russia_war', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Themenprüfung (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
+('chk-test-a12-petro', 'actor-test-obstgut', 'topic:petro', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Themenprüfung (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
 ('chk-test-a13-env', 'actor-test-altmarke', 'environment', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Umweltregister DE (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z'),
+('chk-test-a13-far_right', 'actor-test-altmarke', 'topic:far_right', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Themenprüfung (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z'),
+('chk-test-a13-russia_war', 'actor-test-altmarke', 'topic:russia_war', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Themenprüfung (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z'),
+('chk-test-a13-petro', 'actor-test-altmarke', 'topic:petro', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Themenprüfung (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z'),
 ('chk-test-a13-lab', 'actor-test-altmarke', 'labor', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Arbeitsrecht DE (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z');
 
 INSERT OR REPLACE INTO statement_evidence (statement_type, statement_id, evidence_id, stance) VALUES
@@ -72,9 +78,15 @@ INSERT OR REPLACE INTO statement_evidence (statement_type, statement_id, evidenc
 ('product_actor_link', 'pal-test-a12-f', 'ev-test-a12-check', 'supports'),
 ('check_record', 'chk-test-a12-env', 'ev-test-a12-check', 'supports'),
 ('check_record', 'chk-test-a12-lab', 'ev-test-a12-check', 'supports'),
+('check_record', 'chk-test-a12-far_right', 'ev-test-a12-check', 'supports'),
+('check_record', 'chk-test-a12-russia_war', 'ev-test-a12-check', 'supports'),
+('check_record', 'chk-test-a12-petro', 'ev-test-a12-check', 'supports'),
 ('product_actor_link', 'pal-test-a13-b', 'ev-test-a13-stale', 'supports'),
 ('product_actor_link', 'pal-test-a13-f', 'ev-test-a13-stale', 'supports'),
 ('check_record', 'chk-test-a13-env', 'ev-test-a13-stale', 'supports'),
+('check_record', 'chk-test-a13-far_right', 'ev-test-a13-stale', 'supports'),
+('check_record', 'chk-test-a13-russia_war', 'ev-test-a13-stale', 'supports'),
+('check_record', 'chk-test-a13-petro', 'ev-test-a13-stale', 'supports'),
 ('check_record', 'chk-test-a13-lab', 'ev-test-a13-stale', 'supports');
 
 UPDATE snapshot_meta SET version = 'local-fixtures-v1', cached_json = NULL WHERE id = 1;
