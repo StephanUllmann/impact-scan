@@ -75,9 +75,9 @@ Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ei
 
 ### Phase 1 · Vom Scan bis zur Antwort
 
-- [ ] Worker, D1, Access und die installierbare PWA gemeinsam aufsetzen. Scanner und lokalen Verlauf zuerst mit dem Testbestand verbinden.
-- [ ] Kleine belegte Datenbasis, Open-Food-Facts-Abfrage, manuelle Kennzeicheneingabe, Quellenansicht und erste Regelberechnung integrieren. BLtU-Import nur im geklärten Umfang.
-- [ ] Versionierten Offline-Stand, Wiederaufnahme und Schutz vor Doppelverarbeitung auf dem Zieltelefon prüfen. Die App muss ohne Vertex nutzbar sein.
+- [x] Worker, D1, Access und die installierbare PWA gemeinsam aufsetzen. Scanner und lokalen Verlauf zuerst mit dem Testbestand verbinden.
+- [x] Kleine belegte Datenbasis, Open-Food-Facts-Abfrage, manuelle Kennzeicheneingabe, Quellenansicht und erste Regelberechnung integrieren. BLtU-Import nur im geklärten Umfang.
+- [ ] Versionierten Offline-Stand, Wiederaufnahme und Schutz vor Doppelverarbeitung auf dem Zieltelefon prüfen (implementiert und automatisiert getestet; physischer Gerätetest A01–A05, A07, A19 steht noch aus). Die App ist ohne Vertex nutzbar.
 
 ### Phase 2 · Packung genauer erkennen
 
