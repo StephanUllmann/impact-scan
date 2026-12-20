@@ -32,6 +32,7 @@ import {
 } from './services/syncManager.js';
 import {
   clearAllLocalData,
+  hasPendingWork,
   deleteLocalDecision,
   getActiveSnapshot,
   getLastSyncAt,
@@ -299,20 +300,7 @@ export function App() {
     await refreshLocalState();
   }, [refreshLocalState]);
 
-  const pendingCount = history.filter(
-    (h) =>
-      h.syncState === 'pending_upload' ||
-      h.syncState === 'retry_scheduled' ||
-      h.syncState === 'auth_required' ||
-      h.syncState === 'syncing' ||
-      Boolean(h.pendingObservationAction) ||
-      (h.ocr !== undefined &&
-        h.ocr !== null &&
-        (h.ocr.state === 'pending_upload' ||
-          h.ocr.state === 'uploading' ||
-          h.ocr.state === 'retry_scheduled' ||
-          h.ocr.state === 'auth_required'))
-  ).length;
+  const pendingCount = history.filter(hasPendingWork).length;
 
   const latestScan =
     (latestScanId ? history.find((h) => h.id === latestScanId) : null) ?? history[0] ?? null;

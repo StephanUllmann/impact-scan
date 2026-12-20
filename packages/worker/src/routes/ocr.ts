@@ -1,16 +1,8 @@
 import type { Hono } from 'hono';
 import {
-  ConfirmScanObservationRequestSchema,
-  collectEvidence,
   evaluateOcrResult,
-  evaluateProduct,
-  findActorsForHealthMark,
-  parseHealthMark,
   validateGtin,
-  type ConfirmScanObservationResponse,
-  type CurrentPackContext,
   type OcrJobResponse,
-  type ScanJobResponse,
 } from '@impact-scan/shared';
 import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexOcrClient } from '../ai/vertexClient.js';
@@ -75,11 +67,21 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
   const fetchFn = deps.fetchFn ?? fetch;
   const now = deps.now ?? (() => new Date());
 
+  let cachedClient: VertexOcrClient | null = null;
   const resolveVertexClient = (env: Env): VertexOcrClient | null => {
     if (deps.vertexOcrClient) return deps.vertexOcrClient;
     const config = parseVertexConfig(env);
-    if (!config) return null;
-    return new VertexOcrClient(config, fetchFn, now);
+    if (!config) {
+      cachedClient = null;
+      return null;
+    }
+    const client = cachedClient;
+    if (client && (Object.keys(config) as (keyof typeof config)[])
+      .every(key => client.config[key] === config[key])) {
+      return client;
+    }
+    cachedClient = new VertexOcrClient(config, fetchFn, now);
+    return cachedClient;
   };
 
   // Optional label photo OCR: bounded size, idempotent per requestId, atomic daily quota, never auto-confirms!
@@ -155,10 +157,16 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
 
     const imageSha256 = await sha256Hex(imageBytes);
     const repo = new ImpactScanRepository(c.env.DB);
+    const scan = await repo.getScanJob(scanId);
+    if (scan && scan.gtin !== gtinCheck.gtin) {
+      return c.json({ error: 'scan_id_conflict' }, 409);
+    }
     const aiUsage = new AiUsageRepository(c.env.DB);
     const nowDate = now();
     const nowIso = nowDate.toISOString();
-    const lockExpiresAt = new Date(nowDate.getTime() + 35_000).toISOString();
+    // Allow time for OAuth (10s), inference and persistence before another POST can take over.
+    const inferenceMs = mode === 'background' ? vertexClient.config.bgTimeoutMs : vertexClient.config.uiTimeoutMs;
+    const lockExpiresAt = new Date(nowDate.getTime() + 15_000 + inferenceMs).toISOString();
 
     const lock = await repo.createOrLockOcrJob({
       requestId,
@@ -376,11 +384,14 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
       }
     }
 
+    // Only a POST with the original image hash can acquire the expired lock.
+    const expired = job.status === 'processing' &&
+      (!job.lock_expires_at || Date.parse(job.lock_expires_at) <= now().getTime());
     const response: OcrJobResponse = {
       requestId: job.request_id,
       scanId: job.scan_id,
       gtin: job.gtin,
-      status: job.status,
+      status: expired ? 'queued' : job.status,
       analysis: null,
       usage: null,
       errorCode: job.error_code,
@@ -389,144 +400,6 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
       updatedAt: job.updated_at,
     };
     return c.json(response, job.status === 'completed' || job.status === 'failed' ? 200 : 202);
-  });
-
-  // Confirm, correct, or reject an observation ONLY for this specific scan/pack (A08 isolation)
-  app.patch('/api/scans/:id/observation', async (c) => {
-    const scanId = c.req.param('id').trim();
-    if (!scanId || scanId.length > 128) {
-      return c.json({ error: 'invalid_scan_id', message: 'Ungültige Scan-ID.' }, 400);
-    }
-
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json({ error: 'invalid_json', message: 'Ungültiger JSON-Body.' }, 400);
-    }
-
-    const parsedBody = ConfirmScanObservationRequestSchema.safeParse(rawBody);
-    if (!parsedBody.success) {
-      return c.json(
-        {
-          error: 'validation_error',
-          message: 'Ungültige Packungsangabe.',
-          issues: parsedBody.error.issues,
-        },
-        400
-      );
-    }
-
-    const req = parsedBody.data;
-    const gtinCheck = validateGtin(req.gtin);
-    if (!gtinCheck.ok) {
-      return c.json({ error: gtinCheck.code, message: gtinCheck.message }, 400);
-    }
-
-    const repo = new ImpactScanRepository(c.env.DB);
-    const aiUsage = new AiUsageRepository(c.env.DB);
-    const nowIso = now().toISOString();
-
-    let data = await repo.loadFullSnapshotData();
-    const product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
-
-    let observationId: string | null = null;
-    let currentPack: CurrentPackContext | null = null;
-    let finalRawMark: string | null = null;
-    let finalReadMethod: 'barcode_only' | 'manual_mark' | 'ocr' = 'barcode_only';
-
-    if (req.action === 'confirm') {
-      const rawMark = req.rawMark?.trim() ?? '';
-      const parsedMark = parseHealthMark(rawMark);
-      if (!parsedMark.ok) {
-        return c.json({ error: 'invalid_health_mark', message: parsedMark.reason }, 400);
-      }
-
-      const matchingActors = findActorsForHealthMark(data.actors, parsedMark.mark);
-      const resolvedActorId = matchingActors.length === 1 ? matchingActors[0]!.id : null;
-      const ambiguousIds = matchingActors.length > 1 ? matchingActors.map((a) => a.id) : [];
-
-      finalRawMark = parsedMark.mark.raw;
-      finalReadMethod = req.readMethod;
-      currentPack = {
-        rawMark: parsedMark.mark.raw,
-        normalizedMark: parsedMark.mark.normalized,
-        resolvedActorId,
-        ambiguousCandidateActorIds: ambiguousIds,
-      };
-
-      if (product) {
-        observationId = await repo.saveManualPackObservation({
-          scanId,
-          productId: product.id,
-          gtin: gtinCheck.gtin,
-          observedAt: nowIso,
-          mark: parsedMark.mark,
-          resolvedActorId,
-          ambiguousCandidateActorIds: ambiguousIds,
-          nowIso,
-          readMethod: req.readMethod,
-          note: req.note ?? null,
-        });
-        data = await repo.loadFullSnapshotData();
-      }
-
-      if (req.ocrRequestId && resolvedActorId) {
-        await aiUsage.markAssignmentConfirmed(req.ocrRequestId);
-      }
-    } else {
-      observationId = await repo.rejectPackObservation(scanId, nowIso);
-      if (observationId) {
-        data = await repo.loadFullSnapshotData();
-      }
-    }
-
-    const decisions = await repo.listPersonalDecisions();
-    const evaluation = evaluateProduct({
-      gtin: gtinCheck.gtin,
-      data,
-      personalDecisions: decisions,
-      evaluationDate: nowIso,
-      currentPack,
-    });
-    const evidence = collectEvidence(data.evidence, evaluation.evidenceIds);
-
-    const existingJob = await repo.getScanJob(scanId);
-    const scannedAt = existingJob?.scanned_at ?? nowIso;
-    const catalogLookupStatus =
-      existingJob?.catalog_lookup_status ?? (product ? 'local_hit' : 'skipped');
-
-    const scanResponse: ScanJobResponse = {
-      id: scanId,
-      gtin: gtinCheck.gtin,
-      rawMark: finalRawMark,
-      scannedAt,
-      status: 'completed',
-      catalogLookupStatus,
-      evaluation,
-      product,
-      evidence,
-      errorCode: null,
-      retryAfterSeconds: null,
-      updatedAt: nowIso,
-    };
-
-    await repo.upsertConfirmedScanResult({
-      scanId,
-      gtin: gtinCheck.gtin,
-      rawMark: finalRawMark,
-      readMethod: finalReadMethod,
-      scannedAt,
-      result: scanResponse,
-      nowIso,
-    });
-
-    const payload: ConfirmScanObservationResponse = {
-      scan: scanResponse,
-      observationId,
-      action: req.action,
-    };
-    return c.json(payload, 200);
   });
 
   // AI usage & daily quota telemetry (tokens incl. reasoning, cost per successful assignment)

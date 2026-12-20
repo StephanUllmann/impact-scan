@@ -1,3 +1,4 @@
+import { createApp } from '../src/app.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -270,4 +271,34 @@ describe('AiUsageRepository atomic daily quotas & telemetry', () => {
     expect(ocrFeat.successfulAssignments).toBe(1);
     expect(ocrFeat.costPerAssignmentMicroUsd).toBe(200);
   });
+});
+
+it('reuses OAuth across OCR requests within an app and refreshes on credential changes', async () => {
+  const env: Env = {
+    DB: createTestD1(MIGRATIONS), ALLOW_DEV_AUTH: 'true',
+    VERTEX_PROJECT_ID: 'test', VERTEX_CLIENT_EMAIL: 'first@example.test',
+    VERTEX_PRIVATE_KEY: await generateTestPemPrivateKey(),
+  };
+  let exchanges = 0;
+  const app = createApp({
+    fetchFn: async (url) => {
+      if (String(url).includes('oauth2.googleapis.com')) {
+        return Response.json({ access_token: `token-${++exchanges}`, expires_in: 3600 });
+      }
+      return Response.json({ candidates: [{ content: { parts: [{ text: '{"marks":[]}' }] } }] });
+    },
+  });
+  async function upload(id: string) {
+    const body = new FormData();
+    body.set('requestId', id);
+    body.set('gtin', '2000000000084');
+    body.set('image', new Blob([new Uint8Array([0xff, 0xd8, 0xff])]), 'label.jpg');
+    expect((await app.request('/api/scans/test-scan/ocr', { method: 'POST', body }, { ...env })).status).toBe(200);
+  }
+  await upload('request-1');
+  await upload('request-2');
+  expect(exchanges).toBe(1);
+  env.VERTEX_CLIENT_EMAIL = 'second@example.test';
+  await upload('request-3');
+  expect(exchanges).toBe(2);
 });

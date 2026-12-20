@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computeSnapshotDataHash, RULE_VERSION, type OcrJobResponse, type SnapshotPayload } from '@impact-scan/shared';
 import { ImpactScanApiClient } from '../src/services/api.js';
 import { computeCropPixels } from '../src/services/imageCrop.js';
@@ -296,5 +296,163 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
     const updated = await getScanEntry(scan.entry.id);
     expect(updated?.ocr?.state).toBe('dismissed');
     expect(queued.entry.ocr?.requestId).toBeTruthy();
+  });
+
+  const gtin = '2000000000084';
+  const now = () => NOW;
+  function makeClient() {
+    const apiClient = new ImpactScanApiClient({ fetchFn: async () => { throw new Error('offline'); } });
+    vi.spyOn(apiClient, 'getSnapshotMeta').mockImplementation(async () => (await makePhase2Snapshot()).meta);
+    vi.spyOn(apiClient, 'listDecisions').mockResolvedValue([]);
+    return apiClient;
+  }
+
+  function result(scanId: string, requestId: string, status: OcrJobResponse['status']): OcrJobResponse {
+    return { scanId, requestId, gtin, status, analysis: null, usage: null, errorCode: null,
+      message: null, retryAfterSeconds: null, updatedAt: NOW.toISOString() };
+  }
+
+  it.each(['confirm', 'discard', 'replace', 'clear', 'late failure'] as const)(
+    'ignores stale OCR writes after %s', async (action) => {
+      const apiClient = makeClient();
+      const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+      const scanId = entry.id;
+      let finish!: () => void;
+      const gate = new Promise<void>(resolve => { finish = resolve; });
+      const submit = vi.spyOn(apiClient, 'submitScanOcr').mockImplementation(async ({ requestId }) => {
+        await gate;
+        if (action === 'late failure') throw new Error('network');
+        return result(scanId, requestId, 'completed');
+      });
+      const photo = { scanId, apiClient, now, imageBlob: SAMPLE_BLOB };
+      const upload = submitLabelPhotoForScan({ ...photo, isOnline: true });
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      if (action === 'confirm') {
+        await confirmPackMarkForScan({ scanId, apiClient, now, isOnline: false,
+          rawMark: 'DE BY-018 EG', readMethod: 'manual_mark' });
+      } else if (action === 'replace') {
+        await submitLabelPhotoForScan({ ...photo, isOnline: false });
+      } else if (action === 'clear') {
+        await clearAllLocalData();
+      } else {
+        await dismissOcrProposalForScan({ scanId, now });
+      }
+      const before = await getScanEntry(scanId);
+      finish();
+      await upload;
+      expect(await getScanEntry(scanId)).toEqual(before);
+      expect(await listPendingOcrImages()).toHaveLength(action === 'replace' ? 1 : 0);
+    }
+  );
+
+  it('A03: polls a live job, retries an expired one and recovers a completed response without resending', async () => {
+    const apiClient = makeClient();
+    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const post = vi.spyOn(apiClient, 'submitScanOcr').mockRejectedValue(new Error('response lost'));
+    const { entry: pending } = await submitLabelPhotoForScan({
+      scanId: entry.id, apiClient, imageBlob: SAMPLE_BLOB, now, isOnline: true,
+    });
+    const id = pending.ocr!.requestId;
+    vi.spyOn(apiClient, 'getScanOcrStatus')
+      .mockResolvedValueOnce(result(entry.id, id, 'processing'))
+      .mockResolvedValueOnce(result(entry.id, id, 'queued'))
+      .mockResolvedValueOnce(result(entry.id, id, 'completed'));
+    const sync = () => runFullSync({ apiClient, now, forceRetry: true });
+    await sync();
+    expect(post).toHaveBeenCalledTimes(1);
+    await sync();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1]![0].requestId).toBe(id);
+    await sync();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect((await getScanEntry(entry.id))?.ocr?.state).toBe('proposal_ready');
+    expect(await listPendingOcrImages()).toHaveLength(0);
+  });
+
+  it('A04: retries the original barcode request before syncing a correction made while deferred', async () => {
+    const apiClient = makeClient();
+    const { entry } = await performScan({ gtin: '4006381333931', apiClient, isOnline: false, now });
+    const scan = { id: entry.id, gtin: entry.gtin, scannedAt: entry.scannedAt, rawMark: null,
+      status: 'completed', catalogLookupStatus: 'off_hit', evaluation: null, evidence: [],
+      product: null, errorCode: null, retryAfterSeconds: null, updatedAt: NOW.toISOString() } as const;
+    const post = vi.spyOn(apiClient, 'submitScan')
+      .mockResolvedValueOnce({ ...scan, evidence: [], status: 'queued', catalogLookupStatus: 'off_deferred' })
+      .mockResolvedValue({ ...scan, evidence: [] });
+    const patch = vi.spyOn(apiClient, 'confirmScanObservation').mockResolvedValue({
+      action: 'confirm', scan: { ...scan, evidence: [] }, observationId: 'obs',
+    });
+    await runFullSync({ apiClient, now });
+    await confirmPackMarkForScan({ scanId: entry.id, apiClient, isOnline: true,
+      rawMark: 'DE BY-018 EG', readMethod: 'manual_mark', now });
+    await runFullSync({ apiClient, now });
+    expect(patch).not.toHaveBeenCalled();
+    await runFullSync({ apiClient, now, forceRetry: true });
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    expect(patch).toHaveBeenCalledExactlyOnceWith(entry.id, expect.objectContaining({ rawMark: 'DE BY-018 EG' }));
+    expect(await getScanEntry(entry.id)).toMatchObject({
+      syncState: 'synced', rawMark: 'DE BY-018 EG', pendingObservationAction: null,
+    });
+  });
+
+  it('orders two confirmations on the same scan even when they share a timestamp', async () => {
+    const apiClient = makeClient();
+    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const applied: (string | null | undefined)[] = [];
+    vi.spyOn(apiClient, 'confirmScanObservation').mockImplementation(async (id, body) => {
+      if (body.rawMark === 'DE BY-016 EG') await gate;
+      applied.push(body.rawMark);
+      return {
+        action: 'confirm', observationId: 'obs',
+        scan: { id, gtin, scannedAt: entry.scannedAt, rawMark: body.rawMark ?? null,
+          status: 'completed', catalogLookupStatus: 'local_hit', evaluation: null, product: null,
+          evidence: [], errorCode: null, retryAfterSeconds: null, updatedAt: NOW.toISOString() },
+      };
+    });
+    const confirm = (rawMark: string) => confirmPackMarkForScan({
+      scanId: entry.id, rawMark, readMethod: 'manual_mark', apiClient, now, isOnline: true,
+    });
+    const first = confirm('DE BY-016 EG');
+    await vi.waitFor(() => expect(apiClient.confirmScanObservation).toHaveBeenCalledOnce());
+    const second = confirm('DE BY-018 EG');
+    await vi.waitFor(async () => expect((await getScanEntry(entry.id))?.rawMark).toBe('DE BY-018 EG'));
+    finish();
+    await Promise.all([first, second]);
+    expect(applied).toEqual(['DE BY-016 EG', 'DE BY-018 EG']);
+    expect(await getScanEntry(entry.id)).toMatchObject({ rawMark: 'DE BY-018 EG', pendingObservationAction: null });
+  });
+
+  it('releases the local photo when recovery finds a terminal OCR failure', async () => {
+    const apiClient = makeClient();
+    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const post = vi.spyOn(apiClient, 'submitScanOcr').mockRejectedValue(new Error('response lost'));
+    const { entry: pending } = await submitLabelPhotoForScan({
+      scanId: entry.id, apiClient, imageBlob: SAMPLE_BLOB, now, isOnline: true,
+    });
+    vi.spyOn(apiClient, 'getScanOcrStatus').mockResolvedValue({
+      ...result(entry.id, pending.ocr!.requestId, 'failed'), errorCode: 'vertex_invalid_response',
+    });
+    await runFullSync({ apiClient, now, forceRetry: true });
+    expect(post).toHaveBeenCalledOnce();
+    expect((await getScanEntry(entry.id))?.ocr?.state).toBe('error');
+    expect(await listPendingOcrImages()).toHaveLength(0);
+  });
+
+  it('does not attach a manual correction to an unsent image or accept a superseded proposal', async () => {
+    const apiClient = makeClient();
+    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const photo = { scanId: entry.id, imageBlob: SAMPLE_BLOB, apiClient, isOnline: false, now };
+    const first = await submitLabelPhotoForScan(photo);
+    const second = await submitLabelPhotoForScan(photo);
+    const confirm = { scanId: entry.id, rawMark: 'DE BY-018 EG', apiClient, isOnline: false, now };
+    await expect(confirmPackMarkForScan({
+      ...confirm, readMethod: 'ocr', ocrRequestId: first.entry.ocr!.requestId,
+    })).rejects.toThrow('nicht mehr aktuell');
+    const corrected = await confirmPackMarkForScan({
+      ...confirm, readMethod: 'manual_mark', ocrRequestId: second.entry.ocr!.requestId,
+    });
+    expect(corrected.entry.pendingObservationAction?.ocrRequestId).toBeNull();
+    expect(await listPendingOcrImages()).toHaveLength(0);
   });
 });

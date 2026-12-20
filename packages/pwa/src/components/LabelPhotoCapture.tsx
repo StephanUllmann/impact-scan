@@ -30,30 +30,35 @@ export function LabelPhotoCapture({
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
-  // Always revoke temporary object URLs on unmount or discard (no photo archive)
-  useEffect(() => {
-    return () => {
-      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [sourceUrl, previewUrl]);
+  useEffect(() => () => {
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  }, [sourceUrl]);
 
-  async function regeneratePreview(img: HTMLImageElement, nextCrop: CropBox) {
-    try {
-      const result = await cropAndCompressImage(img, nextCrop, {
-        maxDimension: 1024,
-        maxBytes: 350 * 1024,
-      });
-      setCropped(result);
-      setError(null);
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(result.blob);
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ausschnitt konnte nicht erstellt werden.');
-    }
-  }
+  useEffect(() => {
+    const img = loadedImageRef.current;
+    if (!sourceUrl || !img) return;
+    let cancelled = false;
+    let url: string | undefined;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await cropAndCompressImage(img, cropBox);
+        if (cancelled) return;
+        url = URL.createObjectURL(result.blob);
+        setPreviewUrl(url);
+        setCropped(result);
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Ausschnitt konnte nicht erstellt werden.');
+        }
+      }
+    }, 100);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [sourceUrl, cropBox]);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -64,12 +69,8 @@ export function LabelPhotoCapture({
     try {
       const img = await loadImageFile(file);
       loadedImageRef.current = img;
-      setSourceUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
+      setSourceUrl(URL.createObjectURL(file));
       setCropBox(DEFAULT_OVAL_CROP);
-      await regeneratePreview(img, DEFAULT_OVAL_CROP);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Foto konnte nicht geladen werden.');
     } finally {
@@ -78,30 +79,22 @@ export function LabelPhotoCapture({
   }
 
   function updateCrop(patch: Partial<CropBox>) {
+    setCropped(null);
+    setPreviewUrl(null);
     setCropBox((prev) => {
       const width = Math.min(Math.max(patch.width ?? prev.width, 0.2), 1);
       const height = Math.min(Math.max(patch.height ?? prev.height, 0.15), 1);
       const x = Math.min(Math.max(patch.x ?? prev.x, 0), 1 - width);
       const y = Math.min(Math.max(patch.y ?? prev.y, 0), 1 - height);
-      const next: CropBox = { x, y, width, height };
-      if (loadedImageRef.current) {
-        void regeneratePreview(loadedImageRef.current, next);
-      }
-      return next;
+      return { x, y, width, height };
     });
   }
 
   function handleDiscard() {
     loadedImageRef.current = null;
     if (fileInputRef.current) fileInputRef.current.value = '';
-    setSourceUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+    setSourceUrl(null);
+    setPreviewUrl(null);
     setCropped(null);
     setError(null);
     onCancel?.();
@@ -173,6 +166,7 @@ export function LabelPhotoCapture({
               <span>Links / Rechts</span>
               <input
                 type="range"
+                disabled={working || disabled}
                 min={0}
                 max={Math.max(0, Math.round((1 - cropBox.width) * 100))}
                 value={Math.round(cropBox.x * 100)}
@@ -183,6 +177,7 @@ export function LabelPhotoCapture({
               <span>Oben / Unten</span>
               <input
                 type="range"
+                disabled={working || disabled}
                 min={0}
                 max={Math.max(0, Math.round((1 - cropBox.height) * 100))}
                 value={Math.round(cropBox.y * 100)}
@@ -193,6 +188,7 @@ export function LabelPhotoCapture({
               <span>Ausschnittgröße</span>
               <input
                 type="range"
+                disabled={working || disabled}
                 min={25}
                 max={100}
                 value={Math.round(cropBox.width * 100)}

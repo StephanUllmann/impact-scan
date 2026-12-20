@@ -680,42 +680,34 @@ export class ImpactScanRepository {
     return obsId;
   }
 
-  async upsertConfirmedScanResult(params: {
+  async getOrCreateLocalScan(
+    id: string, gtin: string, nowIso: string, productFound: boolean
+  ): Promise<ScanJobRow> {
+    const inserted = await this.db.prepare(
+      `INSERT INTO scan_jobs
+       (id, gtin, scanned_at, status, catalog_lookup_status, created_at, updated_at)
+       VALUES (?, ?, ?, 'completed', ?, ?, ?)
+       ON CONFLICT(id) DO NOTHING RETURNING *`
+    ).bind(id, gtin, nowIso, productFound ? 'local_hit' : 'skipped', nowIso, nowIso)
+      .first<ScanJobRow>();
+    const job = inserted ?? await this.getScanJob(id);
+    if (!job) throw new Error('Scan-Auftrag fehlt.');
+    return job;
+  }
+
+  async updateConfirmedScanResult(params: {
     scanId: string;
     gtin: string;
     rawMark: string | null;
     readMethod: 'barcode_only' | 'manual_mark' | 'ocr';
-    scannedAt: string;
     result: ScanJobResponse;
     nowIso: string;
   }): Promise<void> {
-    await this.db
-      .prepare(
-        `INSERT INTO scan_jobs
-         (id, gtin, raw_mark, read_method, scanned_at, status, catalog_lookup_status, result_json, error_code, retry_after_seconds, attempts, lock_expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, NULL, NULL, 1, NULL, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           raw_mark = excluded.raw_mark,
-           read_method = excluded.read_method,
-           status = 'completed',
-           result_json = excluded.result_json,
-           error_code = NULL,
-           retry_after_seconds = NULL,
-           lock_expires_at = NULL,
-           updated_at = excluded.updated_at`
-      )
-      .bind(
-        params.scanId,
-        params.gtin,
-        params.rawMark,
-        params.readMethod,
-        params.scannedAt,
-        params.result.catalogLookupStatus,
-        JSON.stringify(params.result),
-        params.nowIso,
-        params.nowIso
-      )
-      .run();
+    await this.db.prepare(
+      `UPDATE scan_jobs SET raw_mark = ?, read_method = ?, result_json = ?, updated_at = ?
+       WHERE id = ? AND gtin = ? AND status = 'completed'`
+    ).bind(params.rawMark, params.readMethod, JSON.stringify(params.result),
+      params.nowIso, params.scanId, params.gtin).run();
   }
 
   async getOcrJob(requestId: string): Promise<OcrJobRow | null> {

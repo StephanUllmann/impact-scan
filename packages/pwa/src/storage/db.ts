@@ -43,6 +43,7 @@ export interface LocalOcrState {
 }
 
 export interface PendingObservationAction {
+  revision: string;
   action: 'confirm' | 'reject';
   rawMark: string | null;
   readMethod: 'ocr' | 'manual_mark';
@@ -76,6 +77,8 @@ export interface LocalScanEntry {
   lastError: string | null;
   updatedAt: string;
   ocr?: LocalOcrState | null;
+  // Corrections must not change the idempotent payload of an unfinished scan.
+  originalScan?: Pick<LocalScanEntry, 'rawMark' | 'readMethod'>;
   pendingObservationAction?: PendingObservationAction | null;
 }
 
@@ -374,17 +377,10 @@ export async function createOrReusePendingScan(
   db?: IDBPDatabase<ImpactScanDbSchema>
 ): Promise<{ entry: LocalScanEntry; reused: boolean }> {
   const conn = db ?? (await getLocalDb());
-  const openStates = new Set<ScanSyncState>([
-    'pending_upload',
-    'syncing',
-    'retry_scheduled',
-    'auth_required',
-  ]);
-
   try {
     const tx = conn.transaction('scan_history', 'readwrite');
     const existing = await tx.store.index('by-gtin').getAll(entry.gtin);
-    const match = existing.find(e => openStates.has(e.syncState) && e.rawMark === entry.rawMark);
+    const match = existing.find(e => hasOpenScan(e) && e.rawMark === entry.rawMark);
     if (!match) await tx.store.add(entry);
     await tx.done;
     return { entry: match ?? entry, reused: Boolean(match) };
@@ -393,17 +389,47 @@ export async function createOrReusePendingScan(
   }
 }
 
-/**
- * Temporary storage for a deliberately captured label crop while its OCR job is open.
- * Deleted immediately after extraction completes or the user discards it (no photo archive).
- */
-export async function savePendingOcrImage(
-  record: PendingOcrImageRecord,
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<void> {
-  const conn = db ?? (await getLocalDb());
+export function hasOpenOcr(entry: LocalScanEntry): boolean {
+  const state = entry.ocr?.state;
+  return state === 'pending_upload' || state === 'uploading' ||
+    state === 'retry_scheduled' || state === 'auth_required';
+}
+
+export function hasOpenScan(entry: LocalScanEntry): boolean {
+  return entry.syncState === 'pending_upload' || entry.syncState === 'syncing' ||
+    entry.syncState === 'retry_scheduled' || entry.syncState === 'auth_required';
+}
+
+export function hasPendingWork(entry: LocalScanEntry): boolean {
+  return hasOpenScan(entry) || hasOpenOcr(entry) || Boolean(entry.pendingObservationAction);
+}
+
+// Read and merge in one transaction. A late response cannot recreate a cleared
+// scan, or leave a temporary image behind when its job is replaced or closed.
+export async function updateScanEntry(
+  id: string,
+  update: (current: LocalScanEntry) => LocalScanEntry,
+  image?: Omit<PendingOcrImageRecord, 'scanId' | 'gtin'>
+): Promise<LocalScanEntry | null> {
+  const conn = await getLocalDb();
+  const tx = conn.transaction(['scan_history', 'pending_ocr_images'], 'readwrite');
+  const history = tx.objectStore('scan_history');
+  const images = tx.objectStore('pending_ocr_images');
+  const current = await history.get(id);
+  if (!current) return null;
+  const next = update(current);
+  if (next === current) return current;
+
   try {
-    await conn.put('pending_ocr_images', record);
+    const removeImage = current.ocr && hasOpenOcr(current) &&
+      (current.ocr.requestId !== next.ocr?.requestId || !hasOpenOcr(next));
+    await Promise.all([
+      removeImage && current.ocr && images.delete(current.ocr.requestId),
+      image && images.put({ ...image, scanId: id, gtin: current.gtin }),
+      history.put(next),
+      tx.done,
+    ]);
+    return next;
   } catch (err) {
     wrapStorageError(err);
   }
@@ -415,14 +441,6 @@ export async function getPendingOcrImage(
 ): Promise<PendingOcrImageRecord | null> {
   const conn = db ?? (await getLocalDb());
   return (await conn.get('pending_ocr_images', requestId)) ?? null;
-}
-
-export async function deletePendingOcrImage(
-  requestId: string,
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<void> {
-  const conn = db ?? (await getLocalDb());
-  await conn.delete('pending_ocr_images', requestId);
 }
 
 export async function listPendingOcrImages(

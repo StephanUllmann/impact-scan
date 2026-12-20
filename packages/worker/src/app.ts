@@ -16,6 +16,7 @@ import {
 } from '@impact-scan/shared';
 import { createAccessAuthMiddleware } from './auth/access.js';
 import { ImpactScanRepository } from './db/repository.js';
+import { registerObservationRoutes } from './routes/observations.js';
 import { registerOcrRoutes } from './routes/ocr.js';
 import { OpenFoodFactsClient } from './services/openFoodFacts.js';
 import type { Env, WorkerDeps } from './types.js';
@@ -47,6 +48,7 @@ export function createApp(deps: WorkerDeps = {}) {
   });
 
   registerOcrRoutes(app, deps);
+  registerObservationRoutes(app, now);
 
   // Read-only fast lookup (zero cost-triggering writes!)
   app.get('/api/lookup', async (c) => {
