@@ -1,0 +1,25 @@
+{
+  "name": "@impact-scan/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply impact-scan-db --local -y",
+    "db:migrate:remote": "wrangler d1 migrations apply impact-scan-db --remote",
+    "db:seed:local": "wrangler d1 execute impact-scan-db --local --file=./seeds/0001_phase1_seed.sql -y"
+  },
+  "dependencies": {
+    "@impact-scan/shared": "workspace:*",
+    "hono": "^4.7.10",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250520.0",
+    "wrangler": "^4.16.1"
+  }
+}

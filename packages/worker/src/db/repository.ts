@@ -1,0 +1,569 @@
+import {
+  RULE_VERSION,
+  type Actor,
+  type ActorRelationship,
+  type CheckRecord,
+  type DonationData,
+  type DonationExclusionRule,
+  type EventRecord,
+  type EvidenceRecord,
+  type PackObservation,
+  type ParsedHealthMark,
+  type PersonalDecision,
+  type Product,
+  type ProductActorLink,
+  type ScanJobResponse,
+  type SnapshotData,
+  type StatementEvidenceLink,
+} from '@impact-scan/shared';
+
+function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export interface ScanJobRow {
+  id: string;
+  gtin: string;
+  raw_mark: string | null;
+  read_method: string;
+  scanned_at: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  catalog_lookup_status: 'local_hit' | 'off_hit' | 'off_not_found' | 'off_deferred' | 'skipped';
+  result_json: string | null;
+  error_code: string | null;
+  retry_after_seconds: number | null;
+  attempts: number;
+  lock_expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export class ImpactScanRepository {
+  constructor(private readonly db: D1Database) {}
+
+  async getSnapshotMetaRow(): Promise<{
+    version: string;
+    publishedAt: string;
+    ruleVersion: string;
+  }> {
+    const row = await this.db
+      .prepare('SELECT version, published_at, rule_version FROM snapshot_meta WHERE id = 1')
+      .first<{ version: string; published_at: string; rule_version: string }>();
+
+    if (!row) {
+      return {
+        version: 'empty-v0',
+        publishedAt: new Date(0).toISOString(),
+        ruleVersion: RULE_VERSION,
+      };
+    }
+    return {
+      version: row.version,
+      publishedAt: row.published_at,
+      ruleVersion: row.rule_version,
+    };
+  }
+
+  async loadFullSnapshotData(): Promise<SnapshotData> {
+    const [
+      productsRes,
+      observationsRes,
+      actorsRes,
+      productActorLinksRes,
+      actorRelationshipsRes,
+      eventsRes,
+      evidenceRes,
+      statementEvidenceRes,
+      checkRecordsRes,
+    ] = await Promise.all([
+      this.db
+        .prepare('SELECT id, gtin, name, brand_text, source, source_updated_at FROM products ORDER BY id')
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, product_id, gtin, observed_at, raw_mark, normalized_mark, country_code, establishment_code, read_method, confirmation_status, resolved_actor_id, ambiguous_candidate_actor_ids_json, notes FROM pack_observations ORDER BY observed_at, id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors ORDER BY id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, product_id, observation_id, actor_id, role, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM product_actor_links ORDER BY id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, source_actor_id, role, target_actor_id, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM actor_relationships ORDER BY id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, actor_id, category, event_type, title, summary, location, occurred_on, period_start, period_end, procedural_status, remediation_note, donation_json, retracted_at FROM events ORDER BY id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at FROM evidence ORDER BY id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT statement_type, statement_id, evidence_id, stance FROM statement_evidence ORDER BY statement_type, statement_id, evidence_id'
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          'SELECT id, actor_id, criterion, period_start, period_end, source_version, coverage_scope, gaps_json, outcome, checked_at, recheck_by FROM check_records ORDER BY id'
+        )
+        .all<Record<string, unknown>>(),
+    ]);
+
+    const products: Product[] = (productsRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      gtin: String(r.gtin),
+      name: String(r.name),
+      brandText: (r.brand_text as string | null) ?? null,
+      source: String(r.source),
+      sourceUpdatedAt: (r.source_updated_at as string | null) ?? null,
+    }));
+
+    const observations: PackObservation[] = (observationsRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      productId: String(r.product_id),
+      gtin: String(r.gtin),
+      observedAt: String(r.observed_at),
+      rawMark: (r.raw_mark as string | null) ?? null,
+      normalizedMark: (r.normalized_mark as string | null) ?? null,
+      countryCode: (r.country_code as string | null) ?? null,
+      establishmentCode: (r.establishment_code as string | null) ?? null,
+      readMethod: r.read_method as PackObservation['readMethod'],
+      confirmationStatus: r.confirmation_status as PackObservation['confirmationStatus'],
+      resolvedActorId: (r.resolved_actor_id as string | null) ?? null,
+      ambiguousCandidateActorIds: parseJsonSafe<string[]>(
+        r.ambiguous_candidate_actor_ids_json as string | null,
+        []
+      ),
+      notes: (r.notes as string | null) ?? null,
+    }));
+
+    const actors: Actor[] = (actorsRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      kind: r.kind as Actor['kind'],
+      name: String(r.name),
+      legalForm: (r.legal_form as string | null) ?? null,
+      seat: (r.seat as string | null) ?? null,
+      companySize: (r.company_size as Actor['companySize']) ?? 'unknown',
+      externalIds: parseJsonSafe<Record<string, string>>(r.external_ids_json as string | null, {}),
+      aliases: parseJsonSafe<string[]>(r.aliases_json as string | null, []),
+    }));
+
+    const productActorLinks: ProductActorLink[] = (productActorLinksRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      productId: String(r.product_id),
+      observationId: (r.observation_id as string | null) ?? null,
+      actorId: String(r.actor_id),
+      role: r.role as ProductActorLink['role'],
+      validFrom: (r.valid_from as string | null) ?? null,
+      validTo: (r.valid_to as string | null) ?? null,
+      checkedAt: String(r.checked_at),
+      recheckBy: (r.recheck_by as string | null) ?? null,
+      evidenceStatus: r.evidence_status as ProductActorLink['evidenceStatus'],
+    }));
+
+    const actorRelationships: ActorRelationship[] = (actorRelationshipsRes.results ?? []).map(
+      (r) => ({
+        id: String(r.id),
+        sourceActorId: String(r.source_actor_id),
+        role: r.role as ActorRelationship['role'],
+        targetActorId: String(r.target_actor_id),
+        validFrom: (r.valid_from as string | null) ?? null,
+        validTo: (r.valid_to as string | null) ?? null,
+        checkedAt: String(r.checked_at),
+        recheckBy: (r.recheck_by as string | null) ?? null,
+        evidenceStatus: r.evidence_status as ActorRelationship['evidenceStatus'],
+      })
+    );
+
+    const events: EventRecord[] = (eventsRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      actorId: String(r.actor_id),
+      category: r.category as EventRecord['category'],
+      eventType: String(r.event_type),
+      title: String(r.title),
+      summary: String(r.summary),
+      location: (r.location as string | null) ?? null,
+      occurredOn: (r.occurred_on as string | null) ?? null,
+      periodStart: (r.period_start as string | null) ?? null,
+      periodEnd: (r.period_end as string | null) ?? null,
+      proceduralStatus: r.procedural_status as EventRecord['proceduralStatus'],
+      remediationNote: (r.remediation_note as string | null) ?? null,
+      donation: parseJsonSafe<DonationData | null>(r.donation_json as string | null, null),
+      retractedAt: (r.retracted_at as string | null) ?? null,
+    }));
+
+    const evidence: EvidenceRecord[] = (evidenceRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      sourceName: String(r.source_name),
+      datasetId: (r.dataset_id as string | null) ?? null,
+      url: (r.url as string | null) ?? null,
+      documentVersion: (r.document_version as string | null) ?? null,
+      citationLocator: String(r.citation_locator),
+      publishedAt: (r.published_at as string | null) ?? null,
+      retrievedAt: String(r.retrieved_at),
+      usageRestriction: (r.usage_restriction as string | null) ?? null,
+      retractedAt: (r.retracted_at as string | null) ?? null,
+    }));
+
+    const statementEvidence: StatementEvidenceLink[] = (statementEvidenceRes.results ?? []).map(
+      (r) => ({
+        statementType: r.statement_type as StatementEvidenceLink['statementType'],
+        statementId: String(r.statement_id),
+        evidenceId: String(r.evidence_id),
+        stance: r.stance as StatementEvidenceLink['stance'],
+      })
+    );
+
+    const checkRecords: CheckRecord[] = (checkRecordsRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      actorId: String(r.actor_id),
+      criterion: String(r.criterion),
+      periodStart: (r.period_start as string | null) ?? null,
+      periodEnd: (r.period_end as string | null) ?? null,
+      sourceVersion: (r.source_version as string | null) ?? null,
+      coverageScope: String(r.coverage_scope),
+      gaps: parseJsonSafe<string[]>(r.gaps_json as string | null, []),
+      outcome: r.outcome as CheckRecord['outcome'],
+      checkedAt: String(r.checked_at),
+      recheckBy: (r.recheck_by as string | null) ?? null,
+    }));
+
+    return {
+      products,
+      observations,
+      actors,
+      productActorLinks,
+      actorRelationships,
+      events,
+      evidence,
+      statementEvidence,
+      checkRecords,
+    };
+  }
+
+  async listPersonalDecisions(): Promise<PersonalDecision[]> {
+    const res = await this.db
+      .prepare(
+        'SELECT id, target_type, target_id, decision_kind, override_status, donation_rule_json, note, created_at, updated_at FROM personal_decisions ORDER BY updated_at DESC'
+      )
+      .all<Record<string, unknown>>();
+
+    return (res.results ?? []).map((r) => ({
+      id: String(r.id),
+      targetType: r.target_type as PersonalDecision['targetType'],
+      targetId: String(r.target_id),
+      decisionKind: r.decision_kind as PersonalDecision['decisionKind'],
+      overrideStatus: (r.override_status as PersonalDecision['overrideStatus']) ?? null,
+      donationRule: parseJsonSafe<DonationExclusionRule | null>(
+        r.donation_rule_json as string | null,
+        null
+      ),
+      note: (r.note as string | null) ?? null,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  }
+
+  async upsertPersonalDecision(decision: PersonalDecision): Promise<PersonalDecision> {
+    await this.db
+      .prepare(
+        `INSERT INTO personal_decisions
+         (id, target_type, target_id, decision_kind, override_status, donation_rule_json, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           target_type = excluded.target_type,
+           target_id = excluded.target_id,
+           decision_kind = excluded.decision_kind,
+           override_status = excluded.override_status,
+           donation_rule_json = excluded.donation_rule_json,
+           note = excluded.note,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        decision.id,
+        decision.targetType,
+        decision.targetId,
+        decision.decisionKind,
+        decision.overrideStatus,
+        decision.donationRule ? JSON.stringify(decision.donationRule) : null,
+        decision.note,
+        decision.createdAt,
+        decision.updatedAt
+      )
+      .run();
+    return decision;
+  }
+
+  async deletePersonalDecision(id: string): Promise<boolean> {
+    const res = await this.db
+      .prepare('DELETE FROM personal_decisions WHERE id = ?')
+      .bind(id)
+      .run();
+    return (res.meta?.changes ?? 0) > 0;
+  }
+
+  async getScanJob(id: string): Promise<ScanJobRow | null> {
+    return await this.db
+      .prepare('SELECT * FROM scan_jobs WHERE id = ?')
+      .bind(id)
+      .first<ScanJobRow>();
+  }
+
+  async createOrLockScanJob(params: {
+    id: string;
+    gtin: string;
+    rawMark: string | null;
+    readMethod: string;
+    scannedAt: string;
+    nowIso: string;
+    lockExpiresAt: string;
+  }): Promise<{ action: 'acquired' | 'existing'; row: ScanJobRow }> {
+    const existing = await this.getScanJob(params.id);
+    if (existing) {
+      if (existing.status === 'completed') {
+        return { action: 'existing', row: existing };
+      }
+      if (
+        existing.status === 'processing' &&
+        existing.lock_expires_at &&
+        existing.lock_expires_at > params.nowIso
+      ) {
+        return { action: 'existing', row: existing };
+      }
+      // Recover expired lock or retry queued/failed job with same ID
+      await this.db
+        .prepare(
+          `UPDATE scan_jobs
+           SET status = 'processing',
+               attempts = attempts + 1,
+               lock_expires_at = ?,
+               updated_at = ?
+           WHERE id = ?`
+        )
+        .bind(params.lockExpiresAt, params.nowIso, params.id)
+        .run();
+      const updated = (await this.getScanJob(params.id))!;
+      return { action: 'acquired', row: updated };
+    }
+
+    await this.db
+      .prepare(
+        `INSERT INTO scan_jobs
+         (id, gtin, raw_mark, read_method, scanned_at, status, catalog_lookup_status, attempts, lock_expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'processing', 'skipped', 1, ?, ?, ?)`
+      )
+      .bind(
+        params.id,
+        params.gtin,
+        params.rawMark,
+        params.readMethod,
+        params.scannedAt,
+        params.lockExpiresAt,
+        params.nowIso,
+        params.nowIso
+      )
+      .run();
+
+    const created = (await this.getScanJob(params.id))!;
+    return { action: 'acquired', row: created };
+  }
+
+  async finishScanJob(params: {
+    id: string;
+    status: ScanJobRow['status'];
+    catalogLookupStatus: ScanJobRow['catalog_lookup_status'];
+    result: ScanJobResponse | null;
+    errorCode: string | null;
+    retryAfterSeconds: number | null;
+    nowIso: string;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scan_jobs
+         SET status = ?,
+             catalog_lookup_status = ?,
+             result_json = ?,
+             error_code = ?,
+             retry_after_seconds = ?,
+             lock_expires_at = NULL,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(
+        params.status,
+        params.catalogLookupStatus,
+        params.result ? JSON.stringify(params.result) : null,
+        params.errorCode,
+        params.retryAfterSeconds,
+        params.nowIso,
+        params.id
+      )
+      .run();
+  }
+
+  async saveOpenFoodFactsProduct(params: {
+    gtin: string;
+    name: string;
+    brandText: string | null;
+    validMarks: ParsedHealthMark[];
+    ignoredCodes: string[];
+    lastModifiedAt: string | null;
+    sourceUrl: string;
+    nowIso: string;
+  }): Promise<string> {
+    const productId = `prod-${params.gtin}`;
+    const evidenceId = `ev-off-${params.gtin}`;
+    const newVersion = `off-${params.nowIso.replace(/[^0-9]/g, '').slice(0, 14)}-${params.gtin.slice(-4)}`;
+
+    const ignoredNote =
+      params.ignoredCodes.length > 0
+        ? ` Ignorierte Nicht-Betriebskürzel: ${params.ignoredCodes.join(', ')}.`
+        : '';
+
+    const statements: D1PreparedStatement[] = [
+      this.db
+        .prepare(
+          `INSERT INTO products (id, gtin, name, brand_text, source, source_updated_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'open_food_facts', ?, ?, ?)
+           ON CONFLICT(gtin) DO UPDATE SET
+             name = excluded.name,
+             brand_text = excluded.brand_text,
+             source_updated_at = excluded.source_updated_at,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          productId,
+          params.gtin,
+          params.name,
+          params.brandText,
+          params.lastModifiedAt ?? params.nowIso,
+          params.nowIso,
+          params.nowIso
+        ),
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO evidence
+           (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
+           VALUES (?, 'Open Food Facts API v3', ?, ?, ?, ?, ?, ?, 'ODbL 1.0 (Open Food Facts Contributors); Nutzerbeitrag, kein amtlicher Nachweis', NULL, ?)`
+        )
+        .bind(
+          evidenceId,
+          params.gtin,
+          params.sourceUrl,
+          params.lastModifiedAt ?? params.nowIso,
+          `Felder: code, product_name, brands, emb_codes.${ignoredNote}`,
+          params.lastModifiedAt,
+          params.nowIso,
+          params.nowIso
+        ),
+    ];
+
+    for (let idx = 0; idx < params.validMarks.length; idx++) {
+      const m = params.validMarks[idx]!;
+      const obsId = `obs-off-${params.gtin}-${idx + 1}`;
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO pack_observations
+             (id, product_id, gtin, observed_at, raw_mark, normalized_mark, country_code, establishment_code, read_method, confirmation_status, resolved_actor_id, ambiguous_candidate_actor_ids_json, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'off_candidate', 'unconfirmed', NULL, '[]', 'Aus Open Food Facts übernommen; kein amtlich bestätigter Registertreffer.', ?)`
+          )
+          .bind(
+            obsId,
+            productId,
+            params.gtin,
+            params.nowIso,
+            m.raw,
+            m.normalized,
+            m.countryCode,
+            m.establishmentCode,
+            params.nowIso
+          ),
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO statement_evidence (statement_type, statement_id, evidence_id, stance)
+             VALUES ('pack_observation', ?, ?, 'supports')`
+          )
+          .bind(obsId, evidenceId)
+      );
+    }
+
+    statements.push(
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version)
+           VALUES (1, ?, ?, ?)`
+        )
+        .bind(newVersion, params.nowIso, RULE_VERSION)
+    );
+
+    await this.db.batch(statements);
+    return productId;
+  }
+
+  async saveManualPackObservation(params: {
+    scanId: string;
+    productId: string;
+    gtin: string;
+    observedAt: string;
+    mark: ParsedHealthMark;
+    resolvedActorId: string | null;
+    ambiguousCandidateActorIds: string[];
+    nowIso: string;
+  }): Promise<void> {
+    const obsId = `obs-scan-${params.scanId}`;
+    const confirmationStatus =
+      params.ambiguousCandidateActorIds.length > 1
+        ? 'disputed'
+        : params.resolvedActorId
+          ? 'confirmed'
+          : 'unconfirmed';
+    const newVersion = `obs-${params.nowIso.replace(/[^0-9]/g, '').slice(0, 14)}-${params.scanId.slice(0, 6)}`;
+
+    await this.db.batch([
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO pack_observations
+           (id, product_id, gtin, observed_at, raw_mark, normalized_mark, country_code, establishment_code, read_method, confirmation_status, resolved_actor_id, ambiguous_candidate_actor_ids_json, notes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual_mark', ?, ?, ?, 'Manuell am Regal erfasstes Kennzeichen dieser Packung.', ?)`
+        )
+        .bind(
+          obsId,
+          params.productId,
+          params.gtin,
+          params.observedAt,
+          params.mark.raw,
+          params.mark.normalized,
+          params.mark.countryCode,
+          params.mark.establishmentCode,
+          confirmationStatus,
+          params.resolvedActorId,
+          JSON.stringify(params.ambiguousCandidateActorIds),
+          params.nowIso
+        ),
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version)
+           VALUES (1, ?, ?, ?)`
+        )
+        .bind(newVersion, params.nowIso, RULE_VERSION),
+    ]);
+  }
+}
