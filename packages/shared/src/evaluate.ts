@@ -1,14 +1,14 @@
+import { donationRules, indexChecks, matchesCriterion, requiredChecks, verifiedExpiry } from './checks.js';
 import { catalogState } from './research.js';
 import { indexEvidence } from './evidence.js';
 import { evaluateEvents } from './events.js';
 import { findActorsForHealthMark, parseHealthMark } from './healthMark.js';
 import { formatRoleDe } from './roles.js';
 import { resolveControlPaths, type ReachableActorNode } from './relationships.js';
-import { coverageExpiry, formatMonthYearDe, isExpiredAt, isHistoricalOnly, isValidAt, parseIsoMs } from './validity.js';
+import { formatMonthYearDe, isExpiredAt, isHistoricalOnly, isValidAt, parseIsoMs } from './validity.js';
 import {
   DEFAULT_RULE_PROFILE,
   type Actor,
-  type CheckRecord,
   type DonationExclusionRule,
   type EvaluationHit,
   type EvaluationResult,
@@ -67,16 +67,11 @@ function buildEffectiveProfile(
   };
 
   const excludedActorIds = new Set<string>(profile.excludedActorIds);
-  const donationExclusions: DonationExclusionRule[] = [...profile.donationExclusions];
+  const donationExclusions = donationRules(profile, personalDecisions);
 
   for (const decision of personalDecisions) {
     if (decision.decisionKind === 'exclusion_actor' && decision.targetType === 'actor') {
       excludedActorIds.add(decision.targetId);
-    } else if (
-      decision.decisionKind === 'exclusion_donation' &&
-      decision.donationRule
-    ) {
-      donationExclusions.push(decision.donationRule);
     }
   }
 
@@ -316,7 +311,7 @@ function runEvaluationPass(
       continue;
     }
 
-    if (link.evidenceStatus === 'candidate' || evInfo.supports.length === 0) {
+    if (link.evidenceStatus === 'candidate' || !evInfo.hasPrimarySupport) {
       if (FACILITY_ROLES.has(link.role)) {
         hasUnconfirmedFacilityCandidate = true;
       }
@@ -423,12 +418,8 @@ function runEvaluationPass(
   });
 
   // 5. Evaluate check records for active criteria completeness (A12, A13)
-  const checksByActor = new Map<string, CheckRecord[]>();
-  for (const chk of data.checkRecords) {
-    const list = checksByActor.get(chk.actorId) ?? [];
-    list.push(chk);
-    checksByActor.set(chk.actorId, list);
-  }
+  const checksByActor = indexChecks(data.checkRecords);
+  const checkedScope = new Set(profile.activeCriteria);
 
   let allCriteriaCovered = profile.activeCriteria.length > 0 && reachableNodes.length > 0;
   let hasMissingChecks = false;
@@ -439,20 +430,18 @@ function runEvaluationPass(
 
   for (const node of reachableNodes) {
     const actorChecks = checksByActor.get(node.actor.id) ?? [];
-    for (const criterion of profile.activeCriteria) {
-      const matchingChecks = actorChecks.filter((c) => c.criterion === criterion);
-      if (matchingChecks.length === 0) {
+    const required = requiredChecks(profile, donationExclusions, [node.effectiveRole]);
+    for (const [criterion, months] of required) {
+      checkedScope.add(criterion);
+      const latestCheck = actorChecks.find(check => matchesCriterion(check, criterion));
+      if (!latestCheck) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
+        if (criterion.startsWith('political_donation')) {
+          gaps.push(`Für ${node.actor.name} fehlt eine passende Spendenprüfung über ${months} Monate.`);
+        }
         continue;
       }
-
-      // Pick the most recent check for this actor + criterion
-      const latestCheck = [...matchingChecks].sort((a, b) => {
-        const aMs = parseIsoMs(a.checkedAt) ?? 0;
-        const bMs = parseIsoMs(b.checkedAt) ?? 0;
-        return bMs - aMs;
-      })[0]!;
 
       const evInfo = getEvidenceFor('check_record', latestCheck.id);
       for (const id of [...evInfo.supports, ...evInfo.disputes]) {
@@ -466,8 +455,8 @@ function runEvaluationPass(
         continue;
       }
 
-      const expiry = coverageExpiry(latestCheck, profile.violationLookbackMonths, evalMs);
-      if (evInfo.supports.length === 0 || evInfo.disputes.length > 0 || expiry === null) {
+      const expiry = verifiedExpiry(latestCheck, months, evalMs, evInfo);
+      if (expiry === null) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
         gaps.push(`Prüfung für „${criterion}“ bei ${node.actor.name} ist nicht ausreichend belegt oder abgedeckt.`);
@@ -504,7 +493,7 @@ function runEvaluationPass(
 
   const details = {
     hits: allHits, infoNotes, gaps: dedupedGaps, involvedActors, evidenceIds,
-    checkedScope: profile.activeCriteria, earliestExpiry: earliestExpiryIso,
+    checkedScope: [...checkedScope], earliestExpiry: earliestExpiryIso,
     latestCheckedAt: latestCheckedIso, needsOvalHint, hadExpiredDependency,
   };
   // Hits are already ordered by severity. Only a complete, gap-free check can be green.

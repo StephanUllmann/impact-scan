@@ -230,6 +230,29 @@ function versionRank(version: string): number {
   return 2;
 }
 
+type DipIdentity = Pick<DipDonationInput,
+  'actorId' | 'recipient' | 'reportType' | 'periodStart' | 'periodEnd' | 'donationDate' |
+  'noticeReceivedDate' | 'publishedAt' | 'amountCents' | 'documentNumber' | 'currency'>;
+
+export function dipIdentity(rec: DipIdentity): string {
+  const period = rec.reportType === 'annual_summary'
+    ? [rec.periodStart?.slice(0, 4), rec.periodEnd?.slice(0, 4)]
+    : (rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt ?? '').slice(0, 10);
+  return JSON.stringify([
+    rec.actorId, normalizeLookupKey(rec.recipient), rec.reportType, period,
+    rec.amountCents, rec.currency, normalizeLookupKey(rec.documentNumber),
+  ]);
+}
+
+type DipVersion = Pick<DipDonationInput, 'documentVersion' | 'publishedAt' | 'retracted'>;
+
+export function replacesDipVersion(candidate: DipVersion, current: DipVersion): boolean {
+  const difference = versionRank(candidate.documentVersion) - versionRank(current.documentVersion);
+  if (difference !== 0) return difference > 0;
+  if (candidate.retracted !== current.retracted) return candidate.retracted;
+  return (candidate.publishedAt ?? '') > (current.publishedAt ?? '');
+}
+
 /**
  * Deterministic Bundestag DIP donation deduplication (Phase 0 & A15/A16):
  * - Excludes all private individuals (`donorKind === 'private_individual'`) from company import.
@@ -255,8 +278,6 @@ export function deduplicateDipDonations(records: DipDonationInput[]): Deduplicat
     corporateRecords.push(rec);
   }
 
-  // Group by semantic identity: donor + recipient + reportType + effectiveDate/period + documentNumber + page/amount
-  // Notice: recipient AND reportType are ALWAYS part of the identity key (A16)!
   const bySemanticKey = new Map<string, DipDonationInput>();
 
   for (const rec of corporateRecords) {
@@ -264,20 +285,7 @@ export function deduplicateDipDonations(records: DipDonationInput[]): Deduplicat
       continue;
     }
 
-    const dateKey =
-      rec.reportType === 'annual_summary'
-        ? `${rec.periodStart?.slice(0, 4) ?? ''}-${rec.periodEnd?.slice(0, 4) ?? ''}`
-        : (rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt ?? '').slice(0, 10);
-
-    const semanticKey = [
-      normalizeLookupKey(rec.donorName),
-      normalizeLookupKey(rec.recipient),
-      rec.reportType,
-      dateKey,
-      String(rec.amountCents),
-      normalizeLookupKey(rec.documentNumber),
-    ].join('|');
-
+    const semanticKey = dipIdentity(rec);
     const existing = bySemanticKey.get(semanticKey);
     if (!existing) {
       bySemanticKey.set(semanticKey, rec);
@@ -285,17 +293,7 @@ export function deduplicateDipDonations(records: DipDonationInput[]): Deduplicat
     }
 
     duplicateCount++;
-    const existingRank = versionRank(existing.documentVersion);
-    const candidateRank = versionRank(rec.documentVersion);
-
-    if (
-      candidateRank > existingRank ||
-      (candidateRank === existingRank &&
-        (rec.publishedAt ?? '') > (existing.publishedAt ?? '')) ||
-      (candidateRank === existingRank &&
-        rec.retracted &&
-        !existing.retracted)
-    ) {
+    if (replacesDipVersion(rec, existing)) {
       supersededSet.add(existing.sourceKey);
       bySemanticKey.set(semanticKey, rec);
     } else {

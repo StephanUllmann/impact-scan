@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import {
   computeSnapshotCategoryCoverage,
   type AiUsageSummary,
   type CategoryCoverageStatus,
+  type CoverageOptions,
   type PendingReviewItem,
   type SnapshotPayload,
   type StatementReviewRequest,
 } from '@impact-scan/shared';
 
 interface DataSyncViewProps {
+  coverageOptions?: CoverageOptions;
   snapshot: SnapshotPayload | null;
   lastSyncAt: string | null;
   isOnline: boolean;
@@ -53,6 +55,7 @@ function formatImportOutcomeDe(outcome: 'success' | 'partial' | 'failed'): strin
 }
 
 export function DataSyncView({
+  coverageOptions,
   snapshot,
   lastSyncAt,
   isOnline,
@@ -69,9 +72,9 @@ export function DataSyncView({
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [sourceInput, setSourceInput] = useState<Record<string, string>>({});
 
-  const categoryCoverage = snapshot
-    ? computeSnapshotCategoryCoverage(snapshot.data, snapshot.meta.publishedAt)
-    : [];
+  const categoryCoverage = useMemo(() => snapshot
+    ? computeSnapshotCategoryCoverage(snapshot.data, new Date().toISOString(), coverageOptions)
+    : [], [snapshot, coverageOptions, lastSyncAt]);
   const importRuns = snapshot?.data.importRuns ?? [];
 
   async function handleReviewAction(

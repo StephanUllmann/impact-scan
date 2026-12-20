@@ -65,6 +65,7 @@ export function App() {
   const [history, setHistory] = useState<LocalScanEntry[]>([]);
   const [decisions, setDecisions] = useState<PersonalDecision[]>([]);
   const [ruleProfile, setRuleProfile] = useState<RuleProfile>(DEFAULT_RULE_PROFILE);
+  const coverageOptions = useMemo(() => ({ ruleProfile, personalDecisions: decisions }), [ruleProfile, decisions]);
   const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
   const [pendingReviews, setPendingReviews] = useState<PendingReviewItem[]>([]);
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
@@ -434,6 +435,7 @@ export function App() {
 
         {tab === 'data' && (
           <DataSyncView
+            coverageOptions={coverageOptions}
             snapshot={snapshot}
             lastSyncAt={lastSyncAt}
             isOnline={isOnline}
@@ -451,6 +453,7 @@ export function App() {
 
       {detailEntry && (
         <DetailSheet
+          coverageOptions={coverageOptions}
           entry={detailEntry}
           snapshotData={snapshot?.data ?? null}
           existingOverride={detailOverride}

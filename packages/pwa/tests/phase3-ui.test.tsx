@@ -126,7 +126,7 @@ const SAMPLE_SNAPSHOT: SnapshotPayload = {
         coverageScope: 'Umweltregister',
         gaps: [],
         outcome: 'no_findings',
-        checkedAt: '2026-12-15T00:00:00Z',
+        checkedAt: '2026-12-20T00:00:00Z',
         recheckBy: '2027-01-15T00:00:00Z',
       },
     ],
@@ -219,10 +219,17 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
     expect(onRemoveDecision).toHaveBeenCalledWith('don-existing');
   });
 
-  it('displays per-category source coverage in DetailSheet alongside neutral PRTR disclosures', () => {
+  it.each([
+    ['2026-12-20', 36, 'Abgedeckt'],
+    ['2026-12-15', 36, 'Teilweise'],
+    ['2026-12-20', 60, 'Teilweise'],
+  ] as const)('shows coverage for check on %s and %i months alongside neutral PRTR', (day, months, status) => {
+    const data = structuredClone(SAMPLE_SNAPSHOT.data);
+    data.checkRecords[0]!.checkedAt = day + 'T00:00:00Z';
+    const ruleProfile = { ...DEFAULT_RULE_PROFILE, violationLookbackMonths: months };
     const evaluation = evaluateProduct({
       gtin: '4008452027589',
-      data: SAMPLE_SNAPSHOT.data,
+      data, ruleProfile,
       evaluationDate: '2026-12-20T12:00:00Z',
     });
 
@@ -246,7 +253,8 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
     render(
       <DetailSheet
         entry={entry}
-        snapshotData={SAMPLE_SNAPSHOT.data}
+        snapshotData={data}
+        coverageOptions={{ ruleProfile }}
         existingOverride={null}
         onClose={() => {}}
         onConfirmPackMark={async () => {}}
@@ -262,7 +270,7 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
     expect(screen.getByText('Arbeit & Soziales')).toBeTruthy();
     expect(screen.getByText('Parteispenden')).toBeTruthy();
     expect(screen.getByText('Lobbyregister')).toBeTruthy();
-    expect(screen.getByText(/Abgedeckt/)).toBeTruthy();
+    expect(screen.getByText(status)).toBeTruthy();
     expect(screen.getByText(/PRTR-Standortmeldung/)).toBeTruthy();
   });
 

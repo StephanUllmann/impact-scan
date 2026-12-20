@@ -385,11 +385,21 @@ describe('Concurrent scans, local profile and monthly research', () => {
     if (found) expect(due.entry.evaluation?.effectiveStatus).toBe('concern');
   });
 
+  it('does not trust an older confirmed link backed only by an OFF catalog hint', async () => {
+    const snap = await makeValidSnapshot('legacy');
+    snap.data.evidence[0]!.sourceName = 'Open Food Facts API v3';
+    const result = evaluateProduct({ gtin, data: snap.data, evaluationDate: now().toISOString() });
+    expect(result.automaticStatus).toBe('unknown');
+    expect(result.hits).toHaveLength(0);
+  });
+
   it('keeps the active profile and personal override on successful manual mark uploads', async () => {
     const snap = await makeValidSnapshot('profile');
     const rawMark = 'DE BY-103 EG';
-    snap.data.evidence[0]!.datasetId = gtin;
-    snap.data.evidence[0]!.sourceName = 'Open Food Facts API v3';
+    snap.data.evidence.push({
+      ...snap.data.evidence[0]!, id: 'ev-off', datasetId: gtin, sourceName: 'Open Food Facts API v3',
+    });
+    snap.meta.counts.evidence = snap.data.evidence.length;
     snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
     await installVerifiedSnapshot(snap);
     await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] });
@@ -407,7 +417,7 @@ describe('Concurrent scans, local profile and monthly research', () => {
     const { entry } = await performScan({ gtin, rawMark, now, apiClient, isOnline: true });
     expect(entry.syncState).toBe('synced');
     expect(entry.evaluation).toMatchObject({ automaticStatus: 'unknown', effectiveStatus: 'clear' });
-    expect(entry.evidence.map(e => e.id)).toContain('ev-1');
+    expect(entry.evidence.map(e => e.id)).toEqual(expect.arrayContaining(['ev-1', 'ev-off']));
   });
 });
 

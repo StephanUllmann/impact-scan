@@ -1,3 +1,6 @@
+import { donationRules, indexChecks, matchesCriterion, requiredChecks, verifiedExpiry } from './checks.js';
+import { indexEvidence, type EvidenceIndex } from './evidence.js';
+import { DEFAULT_RULE_PROFILE, type PersonalDecision, type RelationshipRole, type RuleProfile } from './schemas.js';
 import {
   COVERAGE_CATEGORIES,
   formatCategoryDe,
@@ -9,7 +12,7 @@ import type {
   EventRecord,
   SnapshotData,
 } from './schemas.js';
-import { isExpiredAt, parseIsoMs } from './validity.js';
+import { parseIsoMs } from './validity.js';
 
 export type CategoryCoverageStatus = 'covered' | 'partial' | 'expired' | 'uncovered';
 
@@ -27,25 +30,20 @@ export interface CategoryCoverageSummary {
   gaps: string[];
 }
 
-function criterionMatchesCategory(criterion: string, category: CoverageCategory): boolean {
-  if (criterion === category) return true;
-  if (category === 'political_donation' && criterion.startsWith('political_donation:')) return true;
-  if (category === 'environment' && criterion.startsWith('environment:')) return true;
-  if (category === 'labor' && criterion.startsWith('labor:')) return true;
-  if (category === 'lobbying' && criterion.startsWith('lobbying:')) return true;
-  return false;
+export interface CoverageOptions {
+  ruleProfile?: RuleProfile;
+  personalDecisions?: PersonalDecision[];
 }
 
 function buildCategorySummary(
   category: CoverageCategory,
-  actorIds: string[],
-  checkRecords: CheckRecord[],
+  requirements: Map<string, Map<string, number>>,
+  checks: Map<string, CheckRecord[]>,
   events: EventRecord[],
-  evalMs: number
+  getEvidenceFor: EvidenceIndex['getEvidenceFor'],
+  evalMs: number,
+  defaultMonths: number
 ): CategoryCoverageSummary {
-  const uniqueActorIds = Array.from(new Set(actorIds));
-  const actorSet = new Set(uniqueActorIds);
-
   let coveredCount = 0;
   let expiredCount = 0;
   let partialCount = 0;
@@ -56,12 +54,14 @@ function buildCategorySummary(
   const sourceVersions = new Set<string>();
   const gaps = new Set<string>();
 
-  for (const actorId of uniqueActorIds) {
-    const actorChecks = checkRecords
-      .filter((c) => c.actorId === actorId && criterionMatchesCategory(c.criterion, category))
-      .sort((a, b) => (parseIsoMs(b.checkedAt) ?? 0) - (parseIsoMs(a.checkedAt) ?? 0));
-
-    const latest = actorChecks[0];
+  for (const [actorId, required] of requirements) {
+    const actorChecks = checks.get(actorId) ?? [];
+    const scope = [...required].filter(([key]) => key.split(':')[0] === category);
+    const latest = actorChecks.find(check =>
+      scope.length ? scope.every(([key]) => matchesCriterion(check, key))
+        : check.criterion.split(':')[0] === category
+    );
+    const months = scope.length ? Math.max(...scope.map(([, months]) => months)) : defaultMonths;
     if (!latest) {
       continue;
     }
@@ -72,14 +72,18 @@ function buildCategorySummary(
       latestCheckedMs = chkMs;
       latestCheckedAt = latest.checkedAt;
     }
-    const expMs = parseIsoMs(latest.recheckBy);
+    const proof = getEvidenceFor('check_record', latest.id);
+    const expMs = verifiedExpiry(latest, months, evalMs, proof);
     if (expMs !== null && (earliestExpiryMs === null || expMs < earliestExpiryMs)) {
       earliestExpiryMs = expMs;
-      earliestExpiry = latest.recheckBy;
+      earliestExpiry = new Date(expMs).toISOString();
     }
     for (const g of latest.gaps) gaps.add(g);
 
-    if (isExpiredAt(latest.recheckBy, evalMs)) {
+    if (expMs === null) {
+      partialCount++;
+      gaps.add('Beleg oder Prüfzeitraum unvollständig.');
+    } else if (expMs <= evalMs) {
       expiredCount++;
     } else if (latest.outcome === 'incomplete' || latest.outcome === 'failed' || latest.gaps.length > 0) {
       partialCount++;
@@ -91,8 +95,10 @@ function buildCategorySummary(
   let findingsCount = 0;
   let infoCount = 0;
   for (const ev of events) {
-    if (!actorSet.has(ev.actorId)) continue;
+    if (!requirements.has(ev.actorId)) continue;
     if (ev.category !== category) continue;
+    const proof = getEvidenceFor('event', ev.id);
+    if (!proof.supports.length || proof.disputes.length) continue;
     const retractedMs = parseIsoMs(ev.retractedAt);
     if (retractedMs !== null && retractedMs <= evalMs) continue;
     if (
@@ -106,7 +112,7 @@ function buildCategorySummary(
     }
   }
 
-  const totalActors = uniqueActorIds.length;
+  const totalActors = requirements.size;
   const checkedActors = coveredCount + partialCount + expiredCount;
 
   let status: CategoryCoverageStatus;
@@ -143,35 +149,37 @@ function buildCategorySummary(
   };
 }
 
-/**
- * Computes per-category source coverage for the active (non-historical) actors of a scanned product.
- */
-export function computeProductCategoryCoverage(
-  evaluation: EvaluationResult,
-  data: SnapshotData,
-  evaluationDate: string
-): CategoryCoverageSummary[] {
+function computeCoverage(
+  data: SnapshotData, evaluationDate: string, actors: Map<string, RelationshipRole[] | undefined>,
+  { ruleProfile = DEFAULT_RULE_PROFILE, personalDecisions = [] }: CoverageOptions
+) {
   const evalMs = parseIsoMs(evaluationDate) ?? Date.now();
-  const activeActorIds = evaluation.involvedActors
-    .filter((a) => !a.isHistoricalOnly)
-    .map((a) => a.actorId);
-
-  return COVERAGE_CATEGORIES.map((category) =>
-    buildCategorySummary(category, activeActorIds, data.checkRecords, data.events, evalMs)
+  const checks = indexChecks(data.checkRecords);
+  const { getEvidenceFor } = indexEvidence(data, '', evalMs);
+  const rules = donationRules(ruleProfile, personalDecisions);
+  const requirements = new Map<string, Map<string, number>>();
+  for (const [id, roles] of actors) requirements.set(id, requiredChecks(ruleProfile, rules, roles));
+  return COVERAGE_CATEGORIES.map(category =>
+    buildCategorySummary(category, requirements, checks, data.events, getEvidenceFor, evalMs,
+      ruleProfile.violationLookbackMonths)
   );
 }
 
-/**
- * Computes per-category source coverage across all actors in the snapshot (for DataSyncView).
- */
-export function computeSnapshotCategoryCoverage(
-  data: SnapshotData,
-  evaluationDate: string
+export function computeProductCategoryCoverage(
+  evaluation: EvaluationResult, data: SnapshotData, evaluationDate: string, options: CoverageOptions = {}
 ): CategoryCoverageSummary[] {
-  const evalMs = parseIsoMs(evaluationDate) ?? Date.now();
-  const allActorIds = data.actors.map((a) => a.id);
+  const actors = new Map<string, RelationshipRole[]>();
+  for (const actor of evaluation.involvedActors) {
+    if (actor.isHistoricalOnly || actor.evidenceStatus !== 'confirmed' || actor.role === 'consolidated_by') continue;
+    const roles = actors.get(actor.actorId) ?? [];
+    roles.push(actor.role);
+    actors.set(actor.actorId, roles);
+  }
+  return computeCoverage(data, evaluationDate, actors, options);
+}
 
-  return COVERAGE_CATEGORIES.map((category) =>
-    buildCategorySummary(category, allActorIds, data.checkRecords, data.events, evalMs)
-  );
+export function computeSnapshotCategoryCoverage(
+  data: SnapshotData, evaluationDate: string, options: CoverageOptions = {}
+): CategoryCoverageSummary[] {
+  return computeCoverage(data, evaluationDate, new Map(data.actors.map(a => [a.id, undefined])), options);
 }

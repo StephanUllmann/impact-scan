@@ -24,6 +24,12 @@ import {
   type StatementEvidenceLink,
 } from '@impact-scan/shared';
 
+export function publishVersion(db: D1Database, nowIso: string) {
+  return db.prepare(
+    'INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version) VALUES (1, ?, ?, ?)'
+  ).bind(crypto.randomUUID(), nowIso, RULE_VERSION);
+}
+
 function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -508,14 +514,8 @@ export class ImpactScanRepository {
       this.db.prepare(
         'UPDATE catalog_checks SET found = ?, next_check_at = ?, busy_until = NULL WHERE gtin = ?'
       ).bind(found ? 1 : 0, nextResearchAt(nowIso), gtin),
-      this.publishVersion(nowIso),
+      publishVersion(this.db, nowIso),
     ];
-  }
-
-  private publishVersion(nowIso: string) {
-    return this.db.prepare(
-      'INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version) VALUES (1, ?, ?, ?)'
-    ).bind(crypto.randomUUID(), nowIso, RULE_VERSION);
   }
 
   async saveCatalogMiss(gtin: string, nowIso: string) {
@@ -670,7 +670,7 @@ export class ImpactScanRepository {
           note,
           params.nowIso
         ),
-      this.publishVersion(params.nowIso),
+      publishVersion(this.db, params.nowIso),
     ]);
     return obsId;
   }
@@ -693,7 +693,7 @@ export class ImpactScanRepository {
            WHERE id = ?`
         )
         .bind(obsId),
-      this.publishVersion(nowIso),
+      publishVersion(this.db, nowIso),
     ]);
     return obsId;
   }

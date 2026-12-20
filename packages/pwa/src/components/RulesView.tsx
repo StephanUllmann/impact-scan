@@ -274,7 +274,8 @@ export function RulesView({
         <p className="muted" style={{ marginTop: 0 }}>
           Veröffentlichte Unternehmensspenden (Bundestag DIP) sind zunächst sachliche Hinweise.
           Hier kannst du eigene Ausschlussregeln nach Empfänger, Mindestbetrag, Zeitraum und Rolle festlegen.
-          Privatspenden werden niemals Unternehmen zugerechnet.
+          Privatspenden werden niemals Unternehmen zugerechnet. Ein reiner Großspenden-Check
+          deckt nur Mindestbeträge über 35.000 € und den jeweils geprüften Zeitraum ab.
         </p>
 
         {onAddDonationExclusion && (
@@ -300,7 +301,7 @@ export function RulesView({
                 <input
                   type="number"
                   min={0}
-                  step={100}
+                  step={0.01}
                   className="text-input mono"
                   aria-label="Mindestbetrag in Euro"
                   value={minAmountEur}
@@ -371,7 +372,7 @@ export function RulesView({
             {donationExclusions.map((dec) => {
               const rule = dec.donationRule!;
               const eur = (rule.minAmountCents / 100).toLocaleString('de-DE', {
-                maximumFractionDigits: 0,
+                maximumFractionDigits: 2,
               });
               return (
                 <li key={dec.id} className="row-between">

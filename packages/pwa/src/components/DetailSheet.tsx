@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Check, Edit3, ExternalLink, Trash2, X } from 'lucide-react';
 import {
   computeProductCategoryCoverage,
@@ -6,6 +6,7 @@ import {
   formatRoleDe,
   parseHealthMark,
   type CategoryCoverageStatus,
+  type CoverageOptions,
   type EvaluationStatus,
   type PersonalDecision,
   type SnapshotData,
@@ -15,6 +16,7 @@ import { LabelPhotoCapture } from './LabelPhotoCapture.js';
 import { getEvaluationDisplay, StatusBadge } from './StatusBadge.js';
 
 interface DetailSheetProps {
+  coverageOptions?: CoverageOptions;
   entry: LocalScanEntry;
   snapshotData?: SnapshotData | null;
   existingOverride: PersonalDecision | null;
@@ -52,6 +54,7 @@ function formatCoverageStatusDe(status: CategoryCoverageStatus): string {
 }
 
 export function DetailSheet({
+  coverageOptions,
   entry,
   snapshotData = null,
   existingOverride,
@@ -62,6 +65,9 @@ export function DetailSheet({
   onSaveOverride,
   onRemoveOverride,
 }: DetailSheetProps) {
+  const categoryCoverage = useMemo(() => snapshotData && entry.evaluation
+    ? computeProductCategoryCoverage(entry.evaluation, snapshotData, entry.evaluation.evaluatedAt, coverageOptions)
+    : [], [entry.evaluation, snapshotData, coverageOptions]);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const markInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -484,7 +490,7 @@ export function DetailSheet({
                   Quellenabdeckung je Kategorie
                 </h4>
                 <ul className="detail-list">
-                  {computeProductCategoryCoverage(ev, snapshotData, ev.evaluatedAt).map((cat) => (
+                  {categoryCoverage.map((cat) => (
                     <li key={cat.category}>
                       <div className="row-between">
                         <strong>{cat.label}</strong>

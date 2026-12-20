@@ -12,6 +12,10 @@ import {
 import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexDocumentExtractor } from '../ai/vertexDocumentExtractor.js';
 import { AiUsageRepository } from '../db/aiUsage.js';
+import { DocumentJobs } from '../db/documentJobs.js';
+import { ReviewRepository } from '../db/reviewRepository.js';
+import { SourceRepository } from '../db/sourceRepository.js';
+import { ImportRepository } from '../db/importRepository.js';
 import { ImpactScanRepository } from '../db/repository.js';
 import { ResearchRepository } from '../db/researchRepository.js';
 import { DipClient } from '../services/dipClient.js';
@@ -82,6 +86,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     const researchRepo = new ResearchRepository(c.env.DB);
+    const sources = new SourceRepository(c.env.DB);
     const actor = await researchRepo.getActor(actorId);
     if (!actor) {
       return c.json({ error: 'actor_not_found', message: 'Akteur nicht gefunden.' }, 404);
@@ -149,7 +154,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
           const wdRes = await client.fetchEntity(qid);
           const doneIso = now().toISOString();
           if (wdRes.status === 'found') {
-            const pub = await researchRepo.publishWikidataResearch({
+            const pub = await sources.publishWikidataResearch({
               actor,
               entity: wdRes.entity,
               nowIso: doneIso,
@@ -215,7 +220,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
           const gleifRes = await client.fetchConsolidation(lei);
           const doneIso = now().toISOString();
           if (gleifRes.status === 'found') {
-            const pub = await researchRepo.publishGleifResearch({
+            const pub = await sources.publishGleifResearch({
               actor,
               lei: gleifRes.lei,
               records: gleifRes.records,
@@ -285,7 +290,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
           const lobbyRes = await client.fetchEntry(regNum, entryId);
           const doneIso = now().toISOString();
           if (lobbyRes.status === 'found') {
-            await researchRepo.publishLobbyregisterResearch({
+            await sources.publishLobbyregisterResearch({
               actor,
               entry: lobbyRes.entry,
               nowIso: doneIso,
@@ -410,7 +415,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
   });
 
   app.get('/api/imports', async (c) => {
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new ImportRepository(c.env.DB);
     const runs = await repo.listImportRuns(50);
     return c.json({ runs }, 200);
   });
@@ -432,7 +437,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
       );
     }
 
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new ImportRepository(c.env.DB);
     const result = await repo.publishDipDonationBatch({
       batch: parsed.data,
       nowIso: now().toISOString(),
@@ -465,7 +470,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
       );
     }
 
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new ImportRepository(c.env.DB);
     const result = await repo.publishPrtrBatch({
       batch: parsed.data,
       nowIso: now().toISOString(),
@@ -502,7 +507,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
       );
     }
 
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new ImportRepository(c.env.DB);
     const result = await repo.publishVerifiedIncidents({
       batch: parsed.data,
       nowIso: now().toISOString(),
@@ -555,7 +560,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const contentSha256 = await sha256Text(
       `${req.documentType}|${req.sourceName}|${req.documentReference}|${req.textExcerpt}`
     );
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new DocumentJobs(c.env.DB);
     const aiUsage = new AiUsageRepository(c.env.DB);
     const nowDate = now();
     const nowIso = nowDate.toISOString();
@@ -751,7 +756,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
 
   // Review queue for open candidates & conflicting/disputed statements
   app.get('/api/review/pending', async (c) => {
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new ReviewRepository(c.env.DB);
     const items = await repo.listPendingReviewItems();
     return c.json({ items }, 200);
   });
@@ -776,7 +781,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
       );
     }
 
-    const repo = new ResearchRepository(c.env.DB);
+    const repo = new ReviewRepository(c.env.DB);
     const res = await repo.reviewStatement({
       req: parsed.data,
       nowIso: now().toISOString(),

@@ -6,6 +6,15 @@ export type GleifLookupResult =
   | { status: 'rate_limited'; retryAfterSeconds: number }
   | { status: 'transient_error'; errorCode: string; retryAfterSeconds: number };
 
+type LookupFailure = Extract<GleifLookupResult, { status: 'rate_limited' | 'transient_error' }>;
+
+function lookupFailure(error: { status: number; retryAfterSeconds?: number; errorCode: string }): LookupFailure {
+  const retryAfterSeconds = error.retryAfterSeconds ?? 60;
+  return error.status === 429
+    ? { status: 'rate_limited', retryAfterSeconds }
+    : { status: 'transient_error', errorCode: error.errorCode, retryAfterSeconds };
+}
+
 interface RawLeiRecord {
   id?: string;
   attributes?: {
@@ -115,39 +124,35 @@ export class GleifClient {
     childStatus: string,
     level: 'direct' | 'ultimate',
     nowIso: string
-  ): Promise<GleifConsolidation | null> {
+  ): Promise<GleifConsolidation | LookupFailure | null> {
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const relUrl = `${cleanBase}/lei-records/${encodeURIComponent(lei)}/${level}-parent-relationship`;
     const relRes = await this.getJson(relUrl);
     if (!relRes.ok) {
-      // Check reporting exception if 404
-      if (relRes.status === 404) {
-        const excUrl = `${cleanBase}/lei-records/${encodeURIComponent(lei)}/${level}-parent-reporting-exception`;
-        const excRes = await this.getJson(excUrl);
-        if (excRes.ok) {
-          const excData = (excRes.data as { data?: { attributes?: { reason?: string } } }).data;
-          const reason = excData?.attributes?.reason ?? 'REPORTING_EXCEPTION';
-          return {
-            childLei: lei,
-            childName,
-            childSeat,
-            childStatus,
-            parentLei: null,
-            parentName: null,
-            parentSeat: null,
-            relationshipType: 'REPORTING_EXCEPTION',
-            relationshipStatus: null,
-            corroborationLevel: 'UNKNOWN',
-            isSelfReported: true,
-            validFrom: null,
-            validTo: null,
-            reportingExceptionReason: reason,
-            sourceUrl: excUrl,
-            retrievedAt: nowIso,
-          };
-        }
-      }
-      return null;
+      if (relRes.status !== 404) return lookupFailure(relRes);
+      const excUrl = `${cleanBase}/lei-records/${encodeURIComponent(lei)}/${level}-parent-reporting-exception`;
+      const excRes = await this.getJson(excUrl);
+      if (!excRes.ok) return excRes.status === 404 ? null : lookupFailure(excRes);
+      const excData = (excRes.data as { data?: { attributes?: { reason?: string } } }).data;
+      const reason = excData?.attributes?.reason ?? 'REPORTING_EXCEPTION';
+      return {
+        childLei: lei,
+        childName,
+        childSeat,
+        childStatus,
+        parentLei: null,
+        parentName: null,
+        parentSeat: null,
+        relationshipType: 'REPORTING_EXCEPTION',
+        relationshipStatus: null,
+        corroborationLevel: 'UNKNOWN',
+        isSelfReported: true,
+        validFrom: null,
+        validTo: null,
+        reportingExceptionReason: reason,
+        sourceUrl: excUrl,
+        retrievedAt: nowIso,
+      };
     }
 
     const relData = (relRes.data as { data?: RawRelationshipRecord }).data;
@@ -157,12 +162,13 @@ export class GleifClient {
 
     const parentUrl = `${cleanBase}/lei-records/${encodeURIComponent(lei)}/${level}-parent`;
     const parentRes = await this.getJson(parentUrl);
-    const parentRecord = parentRes.ok
-      ? (parentRes.data as { data?: RawLeiRecord }).data
-      : undefined;
-
+    if (!parentRes.ok) return lookupFailure(parentRes);
+    const parentRecord = (parentRes.data as { data?: RawLeiRecord }).data;
     const parentLei = parentRecord?.attributes?.lei ?? parentRecord?.id ?? null;
     const parentName = parentRecord?.attributes?.entity?.legalName?.name?.trim() ?? null;
+    if (!parentLei || !parentName || !relInfo) {
+      return { status: 'transient_error', errorCode: 'gleif_invalid_parent', retryAfterSeconds: 60 };
+    }
     const parentSeat = formatSeat(parentRecord?.attributes?.entity?.legalAddress);
 
     const relPeriod = relInfo?.relationshipPeriods?.find(
@@ -200,14 +206,7 @@ export class GleifClient {
       if (recordRes.status === 404) {
         return { status: 'not_found', lei: cleanLei };
       }
-      if (recordRes.status === 429) {
-        return { status: 'rate_limited', retryAfterSeconds: recordRes.retryAfterSeconds ?? 60 };
-      }
-      return {
-        status: 'transient_error',
-        errorCode: recordRes.errorCode,
-        retryAfterSeconds: 60,
-      };
+      return lookupFailure(recordRes);
     }
 
     const entityRec = (recordRes.data as { data?: RawLeiRecord }).data;
@@ -221,7 +220,17 @@ export class GleifClient {
       this.fetchParentLevel(cleanLei, entityName, seat, childStatus, 'ultimate', nowIso),
     ]);
 
-    const records = [direct, ultimate].filter((r): r is GleifConsolidation => r !== null);
+    const records: GleifConsolidation[] = [];
+    let failure: LookupFailure | undefined;
+    for (const result of [direct, ultimate]) {
+      if (!result) continue;
+      if ('status' in result) {
+        if (!failure || result.retryAfterSeconds > failure.retryAfterSeconds) failure = result;
+      } else {
+        records.push(result);
+      }
+    }
+    if (failure) return failure;
     return {
       status: 'found',
       lei: cleanLei,

@@ -1,5 +1,3 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   DocumentExtractionResponseSchema,
@@ -11,40 +9,8 @@ import type {
   VertexDocumentExtractionResult,
   VertexDocumentExtractor,
 } from '../src/ai/vertexDocumentExtractor.js';
-import type { Env } from '../src/types.js';
+import { FIXED_NOW, LOCAL_SEEDS, MIGRATIONS, makeEnv } from './helpers/research.js';
 import { createTestD1 } from './helpers/sqliteD1.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATIONS = [
-  path.resolve(__dirname, '../migrations/0001_init.sql'),
-  path.resolve(__dirname, '../migrations/0002_catalog.sql'),
-  path.resolve(__dirname, '../migrations/0003_phase2_ocr.sql'),
-  path.resolve(__dirname, '../migrations/0004_phase3_research.sql'),
-];
-const LOCAL_SEEDS = [
-  path.resolve(__dirname, '../seeds/0001_products.sql'),
-  path.resolve(__dirname, '../seeds/0002_local_fixtures.sql'),
-];
-const FIXED_NOW = new Date('2026-12-20T12:00:00Z');
-
-function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
-  return {
-    DB: db,
-    ALLOW_DEV_AUTH: 'true',
-    CF_ACCESS_TEAM_DOMAIN: '',
-    CF_ACCESS_AUD: '',
-    OFF_USER_AGENT: 'impact-scan-test/0.3',
-    OFF_API_BASE_URL: 'https://off.example.test',
-    WIKIDATA_API_BASE_URL: 'https://wikidata.example.test/w/api.php',
-    DEWIKI_API_BASE_URL: 'https://dewiki.example.test/w/api.php',
-    GLEIF_API_BASE_URL: 'https://gleif.example.test/api/v1',
-    LOBBYREGISTER_BASE_URL: 'https://lobby.example.test',
-    DIP_API_BASE_URL: 'https://dip.example.test/api/v1',
-    AI_OCR_DAILY_LIMIT: '5',
-    AI_DOC_DAILY_LIMIT: '1',
-    ...overrides,
-  };
-}
 
 function makeFakeDocExtractor(
   handler: () => Promise<VertexDocumentExtractionResult>
@@ -235,6 +201,14 @@ describe('Phase 3 verified research sources, deduplicated jobs & compliance', ()
     );
     expect(res1.status).toBe(200);
     expect(wikidataCalls).toBe(1);
+
+    const ids = await db.prepare('SELECT external_ids_json FROM actors WHERE id = ?')
+      .bind('actor-test-obstgut').first<string>('external_ids_json');
+    expect(JSON.parse(ids!)).toMatchObject({
+      register: 'HRB 00012 Konstanz (Test)', wikidata_qid: 'Q212193',
+      wikipedia_de_page_id: '112323', wikipedia_de_rev_id: '271924510',
+      lei: '254900RVLKQM46QQVA12', lobbyregister_number: 'R002156',
+    });
 
     // Deduplicated job: repeating without forceRefresh does NOT re-fetch Wikidata!
     const res2 = await app.request(

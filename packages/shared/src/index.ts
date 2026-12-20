@@ -7,4 +7,4 @@ export * from './coverage.js';
 export * from './evaluate.js';
 export * from './snapshotHash.js';
 export * from './research.js';
-export { collectEvidence } from './evidence.js';
+export { collectEvidence, isPrimaryLinkEvidence } from './evidence.js';

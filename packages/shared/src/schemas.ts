@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const RULE_VERSION = '2026-12-phase1-v2';
+export const RULE_VERSION = '2026-12-phase3-v1';
 
 export const ActorKindSchema = z.enum(['brand', 'facility', 'legal_entity', 'group']);
 export type ActorKind = z.infer<typeof ActorKindSchema>;
