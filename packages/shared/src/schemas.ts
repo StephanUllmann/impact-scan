@@ -319,6 +319,22 @@ export const SnapshotMetaSchema = z.object({
 });
 export type SnapshotMeta = z.infer<typeof SnapshotMetaSchema>;
 
+export const ImportRunOutcomeSchema = z.enum(['success', 'partial', 'failed']);
+export type ImportRunOutcome = z.infer<typeof ImportRunOutcomeSchema>;
+
+export const ImportRunSchema = z.object({
+  id: z.string(),
+  sourceName: z.string(),
+  sourceVersion: z.string().nullable(),
+  checkedPeriod: z.string().nullable(),
+  fetchedAt: z.string(),
+  outcome: ImportRunOutcomeSchema,
+  importVersion: z.string(),
+  usageRestriction: z.string().nullable(),
+  notes: z.string().nullable(),
+});
+export type ImportRun = z.infer<typeof ImportRunSchema>;
+
 export const SnapshotDataSchema = z.object({
   products: z.array(ProductSchema),
   observations: z.array(PackObservationSchema),
@@ -330,6 +346,7 @@ export const SnapshotDataSchema = z.object({
   statementEvidence: z.array(StatementEvidenceLinkSchema),
   checkRecords: z.array(CheckRecordSchema),
   catalogChecks: z.array(z.object({ gtin: z.string(), found: z.boolean(), nextCheckAt: z.iso.datetime() })).optional(),
+  importRuns: z.array(ImportRunSchema).optional(),
 });
 export type SnapshotData = z.infer<typeof SnapshotDataSchema>;
 
