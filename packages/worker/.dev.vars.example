@@ -3,3 +3,15 @@ ALLOW_DEV_AUTH=true
 CF_ACCESS_TEAM_DOMAIN=
 CF_ACCESS_AUD=
 OFF_USER_AGENT="impact-scan/0.1 (local dev; private)"
+
+# Optional (Phase 2): Vertex AI OCR für zugeschnittene Etikettenfotos
+# Ohne diese Werte funktioniert die App vollständig mit Barcode-Scan und manueller Eingabe.
+# VERTEX_PROJECT_ID=dein-gcp-projekt
+# VERTEX_LOCATION=europe-west3
+# VERTEX_OCR_MODEL=gemini-2.5-flash-lite
+# VERTEX_SERVICE_ACCOUNT_JSON='{"project_id":"...","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n"}'
+# AI_OCR_DAILY_LIMIT=50
+# AI_DOC_DAILY_LIMIT=20
+# AI_OCR_UI_TIMEOUT_MS=10000
+# AI_OCR_BG_TIMEOUT_MS=25000
+# AI_OCR_MAX_OUTPUT_TOKENS=512

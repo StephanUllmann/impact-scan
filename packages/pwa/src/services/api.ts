@@ -1,7 +1,18 @@
-import { PersonalDecisionSchema, ScanJobResponseSchema, SnapshotMetaSchema } from '@impact-scan/shared';
+import {
+  AiUsageSummarySchema,
+  ConfirmScanObservationResponseSchema,
+  OcrJobResponseSchema,
+  PersonalDecisionSchema,
+  ScanJobResponseSchema,
+  SnapshotMetaSchema,
+} from '@impact-scan/shared';
 import type {
+  AiUsageSummary,
+  ConfirmScanObservationRequest,
+  ConfirmScanObservationResponse,
   CreateScanRequest,
   DecisionUpsertRequest,
+  OcrJobResponse,
   PersonalDecision,
   ScanJobResponse,
   SnapshotMeta,
@@ -44,13 +55,14 @@ export class ImpactScanApiClient {
     path: string,
     init: RequestInit = {}
   ): Promise<{ status: number; data: T; etag: string | null }> {
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
     const response = await this.fetchFn(`${this.baseUrl}${path}`, {
       ...init,
       credentials: 'include',
       redirect: 'manual',
       headers: {
         Accept: 'application/json',
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...(init.headers ?? {}),
       },
     });
@@ -140,5 +152,54 @@ export class ImpactScanApiClient {
     await this.requestJson<{ ok: boolean }>(`/api/decisions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+  }
+
+  async submitScanOcr(params: {
+    scanId: string;
+    requestId: string;
+    gtin: string;
+    imageBlob: Blob;
+    mode?: 'ui' | 'background';
+  }): Promise<OcrJobResponse> {
+    const form = new FormData();
+    form.set('requestId', params.requestId);
+    form.set('gtin', params.gtin);
+    form.set('mode', params.mode ?? 'ui');
+    form.set('image', params.imageBlob, 'label.jpg');
+
+    const res = await this.requestJson<OcrJobResponse>(
+      `/api/scans/${encodeURIComponent(params.scanId)}/ocr`,
+      {
+        method: 'POST',
+        body: form,
+      }
+    );
+    return OcrJobResponseSchema.parse(res.data);
+  }
+
+  async getScanOcrStatus(scanId: string, requestId: string): Promise<OcrJobResponse> {
+    const res = await this.requestJson<OcrJobResponse>(
+      `/api/scans/${encodeURIComponent(scanId)}/ocr/${encodeURIComponent(requestId)}`
+    );
+    return OcrJobResponseSchema.parse(res.data);
+  }
+
+  async confirmScanObservation(
+    scanId: string,
+    body: ConfirmScanObservationRequest
+  ): Promise<ConfirmScanObservationResponse> {
+    const res = await this.requestJson<ConfirmScanObservationResponse>(
+      `/api/scans/${encodeURIComponent(scanId)}/observation`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    );
+    return ConfirmScanObservationResponseSchema.parse(res.data);
+  }
+
+  async getAiUsage(): Promise<AiUsageSummary> {
+    const res = await this.requestJson<AiUsageSummary>('/api/ai/usage');
+    return AiUsageSummarySchema.parse(res.data);
   }
 }

@@ -5,6 +5,7 @@ import {
   computeSnapshotDataHash,
   type EvaluationResult,
   type EvidenceRecord,
+  type OcrAnalysisResult,
   type PersonalDecision,
   type ReadMethod,
   type RuleProfile,
@@ -19,6 +20,46 @@ export type ScanSyncState =
   | 'auth_required'
   | 'retry_scheduled'
   | 'error';
+
+export type LocalOcrSyncState =
+  | 'pending_upload'
+  | 'uploading'
+  | 'retry_scheduled'
+  | 'auth_required'
+  | 'proposal_ready'
+  | 'confirmed'
+  | 'dismissed'
+  | 'error';
+
+export interface LocalOcrState {
+  requestId: string;
+  state: LocalOcrSyncState;
+  analysis: OcrAnalysisResult | null;
+  errorCode: string | null;
+  message: string | null;
+  attempts: number;
+  nextRetryAt: string | null;
+  updatedAt: string;
+}
+
+export interface PendingObservationAction {
+  revision: string;
+  action: 'confirm' | 'reject';
+  rawMark: string | null;
+  readMethod: 'ocr' | 'manual_mark';
+  ocrRequestId: string | null;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface PendingOcrImageRecord {
+  requestId: string;
+  scanId: string;
+  gtin: string;
+  bytes: ArrayBuffer;
+  mimeType: string;
+  createdAt: string;
+}
 
 export interface LocalScanEntry {
   id: string; // Stable client-generated UUID (Auftrags-ID)
@@ -35,6 +76,10 @@ export interface LocalScanEntry {
   nextRetryAt: string | null;
   lastError: string | null;
   updatedAt: string;
+  ocr?: LocalOcrState | null;
+  // Corrections must not change the idempotent payload of an unfinished scan.
+  originalScan?: Pick<LocalScanEntry, 'rawMark' | 'readMethod'>;
+  pendingObservationAction?: PendingObservationAction | null;
 }
 
 interface ImpactScanDbSchema extends DBSchema {
@@ -59,6 +104,10 @@ interface ImpactScanDbSchema extends DBSchema {
     key: string;
     value: PersonalDecision;
   };
+  pending_ocr_images: {
+    key: string;
+    value: PendingOcrImageRecord;
+  };
 }
 
 export class StorageWriteError extends Error {
@@ -76,7 +125,7 @@ export class SnapshotIntegrityError extends Error {
 }
 
 const DB_NAME = 'impact-scan-local';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<ImpactScanDbSchema>> | null = null;
 
@@ -108,6 +157,9 @@ export function getLocalDb(dbName: string = DB_NAME): Promise<IDBPDatabase<Impac
             await changes.put({ id: decision.id, revision: crypto.randomUUID(), decision });
           }
         }
+      }
+      if (!db.objectStoreNames.contains('pending_ocr_images')) {
+        db.createObjectStore('pending_ocr_images', { keyPath: 'requestId' });
       }
     },
   });
@@ -325,23 +377,77 @@ export async function createOrReusePendingScan(
   db?: IDBPDatabase<ImpactScanDbSchema>
 ): Promise<{ entry: LocalScanEntry; reused: boolean }> {
   const conn = db ?? (await getLocalDb());
-  const openStates = new Set<ScanSyncState>([
-    'pending_upload',
-    'syncing',
-    'retry_scheduled',
-    'auth_required',
-  ]);
-
   try {
     const tx = conn.transaction('scan_history', 'readwrite');
     const existing = await tx.store.index('by-gtin').getAll(entry.gtin);
-    const match = existing.find(e => openStates.has(e.syncState) && e.rawMark === entry.rawMark);
+    const match = existing.find(e => hasOpenScan(e) && e.rawMark === entry.rawMark);
     if (!match) await tx.store.add(entry);
     await tx.done;
     return { entry: match ?? entry, reused: Boolean(match) };
   } catch (err) {
     wrapStorageError(err);
   }
+}
+
+export function hasOpenOcr(entry: LocalScanEntry): boolean {
+  const state = entry.ocr?.state;
+  return state === 'pending_upload' || state === 'uploading' ||
+    state === 'retry_scheduled' || state === 'auth_required';
+}
+
+export function hasOpenScan(entry: LocalScanEntry): boolean {
+  return entry.syncState === 'pending_upload' || entry.syncState === 'syncing' ||
+    entry.syncState === 'retry_scheduled' || entry.syncState === 'auth_required';
+}
+
+export function hasPendingWork(entry: LocalScanEntry): boolean {
+  return hasOpenScan(entry) || hasOpenOcr(entry) || Boolean(entry.pendingObservationAction);
+}
+
+// Read and merge in one transaction. A late response cannot recreate a cleared
+// scan, or leave a temporary image behind when its job is replaced or closed.
+export async function updateScanEntry(
+  id: string,
+  update: (current: LocalScanEntry) => LocalScanEntry,
+  image?: Omit<PendingOcrImageRecord, 'scanId' | 'gtin'>
+): Promise<LocalScanEntry | null> {
+  const conn = await getLocalDb();
+  const tx = conn.transaction(['scan_history', 'pending_ocr_images'], 'readwrite');
+  const history = tx.objectStore('scan_history');
+  const images = tx.objectStore('pending_ocr_images');
+  const current = await history.get(id);
+  if (!current) return null;
+  const next = update(current);
+  if (next === current) return current;
+
+  try {
+    const removeImage = current.ocr && hasOpenOcr(current) &&
+      (current.ocr.requestId !== next.ocr?.requestId || !hasOpenOcr(next));
+    await Promise.all([
+      removeImage && current.ocr && images.delete(current.ocr.requestId),
+      image && images.put({ ...image, scanId: id, gtin: current.gtin }),
+      history.put(next),
+      tx.done,
+    ]);
+    return next;
+  } catch (err) {
+    wrapStorageError(err);
+  }
+}
+
+export async function getPendingOcrImage(
+  requestId: string,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<PendingOcrImageRecord | null> {
+  const conn = db ?? (await getLocalDb());
+  return (await conn.get('pending_ocr_images', requestId)) ?? null;
+}
+
+export async function listPendingOcrImages(
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<PendingOcrImageRecord[]> {
+  const conn = db ?? (await getLocalDb());
+  return await conn.getAll('pending_ocr_images');
 }
 
 /**
@@ -352,7 +458,7 @@ export async function clearAllLocalData(
 ): Promise<void> {
   const conn = db ?? (await getLocalDb());
   const tx = conn.transaction(
-    ['meta', 'snapshots', 'scan_history', 'personal_decisions', 'decision_changes'],
+    ['meta', 'snapshots', 'scan_history', 'personal_decisions', 'decision_changes', 'pending_ocr_images'],
     'readwrite'
   );
   await Promise.all([
@@ -361,6 +467,7 @@ export async function clearAllLocalData(
     tx.objectStore('scan_history').clear(),
     tx.objectStore('personal_decisions').clear(),
     tx.objectStore('decision_changes').clear(),
+    tx.objectStore('pending_ocr_images').clear(),
     tx.done,
   ]);
 

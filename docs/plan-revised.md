@@ -81,8 +81,8 @@ Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ei
 
 ### Phase 2 · Packung genauer erkennen
 
-- [ ] Etikettenfoto und Vertex-OCR ergänzen. Alte und neue Kennzeichen, Reflexionen, Verwechslungen und wechselnde Betriebe testen.
-- [ ] Unsichere Treffer korrigierbar machen, ohne den Scanablauf mit Pflichtfragen zu unterbrechen.
+- [ ] Etikettenfoto und Vertex-OCR ergänzen. Alte und neue Kennzeichen, Reflexionen, Verwechslungen und wechselnde Betriebe testen (Etikettenzuschnitt, Vertex-OCR mit Token-Cache/Tageskontingent, alte/neue Kennzeichen inkl. EU-Endkürzel & Altformate, Reflexions-/Verwechslungserkennung A08 und per-Packung-Isolierung implementiert und automatisiert getestet; physischer Praxistest mit echten Packungen steht noch aus).
+- [x] Unsichere Treffer korrigierbar machen, ohne den Scanablauf mit Pflichtfragen zu unterbrechen.
 
 ### Phase 3 · Belegte Recherche ausbauen
 

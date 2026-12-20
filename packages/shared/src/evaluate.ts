@@ -1,6 +1,7 @@
 import { catalogState } from './research.js';
 import { indexEvidence } from './evidence.js';
 import { evaluateEvents } from './events.js';
+import { findActorsForHealthMark, parseHealthMark } from './healthMark.js';
 import { formatRoleDe } from './roles.js';
 import { resolveControlPaths, type ReachableActorNode } from './relationships.js';
 import { coverageExpiry, formatMonthYearDe, isExpiredAt, isHistoricalOnly, isValidAt, parseIsoMs } from './validity.js';
@@ -163,6 +164,12 @@ function runEvaluationPass(
       .map((o) => o.normalizedMark)
       .filter((m): m is string => Boolean(m))
   );
+  const distinctEstablishmentKeys = dedupeStrings(
+    distinctObservedMarks.map((m) => {
+      const parsed = parseHealthMark(m);
+      return parsed.ok ? parsed.mark.matchKey : m;
+    })
+  );
 
   let facilityResolutionMode:
     | { kind: 'current_pack_actor'; actorId: string }
@@ -182,9 +189,7 @@ function runEvaluationPass(
     } else if (currentPack.resolvedActorId && actorMap.has(currentPack.resolvedActorId)) {
       facilityResolutionMode = { kind: 'current_pack_actor', actorId: currentPack.resolvedActorId };
     } else if (currentPack.normalizedMark) {
-      const matchingActors = data.actors.filter(
-        (a) => a.externalIds.health_mark === currentPack.normalizedMark
-      );
+      const matchingActors = findActorsForHealthMark(data.actors, currentPack.normalizedMark);
       if (matchingActors.length === 1) {
         facilityResolutionMode = { kind: 'current_pack_actor', actorId: matchingActors[0]!.id };
       } else if (matchingActors.length > 1) {
@@ -203,7 +208,7 @@ function runEvaluationPass(
         );
       }
     }
-  } else if (distinctObservedMarks.length >= 2) {
+  } else if (distinctEstablishmentKeys.length >= 2) {
     // A07: Same GTIN observed with multiple different ovals -> barcode-only scan must NOT pick one
     facilityResolutionMode = { kind: 'multiple_marks_barcode_only' };
     needsOvalHint = true;

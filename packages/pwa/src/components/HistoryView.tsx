@@ -111,6 +111,20 @@ export function HistoryView({
                 <p className="muted" style={{ margin: '0.25rem 0 0 0' }}>
                   {entry.evaluation?.primaryReason ?? 'Keine Einschätzung verfügbar.'}
                 </p>
+                {entry.ocr?.state === 'proposal_ready' && (
+                  <p className="ocr-inline-note" style={{ margin: '0.25rem 0 0 0' }}>
+                    OCR-Vorschlag prüfen: {entry.ocr.analysis?.summaryMessage ?? 'Bereit'}
+                  </p>
+                )}
+                {entry.ocr &&
+                  (entry.ocr.state === 'pending_upload' ||
+                    entry.ocr.state === 'uploading' ||
+                    entry.ocr.state === 'retry_scheduled' ||
+                    entry.ocr.state === 'auth_required') && (
+                    <p className="muted" style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem' }}>
+                      Etikettenfoto offen: {entry.ocr.message ?? 'Wird nachgeholt.'}
+                    </p>
+                  )}
               </button>
             );
           })}

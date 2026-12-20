@@ -15,6 +15,7 @@ INSERT OR REPLACE INTO evidence (id, source_name, dataset_id, url, document_vers
 INSERT OR REPLACE INTO products (id, gtin, name, brand_text, source, source_updated_at, created_at, updated_at) VALUES
 ('prod-test-a06', '2000000000060', '[Test] Regionaler Blütenhonig', 'Imkerei Musterbach', 'phase1_test_fixture', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('prod-test-a07', '2000000000077', '[Test] Wechsel-Milch (2 Ovale)', 'Testmolkerei', 'phase1_test_fixture', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
+('prod-test-a08', '2000000000084', '[Test] Schnittkäse (A08 016/018)', 'Hofkäse Beispiel', 'phase2_test_fixture', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('prod-test-a10', '2000000000107', '[Test] Beispiel-Müsli', 'Nordkorn', 'phase1_test_fixture', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('prod-test-a11', '2000000000114', '[Test] Konzern-Schokoriegel', 'Süßmarke', 'phase1_test_fixture', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('prod-test-a12', '2000000000121', '[Test] Geprüfter Apfelsaft', 'Obstgut Klar', 'phase1_test_fixture', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
@@ -24,6 +25,8 @@ INSERT OR REPLACE INTO actors (id, kind, name, legal_form, seat, company_size, e
 ('actor-test-imkerei', 'facility', 'Imkerei Musterbach', NULL, 'Musterbach', 'small', '{}', '["Imkerei Musterbach"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('actor-test-fac-sued', 'facility', 'Molkerei Beispiel Süd GmbH', 'GmbH', 'Bayern', 'large', '{"health_mark":"DE BY-901 EG"}', '["Beispiel Süd"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('actor-test-fac-ost', 'facility', 'Molkerei Beispiel Ost GmbH', 'GmbH', 'Sachsen', 'large', '{"health_mark":"DE SN-902 EG"}', '["Beispiel Ost"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
+('actor-test-fac-016', 'facility', 'Käserei Almblick 016 GmbH', 'GmbH', 'Bayern', 'medium', '{"health_mark":"DE BY-016 EG"}', '["Almblick 016"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
+('actor-test-fac-018', 'facility', 'Käserei Talhof 018 GmbH', 'GmbH', 'Bayern', 'medium', '{"health_mark":"DE BY-018 EG","health_mark_legacy":"DE EFP-18 EG"}', '["Talhof 018"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('actor-test-nordkorn', 'legal_entity', 'Nordkorn Lebensmittel GmbH', 'GmbH', 'Bremen', 'large', '{"register":"HRB 00010 Bremen (Test)"}', '["Nordkorn"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('actor-test-suessmarke', 'legal_entity', 'Süßmarke Deutschland GmbH', 'GmbH', 'Frankfurt am Main', 'large', '{"register":"HRB 00011 Frankfurt (Test)"}', '["Süßmarke"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),
 ('actor-test-globalfood', 'group', 'GlobalFood Holding AG (Testkonzern)', 'AG', 'Zürich', 'large', '{"lei":"00000000000000000011"}', '["GlobalFood"]', '2026-12-20T09:00:00Z', '2026-12-20T09:00:00Z'),

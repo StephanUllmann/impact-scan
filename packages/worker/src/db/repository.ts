@@ -12,6 +12,7 @@ import {
   type DonationExclusionRule,
   type EventRecord,
   type EvidenceRecord,
+  type OcrJobResponse,
   type PackObservation,
   type ParsedHealthMark,
   type PersonalDecision,
@@ -39,6 +40,21 @@ export interface ScanJobRow {
   scanned_at: string;
   status: 'queued' | 'processing' | 'completed' | 'failed';
   catalog_lookup_status: 'local_hit' | 'off_hit' | 'off_not_found' | 'off_deferred' | 'skipped';
+  result_json: string | null;
+  error_code: string | null;
+  retry_after_seconds: number | null;
+  attempts: number;
+  lock_expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OcrJobRow {
+  request_id: string;
+  scan_id: string;
+  gtin: string;
+  image_sha256: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
   result_json: string | null;
   error_code: string | null;
   retry_after_seconds: number | null;
@@ -596,8 +612,16 @@ export class ImpactScanRepository {
     resolvedActorId: string | null;
     ambiguousCandidateActorIds: string[];
     nowIso: string;
-  }): Promise<void> {
+    readMethod?: 'manual_mark' | 'ocr';
+    note?: string | null;
+  }): Promise<string> {
     const obsId = `obs-scan-${params.scanId}`;
+    const readMethod = params.readMethod ?? 'manual_mark';
+    const note =
+      params.note?.trim() ||
+      (readMethod === 'ocr'
+        ? 'Per Etiketten-OCR erfasst und vom Nutzer für diese Packung bestätigt.'
+        : 'Manuell am Regal erfasstes Kennzeichen dieser Packung.');
     const confirmationStatus =
       params.ambiguousCandidateActorIds.length > 1
         ? 'disputed'
@@ -610,7 +634,7 @@ export class ImpactScanRepository {
         .prepare(
           `INSERT OR REPLACE INTO pack_observations
            (id, product_id, gtin, observed_at, raw_mark, normalized_mark, country_code, establishment_code, read_method, confirmation_status, resolved_actor_id, ambiguous_candidate_actor_ids_json, notes, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual_mark', ?, ?, ?, 'Manuell am Regal erfasstes Kennzeichen dieser Packung.', ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           obsId,
@@ -621,12 +645,155 @@ export class ImpactScanRepository {
           params.mark.normalized,
           params.mark.countryCode,
           params.mark.establishmentCode,
+          readMethod,
           confirmationStatus,
           params.resolvedActorId,
           JSON.stringify(params.ambiguousCandidateActorIds),
+          note,
           params.nowIso
         ),
       this.publishVersion(params.nowIso),
     ]);
+    return obsId;
+  }
+
+  async rejectPackObservation(scanId: string, nowIso: string): Promise<string | null> {
+    const obsId = `obs-scan-${scanId}`;
+    const existing = await this.db
+      .prepare('SELECT id FROM pack_observations WHERE id = ?')
+      .bind(obsId)
+      .first<{ id: string }>();
+    if (!existing) return null;
+
+    await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE pack_observations
+           SET confirmation_status = 'rejected',
+               resolved_actor_id = NULL,
+               ambiguous_candidate_actor_ids_json = '[]'
+           WHERE id = ?`
+        )
+        .bind(obsId),
+      this.publishVersion(nowIso),
+    ]);
+    return obsId;
+  }
+
+  async getOrCreateLocalScan(
+    id: string, gtin: string, nowIso: string, productFound: boolean
+  ): Promise<ScanJobRow> {
+    const inserted = await this.db.prepare(
+      `INSERT INTO scan_jobs
+       (id, gtin, scanned_at, status, catalog_lookup_status, created_at, updated_at)
+       VALUES (?, ?, ?, 'completed', ?, ?, ?)
+       ON CONFLICT(id) DO NOTHING RETURNING *`
+    ).bind(id, gtin, nowIso, productFound ? 'local_hit' : 'skipped', nowIso, nowIso)
+      .first<ScanJobRow>();
+    const job = inserted ?? await this.getScanJob(id);
+    if (!job) throw new Error('Scan-Auftrag fehlt.');
+    return job;
+  }
+
+  async updateConfirmedScanResult(params: {
+    scanId: string;
+    gtin: string;
+    rawMark: string | null;
+    readMethod: 'barcode_only' | 'manual_mark' | 'ocr';
+    result: ScanJobResponse;
+    nowIso: string;
+  }): Promise<void> {
+    await this.db.prepare(
+      `UPDATE scan_jobs SET raw_mark = ?, read_method = ?, result_json = ?, updated_at = ?
+       WHERE id = ? AND gtin = ? AND status = 'completed'`
+    ).bind(params.rawMark, params.readMethod, JSON.stringify(params.result),
+      params.nowIso, params.scanId, params.gtin).run();
+  }
+
+  async getOcrJob(requestId: string): Promise<OcrJobRow | null> {
+    return await this.db
+      .prepare('SELECT * FROM ocr_jobs WHERE request_id = ?')
+      .bind(requestId)
+      .first<OcrJobRow>();
+  }
+
+  async createOrLockOcrJob(params: {
+    requestId: string;
+    scanId: string;
+    gtin: string;
+    imageSha256: string;
+    nowIso: string;
+    lockExpiresAt: string;
+  }): Promise<{ action: 'acquired' | 'existing'; row: OcrJobRow }> {
+    const acquired = await this.db
+      .prepare(
+        `INSERT INTO ocr_jobs
+         (request_id, scan_id, gtin, image_sha256, status, attempts, lock_expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'processing', 1, ?, ?, ?)
+         ON CONFLICT(request_id) DO UPDATE SET
+           status = 'processing',
+           attempts = attempts + 1,
+           lock_expires_at = excluded.lock_expires_at,
+           updated_at = excluded.updated_at,
+           result_json = NULL,
+           retry_after_seconds = NULL,
+           error_code = NULL
+         WHERE ocr_jobs.scan_id = excluded.scan_id
+           AND ocr_jobs.gtin = excluded.gtin
+           AND ocr_jobs.image_sha256 = excluded.image_sha256
+           AND ocr_jobs.status <> 'completed'
+           AND (ocr_jobs.lock_expires_at IS NULL OR ocr_jobs.lock_expires_at <= excluded.updated_at)
+         RETURNING *`
+      )
+      .bind(
+        params.requestId,
+        params.scanId,
+        params.gtin,
+        params.imageSha256,
+        params.lockExpiresAt,
+        params.nowIso,
+        params.nowIso
+      )
+      .first<OcrJobRow>();
+
+    if (acquired) return { action: 'acquired', row: acquired };
+    const existing = await this.getOcrJob(params.requestId);
+    if (!existing) throw new Error('OCR-Auftrag fehlt.');
+    return { action: 'existing', row: existing };
+  }
+
+  async finishOcrJob(params: {
+    requestId: string;
+    attempt: number;
+    status: OcrJobRow['status'];
+    result: OcrJobResponse | null;
+    errorCode: string | null;
+    retryAfterSeconds: number | null;
+    nowIso: string;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE ocr_jobs
+         SET status = ?,
+             result_json = ?,
+             error_code = ?,
+             retry_after_seconds = ?,
+             lock_expires_at = ?,
+             updated_at = ?
+         WHERE request_id = ? AND attempts = ? AND status = 'processing'`
+      )
+      .bind(
+        params.status,
+        params.result ? JSON.stringify(params.result) : null,
+        params.errorCode,
+        params.retryAfterSeconds,
+        params.retryAfterSeconds
+          ? new Date(Date.parse(params.nowIso) + params.retryAfterSeconds * 1000).toISOString()
+          : null,
+        params.nowIso,
+        params.requestId,
+        params.attempt
+      )
+      .run();
   }
 }

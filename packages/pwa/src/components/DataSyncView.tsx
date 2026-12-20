@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
-import type { SnapshotPayload } from '@impact-scan/shared';
+import type { AiUsageSummary, SnapshotPayload } from '@impact-scan/shared';
 
 interface DataSyncViewProps {
   snapshot: SnapshotPayload | null;
@@ -9,8 +9,14 @@ interface DataSyncViewProps {
   isSyncing: boolean;
   pendingCount: number;
   lastError: string | null;
+  aiUsage?: AiUsageSummary | null;
   onSyncNow: () => Promise<void>;
   onClearDevice: () => Promise<void>;
+}
+
+function formatMicroUsd(microUsd: number): string {
+  const usd = microUsd / 1_000_000;
+  return `$${usd.toFixed(4)}`;
 }
 
 export function DataSyncView({
@@ -20,6 +26,7 @@ export function DataSyncView({
   isSyncing,
   pendingCount,
   lastError,
+  aiUsage = null,
   onSyncNow,
   onClearDevice,
 }: DataSyncViewProps) {
@@ -83,6 +90,43 @@ export function DataSyncView({
           </p>
         )}
       </section>
+
+      {aiUsage && (
+        <section className="card" aria-label="Etiketten-OCR und Kontingent">
+          <h2 className="card-title">Etiketten-OCR & Tageskontingent</h2>
+          {!aiUsage.configured ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Vertex AI OCR ist auf dem Server nicht konfiguriert. Barcode-Scan und manuelle
+              Kennzeicheneingabe funktionieren vollständig ohne KI.
+            </p>
+          ) : (
+            <ul className="detail-list">
+              <li>
+                <strong>Modell / Region:</strong>{' '}
+                <span className="mono">
+                  {aiUsage.model} ({aiUsage.location})
+                </span>
+              </li>
+              {aiUsage.features
+                .filter((f) => f.feature === 'ocr')
+                .map((ocr) => (
+                  <li key={ocr.feature}>
+                    <strong>OCR heute ({aiUsage.today}):</strong> {ocr.reservedCount} /{' '}
+                    {ocr.dailyLimit} Versuche ({ocr.completedCount} erfolgreich, {ocr.failedCount}{' '}
+                    Fehler)
+                    <div className="muted" style={{ marginTop: '0.25rem' }}>
+                      Tokens: {ocr.promptTokens + ocr.outputTokens + ocr.thoughtsTokens} gesamt (davon{' '}
+                      {ocr.thoughtsTokens} Reasoning) · geschätzt {formatMicroUsd(ocr.estimatedCostMicroUsd)}
+                      {ocr.successfulAssignments > 0 && ocr.costPerAssignmentMicroUsd !== null
+                        ? ` · ${ocr.successfulAssignments} bestätigte Zuordnungen (${formatMicroUsd(ocr.costPerAssignmentMicroUsd)}/Zuordnung)`
+                        : ''}
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <section className="card" aria-label="Datenschutz und lokaler Speicher">
         <h2 className="card-title">Lokale Daten & Datenschutz</h2>

@@ -21,6 +21,7 @@ const TEST_SHORTCUTS: Array<{ gtin: string; label: string }> = [
   { gtin: '4335619081925', label: 'Milbona Milch' },
   { gtin: '2000000000060', label: 'A06 Kleiner Betrieb' },
   { gtin: '2000000000077', label: 'A07 2 Ovale' },
+  { gtin: '2000000000084', label: 'A08 Käse (016/018)' },
   { gtin: '2000000000107', label: 'A10 Bedenken' },
   { gtin: '2000000000114', label: 'A11 Konzern' },
   { gtin: '2000000000121', label: 'A12 Unauffällig' },
@@ -226,6 +227,19 @@ export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerVie
                 {latestScan.productName ?? `Produkt ${latestScan.gtin}`}
               </h2>
               <p style={{ margin: 0, fontSize: '0.9375rem' }}>{resultReason}</p>
+              {latestScan.ocr?.state === 'proposal_ready' && latestScan.ocr.analysis && (
+                <p className="ocr-inline-note" style={{ margin: '0.375rem 0 0 0' }}>
+                  {latestScan.ocr.analysis.summaryMessage}
+                </p>
+              )}
+              {latestScan.ocr &&
+                (latestScan.ocr.state === 'uploading' ||
+                  latestScan.ocr.state === 'pending_upload' ||
+                  latestScan.ocr.state === 'retry_scheduled') && (
+                  <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
+                    {latestScan.ocr.message ?? 'Etikettenfoto wird im Hintergrund ausgewertet.'}
+                  </p>
+                )}
             </div>
             <button
               type="button"
@@ -236,7 +250,13 @@ export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerVie
                 onOpenDetail(latestScan);
               }}
             >
-              <span>{latestScan.evaluation?.needsOvalHint ? 'Oval / Details' : 'Details'}</span>
+              <span>
+                {latestScan.ocr?.state === 'proposal_ready'
+                  ? 'Vorschlag prüfen'
+                  : latestScan.evaluation?.needsOvalHint
+                    ? 'Oval scannen'
+                    : 'Details'}
+              </span>
               <ChevronRight size={16} aria-hidden="true" />
             </button>
           </div>

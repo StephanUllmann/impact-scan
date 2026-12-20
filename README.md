@@ -2,13 +2,13 @@
 
 Private, offline-fähige PWA für den Supermarkt. Ein Scan zeigt eine kurze Einschätzung mit Begründung oder merkt das Produkt für später vor. Die Grundlage bilden überprüfbare Angaben zu Produkten, Betrieben, Eigentumsverhältnissen und konkreten Ereignissen.
 
-**Stand 20.12.2026** · Phase 0 abgeschlossen · Phase 1 implementiert (bereit für Zieltelefon-Prüfung, ohne Vertex AI).
+**Stand 20.12.2026** · Phase 0 abgeschlossen · Phase 1 & Phase 2 implementiert (Etikettenfoto-Zuschnitt, optionale Vertex-AI-OCR mit Tageskontingent & Korrekturfluss; physischer Gerätetest auf Zieltelefon steht noch aus).
 
 ## Struktur
 
-- `packages/shared` – GTIN-Prüfung, EU-Identitätskennzeichen-Parser, Zod-Verträge, SHA-256-Snapshot-Prüfung und deterministische Regel-Engine (identisch für Worker und PWA)
-- `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Cloudflare Access JWT-Prüfung + Open-Food-Facts-API-v3-Client)
-- `packages/pwa` – Installierbare Offline-PWA (React + Vite + Service Worker + IndexedDB + lokaler Barcode-Scanner mit nativem `BarcodeDetector` und lokal gebündeltem `zxing-wasm`)
+- `packages/shared` – GTIN-Prüfung, EU-Identitätskennzeichen-Parser (alte/neue Formate & `EG`/`EU`), deterministische OCR-Kandidaten- & Verwechslungsprüfung, Zod-Verträge, SHA-256-Snapshot-Prüfung und Regel-Engine (identisch für Worker und PWA)
+- `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Cloudflare Access JWT-Prüfung + Open-Food-Facts-API-v3-Client + optionaler Vertex-AI-OCR-Client mit OAuth-Token-Cache, atomaren Tageskontingenten und Token-/Kostenmessung)
+- `packages/pwa` – Installierbare Offline-PWA (React + Vite + Service Worker + IndexedDB + lokaler Barcode-Scanner + optionaler Etikettenfoto-Zuschnitt mit sofortiger Bildlöschung und nicht blockierender Vorschlagskorrektur)
 
 ## Wie oft wird recherchiert?
 

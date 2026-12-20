@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_RULE_PROFILE,
+  type AiUsageSummary,
   type EvaluationStatus,
   type PersonalDecision,
   type RuleProfile,
@@ -22,12 +23,16 @@ import { ScannerView } from './components/ScannerView.js';
 import { syncDecisions } from './services/decisionSync.js';
 import { AccessExpiredError, ImpactScanApiClient } from './services/api.js';
 import {
+  confirmPackMarkForScan,
+  dismissOcrProposalForScan,
   performScan,
   reevaluateHistoryLocally,
   runFullSync,
+  submitLabelPhotoForScan,
 } from './services/syncManager.js';
 import {
   clearAllLocalData,
+  hasPendingWork,
   deleteLocalDecision,
   getActiveSnapshot,
   getLastSyncAt,
@@ -57,6 +62,7 @@ export function App() {
   const [history, setHistory] = useState<LocalScanEntry[]>([]);
   const [decisions, setDecisions] = useState<PersonalDecision[]>([]);
   const [ruleProfile, setRuleProfile] = useState<RuleProfile>(DEFAULT_RULE_PROFILE);
+  const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
 
@@ -83,6 +89,9 @@ export function App() {
         const report = await runFullSync({ apiClient, forceRetry });
         setAuthRequired(report.authRequired);
         setBannerError(report.errorMessage);
+        if (!report.authRequired) {
+          apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+        }
         await refreshLocalState();
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : 'Abgleich fehlgeschlagen.');
@@ -146,11 +155,67 @@ export function App() {
     [apiClient, isOnline, refreshLocalState]
   );
 
-  const handleSubmitMark = useCallback(
-    async (gtin: string, rawMark: string) => {
-      await handleScanGtin(gtin, rawMark);
+  const handleConfirmPackMark = useCallback(
+    async (
+      scanId: string,
+      rawMark: string,
+      readMethod: 'ocr' | 'manual_mark',
+      ocrRequestId: string | null
+    ) => {
+      try {
+        setBannerError(null);
+        const res = await confirmPackMarkForScan({
+          scanId,
+          rawMark,
+          readMethod,
+          ocrRequestId,
+          apiClient,
+          isOnline,
+        });
+        setAuthRequired(res.authRequired);
+        if (isOnline && !res.authRequired) {
+          apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+        }
+        await refreshLocalState();
+      } catch (err) {
+        setBannerError(
+          err instanceof Error ? err.message : 'Kennzeichen konnte nicht gespeichert werden.'
+        );
+        throw err;
+      }
     },
-    [handleScanGtin]
+    [apiClient, isOnline, refreshLocalState]
+  );
+
+  const handleUploadLabelPhoto = useCallback(
+    async (scanId: string, imageBlob: Blob) => {
+      try {
+        setBannerError(null);
+        const res = await submitLabelPhotoForScan({
+          scanId,
+          imageBlob,
+          apiClient,
+          isOnline,
+        });
+        setAuthRequired(res.authRequired);
+        if (isOnline && !res.authRequired) {
+          apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+        }
+        await refreshLocalState();
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.');
+        throw err;
+      }
+    },
+    [apiClient, isOnline, refreshLocalState]
+  );
+
+  const handleDismissOcr = useCallback(
+    async (scanId: string) => {
+      await dismissOcrProposalForScan({ scanId });
+      await refreshLocalState();
+    },
+    [refreshLocalState]
   );
 
   const refreshDecisions = useCallback(async () => {
@@ -235,13 +300,7 @@ export function App() {
     await refreshLocalState();
   }, [refreshLocalState]);
 
-  const pendingCount = history.filter(
-    (h) =>
-      h.syncState === 'pending_upload' ||
-      h.syncState === 'retry_scheduled' ||
-      h.syncState === 'auth_required' ||
-      h.syncState === 'syncing'
-  ).length;
+  const pendingCount = history.filter(hasPendingWork).length;
 
   const latestScan =
     (latestScanId ? history.find((h) => h.id === latestScanId) : null) ?? history[0] ?? null;
@@ -337,6 +396,7 @@ export function App() {
             isSyncing={isSyncing}
             pendingCount={pendingCount}
             lastError={bannerError}
+            aiUsage={aiUsage}
             onSyncNow={() => triggerSync(true)}
             onClearDevice={handleClearDevice}
           />
@@ -348,12 +408,9 @@ export function App() {
           entry={detailEntry}
           existingOverride={detailOverride}
           onClose={() => setDetailEntryId(null)}
-          onSubmitMark={async (gtin, rawMark) => {
-            await handleSubmitMark(gtin, rawMark);
-            // Point detail sheet at newest entry for this gtin
-            const latest = (await listScanHistory()).find((h) => h.gtin === gtin);
-            if (latest) setDetailEntryId(latest.id);
-          }}
+          onConfirmPackMark={handleConfirmPackMark}
+          onUploadLabelPhoto={handleUploadLabelPhoto}
+          onDismissOcr={handleDismissOcr}
           onSaveOverride={handleSaveOverride}
           onRemoveOverride={handleRemoveDecision}
         />

@@ -64,6 +64,20 @@ Der Import setzt die Migrationen und einen leeren Katalog voraus. Er behält das
 3. Öffne bei Bedarf im selben angemeldeten Browser `/api/health` und `/api/snapshot/meta` auf der Worker-URL. Die erste Antwort sollte `"ok": true` enthalten, die zweite die Snapshot-Version und `counts.products`. Bei `invalid_audience` prüfe den AUD-Tag, korrigiere die lokale Konfiguration und führe `pnpm run deploy` erneut aus.
 4. Installiere die PWA bei Bedarf auf dem Startbildschirm. Der Offline-Datenbestand bleibt lokal auch nach Ablauf der Access-Sitzung verfügbar. Verwende daher ein vertrauenswürdiges Gerät.
 
+## 5. Optional: Vertex AI für Etiketten-OCR (Phase 2) einrichten
+
+Die App bleibt ohne Vertex AI vollständig nutzbar (Barcode-Scan, Offline-Bestand und manuelle Eingabe von Identitätskennzeichen). Wenn du zusätzlich zugeschnittene Etikettenfotos automatisch auslesen möchtest:
+
+1. Verwende ein separates Google-Cloud-Projekt mit aktivierter **Vertex AI API** und richte im Google-Cloud-Billing einen **Budget- & Billing-Alarm** ein. Prüfe die aktuellen Token-Preise des gewählten Modells gegen die [Vertex AI Model Garden Preisliste](https://cloud.google.com/model-garden/pricing).
+2. Lege ein dediziertes Service-Konto mit minimaler Rolle (`roles/aiplatform.user`) an und lade den JSON-Schlüssel herunter.
+3. Hinterlege den JSON-Schlüssel ausschließlich als Worker-Secret (niemals im Repository oder in `production.local.json`):
+
+```bash
+pnpm --filter @impact-scan/worker exec wrangler secret put VERTEX_SERVICE_ACCOUNT_JSON
+```
+
+4. `VERTEX_LOCATION`, `VERTEX_OCR_MODEL` und die atomaren Tageskontingente (`AI_OCR_DAILY_LIMIT`, `AI_DOC_DAILY_LIMIT`) stehen konfigurierbar in `packages/worker/wrangler.json`. Im Tab **Daten** der PWA siehst du täglich Verbrauch, Tokens einschließlich Reasoning und geschätzte Kosten je bestätigter Zuordnung.
+
 ## Spätere Releases
 
 ```bash

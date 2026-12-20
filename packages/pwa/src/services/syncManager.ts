@@ -1,30 +1,19 @@
+import { catalogState, type ReadMethod } from '@impact-scan/shared';
 import {
-  DEFAULT_RULE_PROFILE,
-  evaluateProduct,
-  personalStatus,
-  type EvaluationResult,
-  catalogState,
-  parseHealthMark,
-  type CurrentPackContext,
-  collectEvidence,
-  type PersonalDecision,
-  type ReadMethod,
-  type RuleProfile,
-  type SnapshotPayload,
-} from '@impact-scan/shared';
-import {
-  createOrReusePendingScan,
-  getActiveSnapshot,
-  getRuleProfile,
-  installVerifiedSnapshot,
-  listLocalDecisions,
-  listScanHistory,
-  getScanEntry,
-  saveScanEntry,
-  type LocalScanEntry,
+  createOrReusePendingScan, getActiveSnapshot, getRuleProfile, getScanEntry,
+  hasOpenOcr, hasOpenScan, hasPendingWork, listLocalDecisions, listScanHistory,
+  saveScanEntry, updateScanEntry, type LocalScanEntry,
 } from '../storage/db.js';
+import { generateScanId } from './scanId.js';
+import { uploadSingleOcrJob } from './ocrSync.js';
+import { syncPendingObservation } from './observationSync.js';
+import { localResult, provisionalEvaluation, reevaluateHistoryLocally, syncSnapshotFromServer } from './snapshotSync.js';
 import { syncDecisions } from './decisionSync.js';
 import { AccessExpiredError, ApiError, ImpactScanApiClient } from './api.js';
+
+export { submitLabelPhotoForScan, dismissOcrProposalForScan } from './ocrSync.js';
+export { confirmPackMarkForScan } from './observationSync.js';
+export { reevaluateHistoryLocally, syncSnapshotFromServer } from './snapshotSync.js';
 
 export interface SyncReport {
   snapshotUpdated: boolean;
@@ -33,35 +22,6 @@ export interface SyncReport {
   pendingCount: number;
   authRequired: boolean;
   errorMessage: string | null;
-}
-
-function generateScanId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `scan-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-}
-
-function buildCurrentPackFromMark(rawMark: string | null): CurrentPackContext | null {
-  if (!rawMark || !rawMark.trim()) return null;
-  const parsed = parseHealthMark(rawMark);
-  if (!parsed.ok) return null;
-  return {
-    rawMark: parsed.mark.raw,
-    normalizedMark: parsed.mark.normalized,
-  };
-}
-
-function localResult(
-  snapshot: SnapshotPayload, gtin: string, rawMark: string | null, evaluationDate: string,
-  ruleProfile: RuleProfile, personalDecisions: PersonalDecision[]
-) {
-  const evaluation = evaluateProduct({
-    gtin, data: snapshot.data, ruleProfile, personalDecisions, evaluationDate,
-    currentPack: buildCurrentPackFromMark(rawMark),
-  });
-  const evidence = collectEvidence(snapshot.data.evidence, evaluation.evidenceIds);
-  return { evaluation, evidence };
 }
 
 export async function performScan(params: {
@@ -145,35 +105,11 @@ async function submitOrRecover(entry: LocalScanEntry, apiClient: ImpactScanApiCl
       if (!(err instanceof ApiError && err.status === 404)) throw err;
     }
   }
+  const original = entry.originalScan ?? entry;
   return apiClient.submitScan({
     id: entry.id, gtin: entry.gtin, scannedAt: entry.scannedAt,
-    rawMark: entry.rawMark, readMethod: entry.readMethod,
+    rawMark: original.rawMark, readMethod: original.readMethod,
   });
-}
-
-// Before the first snapshot, a server answer can use a different profile. Do not
-// present that verdict as a local evaluation while waiting for the source data.
-function provisionalEvaluation(
-  evaluation: EvaluationResult | null, profile: RuleProfile, decisions: PersonalDecision[]
-): EvaluationResult | null {
-  if (!evaluation) return null;
-  const { gtin, checkedScope, automaticStatus } = evaluation;
-  const compatible = evaluation.ruleVersion === profile.ruleVersion &&
-    profile.violationLookbackMonths === DEFAULT_RULE_PROFILE.violationLookbackMonths &&
-    checkedScope.length === profile.activeCriteria.length &&
-    profile.activeCriteria.every(c => checkedScope.includes(c)) &&
-    automaticStatus !== 'avoid' && !profile.excludedActorIds.length && !profile.donationExclusions.length &&
-    !decisions.some(d => d.decisionKind === 'exclusion_actor' || d.decisionKind === 'exclusion_donation');
-  if (compatible) return { ...evaluation, ...personalStatus(gtin, automaticStatus, decisions) };
-  const reason = 'Lokale Regeln werden nach dem nächsten Datenabgleich ausgewertet.';
-  return {
-    ...evaluation,
-    automaticStatus: 'unknown',
-    ...personalStatus(gtin, 'unknown', decisions),
-    primaryReason: reason,
-    checkedScope: [], hits: [], gaps: Array.from(new Set([reason, ...evaluation.gaps])),
-    staleLastCheckedAt: null, stalePriorStatus: null,
-  };
 }
 
 async function uploadSingleScan(
@@ -183,6 +119,24 @@ async function uploadSingleScan(
 ): Promise<{ entry: LocalScanEntry; authRequired: boolean; needSnapshotRefresh: boolean }> {
   const nowDate = now();
   const nowIso = nowDate.toISOString();
+
+  // Merge only catalog fields. OCR and manual edits can finish during the request.
+  const saveCatalogResult = async (result: LocalScanEntry) => {
+    const saved = await updateScanEntry(entry.id, current => {
+      if (!hasOpenScan(current) || current.attempts !== entry.attempts) return current;
+      return {
+        ...current,
+        syncState: result.syncState, catalogLookupStatus: result.catalogLookupStatus,
+        productName: result.productName, attempts: result.attempts,
+        nextRetryAt: result.nextRetryAt, lastError: result.lastError,
+        updatedAt: result.updatedAt,
+        originalScan: result.syncState === 'synced' ? undefined : current.originalScan,
+        ...(current.rawMark === entry.rawMark && result.syncState === 'synced'
+          ? { evaluation: result.evaluation, evidence: result.evidence } : {}),
+      };
+    });
+    return saved ?? entry;
+  };
 
   try {
     const serverRes = await submitOrRecover(entry, apiClient);
@@ -208,9 +162,9 @@ async function uploadSingleScan(
         lastError: null,
         updatedAt: nowIso,
       };
-      await saveScanEntry(updated);
+      const saved = await saveCatalogResult(updated);
       return {
-        entry: updated,
+        entry: saved,
         authRequired: false,
         needSnapshotRefresh: !known || serverRes.catalogLookupStatus !== 'local_hit' || entry.rawMark !== null,
       };
@@ -228,8 +182,8 @@ async function uploadSingleScan(
       lastError: serverRes.errorCode ?? 'off_deferred',
       updatedAt: nowIso,
     };
-    await saveScanEntry(updated);
-    return { entry: updated, authRequired: false, needSnapshotRefresh: false };
+    const saved = await saveCatalogResult(updated);
+    return { entry: saved, authRequired: false, needSnapshotRefresh: false };
   } catch (err) {
     if (err instanceof AccessExpiredError) {
       // Preserve scan locally and flag auth required (A03)
@@ -239,8 +193,8 @@ async function uploadSingleScan(
         lastError: err.message,
         updatedAt: nowIso,
       };
-      await saveScanEntry(updated);
-      return { entry: updated, authRequired: true, needSnapshotRefresh: false };
+      const saved = await saveCatalogResult(updated);
+      return { entry: saved, authRequired: true, needSnapshotRefresh: false };
     }
 
     // Network interruption or transient error: exponential backoff up to 15 min
@@ -255,30 +209,9 @@ async function uploadSingleScan(
       lastError: err instanceof Error ? err.message : 'Verbindung unterbrochen',
       updatedAt: nowIso,
     };
-    await saveScanEntry(updated);
-    return { entry: updated, authRequired: false, needSnapshotRefresh: false };
+    const saved = await saveCatalogResult(updated);
+    return { entry: saved, authRequired: false, needSnapshotRefresh: false };
   }
-}
-
-export async function syncSnapshotFromServer(
-  apiClient: ImpactScanApiClient,
-  now: () => Date = () => new Date()
-): Promise<{ updated: boolean; version: string | null }> {
-  const current = await getActiveSnapshot();
-  const remoteMeta = await apiClient.getSnapshotMeta();
-
-  if (
-    current &&
-    current.meta.version === remoteMeta.version &&
-    current.meta.sha256 === remoteMeta.sha256
-  ) {
-    return { updated: false, version: current.meta.version };
-  }
-
-  const fullPayload = await apiClient.getSnapshot();
-  const installed = await installVerifiedSnapshot(fullPayload, now().toISOString());
-
-  return { updated: true, version: installed.meta.version };
 }
 
 /**
@@ -325,14 +258,7 @@ export async function runFullSync(params: {
     const history = await listScanHistory();
 
     const uploadable = history.filter((item) => {
-      if (
-        item.syncState !== 'pending_upload' &&
-        item.syncState !== 'retry_scheduled' &&
-        item.syncState !== 'auth_required' &&
-        item.syncState !== 'syncing'
-      ) {
-        return false;
-      }
+      if (!hasOpenScan(item)) return false;
       if (params.forceRetry) return true;
       if (!item.nextRetryAt) return true;
       return Date.parse(item.nextRetryAt) <= nowMs;
@@ -361,19 +287,64 @@ export async function runFullSync(params: {
         // Keep previously installed valid snapshot
       }
     }
+
+    // Resume pending / retryable / auth-blocked OCR label photos
+    if (!authRequired) {
+      const currentHistory = await listScanHistory();
+      const ocrJobs = currentHistory.filter((item) => {
+        const ocr = item.ocr;
+        if (!ocr || !hasOpenOcr(item)) return false;
+        if (params.forceRetry) return true;
+        if (!ocr.nextRetryAt) return true;
+        return Date.parse(ocr.nextRetryAt) <= nowMs;
+      });
+
+      for (const item of ocrJobs) {
+        const res = await uploadSingleOcrJob(item, params.apiClient, now, 'background');
+        if (res.authRequired) {
+          authRequired = true;
+          errorMessage = res.entry.ocr?.message ?? errorMessage;
+          break;
+        }
+        if (res.entry.ocr?.state === 'proposal_ready') {
+          flushedCount++;
+        }
+      }
+    }
+
+    // Flush any offline-confirmed pack observations (PATCH /api/scans/:id/observation)
+    if (!authRequired) {
+      const currentHistory = await listScanHistory();
+      const obsPending = currentHistory.filter((item) => Boolean(item.pendingObservationAction));
+      let obsUpdated = false;
+      for (const item of obsPending) {
+        const res = await syncPendingObservation(item, params.apiClient, now);
+        if (res.authRequired) {
+          authRequired = true;
+          break;
+        }
+        if (res.synced) {
+          flushedCount++;
+          obsUpdated = true;
+        }
+      }
+      if (obsUpdated && !authRequired) {
+        try {
+          const snapRes = await syncSnapshotFromServer(params.apiClient, now);
+          snapshotUpdated = snapshotUpdated || snapRes.updated;
+          snapshotVersion = snapRes.version;
+        } catch {
+          // Keep previously installed valid snapshot
+        }
+      }
+    }
   }
 
   // Re-evaluate local history items against the latest snapshot & personal rules so UI stays consistent
   await reevaluateHistoryLocally(now);
 
   const latestHistory = await listScanHistory();
-  const pendingCount = latestHistory.filter(
-    (h) =>
-      h.syncState === 'pending_upload' ||
-      h.syncState === 'retry_scheduled' ||
-      h.syncState === 'auth_required' ||
-      h.syncState === 'syncing'
-  ).length;
+  const pendingCount = latestHistory.filter(hasPendingWork).length;
 
   return {
     snapshotUpdated,
@@ -383,42 +354,4 @@ export async function runFullSync(params: {
     authRequired,
     errorMessage,
   };
-}
-
-/**
- * Re-evaluates all completed/local history entries locally against the active snapshot,
- * active rule profile, and personal decisions (A11, A12, A17).
- */
-export async function reevaluateHistoryLocally(
-  now: () => Date = () => new Date()
-): Promise<void> {
-  const [snapshot, ruleProfile, decisions, history] = await Promise.all([
-    getActiveSnapshot(),
-    getRuleProfile(),
-    listLocalDecisions(),
-    listScanHistory(),
-  ]);
-
-  const evalDate = now().toISOString();
-
-  for (const item of history) {
-    if (
-      item.syncState !== 'local_resolved' &&
-      item.syncState !== 'synced'
-    ) {
-      continue;
-    }
-    if (!snapshot) {
-      const evaluation = provisionalEvaluation(item.evaluation, ruleProfile, decisions);
-      await saveScanEntry({ ...item, evaluation });
-      continue;
-    }
-    const product = snapshot.data.products.find(p => p.gtin === item.gtin);
-    const result = localResult(snapshot, item.gtin, item.rawMark, evalDate, ruleProfile, decisions);
-    await saveScanEntry({
-      ...item,
-      productName: product?.name ?? item.productName,
-      ...result,
-    });
-  }
 }
