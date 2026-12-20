@@ -8,6 +8,10 @@ build/
 .dev.vars
 .env
 .env.*
+*.pem
+*.key
+*.p12
+*credentials*.json
 
 # Local data dumps / caches
 *.sqlite

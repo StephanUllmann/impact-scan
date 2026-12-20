@@ -1,0 +1,19 @@
+{
+  "name": "impact-scan",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev:worker": "pnpm --filter @impact-scan/worker dev",
+    "dev:pwa": "pnpm --filter @impact-scan/pwa dev",
+    "build": "pnpm --filter @impact-scan/shared build && pnpm --filter @impact-scan/pwa build && pnpm --filter @impact-scan/worker build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:migrate:local": "pnpm --filter @impact-scan/worker db:migrate:local",
+    "db:seed:local": "pnpm --filter @impact-scan/worker db:seed:local"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}
