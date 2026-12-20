@@ -401,6 +401,12 @@ textarea {
   border-color: var(--border-strong);
 }
 
+.chip--active {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  border-color: var(--text-primary);
+}
+
 /* Lists */
 .stack {
   display: flex;

@@ -1,3 +1,4 @@
+import type { VertexDocumentExtractor } from './ai/vertexDocumentExtractor.js';
 import type { VertexOcrClient } from './ai/vertexClient.js';
 
 export interface Env {
@@ -23,10 +24,19 @@ export interface Env {
   AI_OCR_MAX_OUTPUT_TOKENS?: string;
   AI_OCR_INPUT_PRICE_PER_1M_MICROUSD?: string;
   AI_OCR_OUTPUT_PRICE_PER_1M_MICROUSD?: string;
+  // Optional Phase 3 verified research source configuration (all sources work gracefully without keys)
+  DIP_API_KEY?: string;
+  DIP_API_BASE_URL?: string;
+  LOBBYREGISTER_API_KEY?: string;
+  LOBBYREGISTER_BASE_URL?: string;
+  WIKIDATA_API_BASE_URL?: string;
+  DEWIKI_API_BASE_URL?: string;
+  GLEIF_API_BASE_URL?: string;
 }
 
 export interface WorkerDeps {
   fetchFn?: typeof fetch;
   now?: () => Date;
   vertexOcrClient?: VertexOcrClient;
+  vertexDocExtractor?: VertexDocumentExtractor;
 }

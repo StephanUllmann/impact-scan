@@ -16,3 +16,8 @@ OFF_USER_AGENT="impact-scan/0.1 (local dev; private)"
 # AI_OCR_UI_TIMEOUT_MS=10000
 # AI_OCR_BG_TIMEOUT_MS=25000
 # AI_OCR_MAX_OUTPUT_TOKENS=1024
+
+# Optional (Phase 3): API-Schlüssel für Bundestag DIP und Lobbyregister v2
+# Ohne Schlüssel bleiben alle übrigen Quellen (Wikidata, Wikipedia, GLEIF, manuelle Importe) nutzbar.
+# DIP_API_KEY=
+# LOBBYREGISTER_API_KEY=

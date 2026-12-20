@@ -10,10 +10,13 @@ import {
 import {
   DEFAULT_RULE_PROFILE,
   type AiUsageSummary,
+  type DonationExclusionRule,
   type EvaluationStatus,
+  type PendingReviewItem,
   type PersonalDecision,
   type RuleProfile,
   type SnapshotPayload,
+  type StatementReviewRequest,
 } from '@impact-scan/shared';
 import { DataSyncView } from './components/DataSyncView.js';
 import { DetailSheet } from './components/DetailSheet.js';
@@ -62,7 +65,9 @@ export function App() {
   const [history, setHistory] = useState<LocalScanEntry[]>([]);
   const [decisions, setDecisions] = useState<PersonalDecision[]>([]);
   const [ruleProfile, setRuleProfile] = useState<RuleProfile>(DEFAULT_RULE_PROFILE);
+  const coverageOptions = useMemo(() => ({ ruleProfile, personalDecisions: decisions }), [ruleProfile, decisions]);
   const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
+  const [pendingReviews, setPendingReviews] = useState<PendingReviewItem[]>([]);
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
 
@@ -91,6 +96,7 @@ export function App() {
         setBannerError(report.errorMessage);
         if (!report.authRequired) {
           apiClient.getAiUsage().then(setAiUsage).catch(() => {});
+          apiClient.listPendingReviews().then(setPendingReviews).catch(() => {});
         }
         await refreshLocalState();
       } catch (err) {
@@ -274,6 +280,44 @@ export function App() {
     [refreshDecisions]
   );
 
+  const handleAddDonationExclusion = useCallback(
+    async (rule: Omit<DonationExclusionRule, 'id'>, note: string) => {
+      const nowIso = new Date().toISOString();
+      const id = `exclude-donation-${crypto.randomUUID().slice(0, 12)}`;
+      const decision: PersonalDecision = {
+        id,
+        targetType: 'rule',
+        targetId: id,
+        decisionKind: 'exclusion_donation',
+        overrideStatus: null,
+        donationRule: { ...rule, id },
+        note: note || null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await saveLocalDecision(decision);
+      await refreshDecisions();
+    },
+    [refreshDecisions]
+  );
+
+  const handleReviewStatement = useCallback(
+    async (req: StatementReviewRequest) => {
+      try {
+        setBannerError(null);
+        await apiClient.reviewStatement(req);
+        await triggerSync(false);
+      } catch (err) {
+        if (err instanceof AccessExpiredError) {
+          setAuthRequired(true);
+        } else {
+          setBannerError(err instanceof Error ? err.message : 'Prüfungsaktion fehlgeschlagen.');
+        }
+      }
+    },
+    [apiClient, triggerSync]
+  );
+
   const handleRemoveDecision = useCallback(
     async (decisionId: string) => {
       await deleteLocalDecision(decisionId);
@@ -384,12 +428,14 @@ export function App() {
             decisions={decisions}
             onChangeRuleProfile={handleChangeRuleProfile}
             onAddActorExclusion={handleAddActorExclusion}
+            onAddDonationExclusion={handleAddDonationExclusion}
             onRemoveDecision={handleRemoveDecision}
           />
         )}
 
         {tab === 'data' && (
           <DataSyncView
+            coverageOptions={coverageOptions}
             snapshot={snapshot}
             lastSyncAt={lastSyncAt}
             isOnline={isOnline}
@@ -397,7 +443,9 @@ export function App() {
             pendingCount={pendingCount}
             lastError={bannerError}
             aiUsage={aiUsage}
+            pendingReviews={pendingReviews}
             onSyncNow={() => triggerSync(true)}
+            onReviewStatement={handleReviewStatement}
             onClearDevice={handleClearDevice}
           />
         )}
@@ -405,7 +453,9 @@ export function App() {
 
       {detailEntry && (
         <DetailSheet
+          coverageOptions={coverageOptions}
           entry={detailEntry}
+          snapshotData={snapshot?.data ?? null}
           existingOverride={detailOverride}
           onClose={() => setDetailEntryId(null)}
           onConfirmPackMark={handleConfirmPackMark}

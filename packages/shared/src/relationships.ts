@@ -139,7 +139,7 @@ export function resolveControlPaths({
         continue;
       }
 
-      if (rel.evidenceStatus === 'candidate' || evInfo.supports.length === 0) {
+      if (rel.evidenceStatus === 'candidate' || !evInfo.hasPrimarySupport) {
         involvedActors.push({
           actorId: targetActor.id,
           actorName: targetActor.name,

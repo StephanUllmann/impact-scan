@@ -1,18 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Check, Edit3, ExternalLink, Trash2, X } from 'lucide-react';
 import {
+  computeProductCategoryCoverage,
   formatOcrIssueDe,
   formatRoleDe,
   parseHealthMark,
+  type CategoryCoverageStatus,
+  type CoverageOptions,
   type EvaluationStatus,
   type PersonalDecision,
+  type SnapshotData,
 } from '@impact-scan/shared';
 import type { LocalScanEntry } from '../storage/db.js';
 import { LabelPhotoCapture } from './LabelPhotoCapture.js';
 import { getEvaluationDisplay, StatusBadge } from './StatusBadge.js';
 
 interface DetailSheetProps {
+  coverageOptions?: CoverageOptions;
   entry: LocalScanEntry;
+  snapshotData?: SnapshotData | null;
   existingOverride: PersonalDecision | null;
   onClose: () => void;
   onConfirmPackMark: (
@@ -34,8 +40,23 @@ const OVERRIDE_OPTIONS: Array<{ value: EvaluationStatus; label: string }> = [
   { value: 'clear', label: 'Unauffällig' },
 ];
 
+function formatCoverageStatusDe(status: CategoryCoverageStatus): string {
+  switch (status) {
+    case 'covered':
+      return 'Abgedeckt';
+    case 'partial':
+      return 'Teilweise';
+    case 'expired':
+      return 'Abgelaufen';
+    case 'uncovered':
+      return 'Offen';
+  }
+}
+
 export function DetailSheet({
+  coverageOptions,
   entry,
+  snapshotData = null,
   existingOverride,
   onClose,
   onConfirmPackMark,
@@ -44,6 +65,9 @@ export function DetailSheet({
   onSaveOverride,
   onRemoveOverride,
 }: DetailSheetProps) {
+  const categoryCoverage = useMemo(() => snapshotData && entry.evaluation
+    ? computeProductCategoryCoverage(entry.evaluation, snapshotData, entry.evaluation.evaluatedAt, coverageOptions)
+    : [], [entry.evaluation, snapshotData, coverageOptions]);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const markInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -460,6 +484,38 @@ export function DetailSheet({
               {ev.checkedScope.length > 0 ? ev.checkedScope.join(', ') : 'keine aktiviert'}
               {ev.earliestExpiry ? ` · nächste Prüfung bis ${ev.earliestExpiry.slice(0, 10)}` : ''}
             </p>
+            {snapshotData && (
+              <div style={{ marginBottom: '0.75rem' }} aria-label="Quellenabdeckung je Kategorie">
+                <h4 className="section-heading" style={{ fontSize: '0.8125rem' }}>
+                  Quellenabdeckung je Kategorie
+                </h4>
+                <ul className="detail-list">
+                  {categoryCoverage.map((cat) => (
+                    <li key={cat.category}>
+                      <div className="row-between">
+                        <strong>{cat.label}</strong>
+                        <span className={`pill ${cat.status === 'covered' ? 'pill--online' : 'pill--offline'}`}>
+                          {formatCoverageStatusDe(cat.status)}
+                        </span>
+                      </div>
+                      <div className="muted" style={{ fontSize: '0.8125rem' }}>
+                        {cat.totalActors > 0
+                          ? `${cat.checkedActors}/${cat.totalActors} Akteure geprüft`
+                          : 'Noch kein bestätigter Akteur zugeordnet'}
+                        {cat.latestCheckedAt ? ` · Stand ${cat.latestCheckedAt.slice(0, 10)}` : ''}
+                        {cat.infoCount > 0 ? ` · ${cat.infoCount} Hinweis(e)` : ''}
+                        {cat.findingsCount > 0 ? ` · ${cat.findingsCount} Befund(e)` : ''}
+                      </div>
+                      {cat.sourceVersions.length > 0 && (
+                        <div className="muted" style={{ fontSize: '0.75rem' }}>
+                          Quellenstand: {cat.sourceVersions.join(', ')}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {ev.gaps.length > 0 ? (
               <ul className="detail-list">
                 {ev.gaps.map((gap, idx) => (

@@ -1,6 +1,16 @@
 import type { EvidenceRecord, SnapshotData, StatementType } from './schemas.js';
 import { parseIsoMs } from './validity.js';
 
+// Register filings and other manually verified documents may support a link.
+// Catalogs and Wikimedia references remain hints even when submitted manually.
+export function isPrimaryLinkEvidence(source: {
+  sourceName: string; citationLocator: string; url?: string | null;
+}): boolean {
+  const hint = /\b(?:wikidata|wikipedia|open\s*food\s*facts)\b/i;
+  return Boolean(source.sourceName.trim() && source.citationLocator.trim()) &&
+    !hint.test(source.sourceName) && !hint.test(source.url ?? '') && !hint.test(source.citationLocator);
+}
+
 export function indexEvidence(data: SnapshotData, gtin: string, evalMs: number) {
   const activeEvidenceMap = new Map<string, EvidenceRecord>();
   const allEvidenceIdsReferenced = new Set<string>();
@@ -40,7 +50,11 @@ export function indexEvidence(data: SnapshotData, gtin: string, evalMs: number) 
     const supports = stmtSupport.get(key) ?? [];
     const disputes = stmtDispute.get(key) ?? [];
     const allRetracted = stmtHadAnyEvidenceRecord.has(key) && supports.length === 0 && disputes.length === 0;
-    return { supports, disputes, allRetracted };
+    const hasPrimarySupport = (type === 'product_actor_link' || type === 'actor_relationship') &&
+      supports.some(evidenceId =>
+        isPrimaryLinkEvidence(activeEvidenceMap.get(evidenceId)!)
+      );
+    return { supports, disputes, allRetracted, hasPrimarySupport };
   }
 
   // Products without an oval can still have an OFF catalog source.

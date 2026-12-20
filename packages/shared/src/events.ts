@@ -1,3 +1,4 @@
+import { matchesDonationRole } from './checks.js';
 import type {
   DonationExclusionRule, EvaluationHit, EventRecord, RuleProfile, SnapshotData,
 } from './schemas.js';
@@ -123,7 +124,7 @@ export function evaluateEvents({
           const amountMatch = ev.donation.amountCents >= rule.minAmountCents;
           const cutoffMs = shiftMonths(evalMs, -rule.lookbackMonths);
           const dateMatch = eventMs !== null && eventMs >= cutoffMs;
-          const roleMatch = !rule.roles || rule.roles.includes(node.directRole);
+          const roleMatch = matchesDonationRole(rule, node.effectiveRole);
 
           if (recipientMatch && amountMatch && dateMatch && roleMatch) {
             matchedExclusion = true;
