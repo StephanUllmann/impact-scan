@@ -12,6 +12,7 @@ import {
   type DonationExclusionRule,
   type EventRecord,
   type EvidenceRecord,
+  type ImportRun,
   type OcrJobResponse,
   type PackObservation,
   type ParsedHealthMark,
@@ -132,6 +133,7 @@ export class ImpactScanRepository {
       statementEvidenceRes,
       checkRecordsRes,
       checks,
+      importRunsRes,
     ] = await Promise.all([
       this.db
         .prepare('SELECT id, gtin, name, brand_text, source, source_updated_at FROM products ORDER BY id')
@@ -179,6 +181,9 @@ export class ImpactScanRepository {
       this.db.prepare(
         'SELECT gtin, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin'
       ).all<{ gtin: string; found: number; next_check_at: string }>(),
+      this.db.prepare(
+        'SELECT id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes FROM import_runs ORDER BY fetched_at DESC, id DESC LIMIT 50'
+      ).all<Record<string, unknown>>(),
     ]);
 
     const products: Product[] = (productsRes.results ?? []).map((r) => ({
@@ -300,6 +305,18 @@ export class ImpactScanRepository {
       recheckBy: (r.recheck_by as string | null) ?? null,
     }));
 
+    const importRuns: ImportRun[] = (importRunsRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      sourceName: String(r.source_name),
+      sourceVersion: (r.source_version as string | null) ?? null,
+      checkedPeriod: (r.checked_period as string | null) ?? null,
+      fetchedAt: String(r.fetched_at),
+      outcome: r.outcome as ImportRun['outcome'],
+      importVersion: String(r.import_version),
+      usageRestriction: (r.usage_restriction as string | null) ?? null,
+      notes: (r.notes as string | null) ?? null,
+    }));
+
     return {
       products,
       observations,
@@ -313,6 +330,7 @@ export class ImpactScanRepository {
       catalogChecks: checks.results.map(r => ({
         gtin: r.gtin, found: Boolean(r.found), nextCheckAt: r.next_check_at,
       })),
+      ...(importRuns.length > 0 ? { importRuns } : {}),
     };
   }
 

@@ -18,6 +18,7 @@ import { createAccessAuthMiddleware } from './auth/access.js';
 import { ImpactScanRepository } from './db/repository.js';
 import { registerObservationRoutes } from './routes/observations.js';
 import { registerOcrRoutes } from './routes/ocr.js';
+import { registerResearchRoutes } from './routes/research.js';
 import { OpenFoodFactsClient } from './services/openFoodFacts.js';
 import type { Env, WorkerDeps } from './types.js';
 
@@ -43,12 +44,18 @@ export function createApp(deps: WorkerDeps = {}) {
 
   app.get('/api/login', c => c.redirect('/'));
   app.use('/api/*', async (c, next) => {
-    const maxSize = /^\/api\/scans\/[^/]+\/ocr$/.test(c.req.path) ? 1200 * 1024 : 32 * 1024;
+    const path = c.req.path;
+    const maxSize = /^\/api\/scans\/[^/]+\/ocr$/.test(path)
+      ? 1200 * 1024
+      : path.startsWith('/api/imports/') || path === '/api/research/extract-document'
+        ? 256 * 1024
+        : 32 * 1024;
     return bodyLimit({ maxSize })(c, next);
   });
 
   registerOcrRoutes(app, deps);
   registerObservationRoutes(app, now);
+  registerResearchRoutes(app, deps);
 
   // Read-only fast lookup (zero cost-triggering writes!)
   app.get('/api/lookup', async (c) => {
