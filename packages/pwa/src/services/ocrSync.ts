@@ -51,12 +51,20 @@ export async function submitLabelPhotoForScan(params: {
     updatedAt: nowIso,
   };
 
-  const savedEntry = await updateScanEntry(params.scanId, current => ({
-    ...current, ocr: initialOcr, updatedAt: nowIso,
-  }), {
-    requestId, bytes,
-    mimeType: params.imageBlob.type || 'image/jpeg', createdAt: nowIso,
-  });
+  const savedEntry = await updateScanEntry(
+    params.scanId,
+    (current) => ({
+      ...current,
+      ocr: initialOcr,
+      updatedAt: nowIso,
+    }),
+    {
+      requestId,
+      bytes,
+      mimeType: params.imageBlob.type || 'image/jpeg',
+      createdAt: nowIso,
+    }
+  );
   if (!savedEntry) throw new Error('Scan-Eintrag nicht gefunden.');
 
   if (!params.isOnline) {
@@ -83,11 +91,12 @@ export async function uploadSingleOcrJob(
   type Outcome = Pick<LocalOcrState, 'state' | 'message' | 'errorCode'> &
     Partial<Pick<LocalOcrState, 'analysis' | 'nextRetryAt'>>;
   const finish = async (change: Outcome) => {
-    const saved = await updateScanEntry(entry.id, current => {
+    const saved = await updateScanEntry(entry.id, (current) => {
       if (!hasOpenOcr(current) || current.ocr?.requestId !== ocr.requestId) return current;
       if (current.ocr.attempts >= attempts && change.state !== 'proposal_ready') return current;
       return {
-        ...current, updatedAt,
+        ...current,
+        updatedAt,
         ocr: { ...current.ocr, attempts, nextRetryAt: null, updatedAt, ...change },
       };
     });
@@ -115,8 +124,10 @@ export async function uploadSingleOcrJob(
       const pendingImg = await getPendingOcrImage(ocr.requestId);
       if (!pendingImg) {
         return finish({
-          state: 'error', errorCode: 'local_image_missing',
-          message: 'Etikettenfoto nicht mehr lokal vorhanden. Nummer manuell eingeben oder neu aufnehmen.',
+          state: 'error',
+          errorCode: 'local_image_missing',
+          message:
+            'Etikettenfoto nicht mehr lokal vorhanden. Nummer manuell eingeben oder neu aufnehmen.',
         });
       }
 
@@ -131,24 +142,37 @@ export async function uploadSingleOcrJob(
 
     if (serverRes.status === 'completed') {
       return finish({
-        state: 'proposal_ready', analysis: serverRes.analysis, errorCode: null,
+        state: 'proposal_ready',
+        analysis: serverRes.analysis,
+        errorCode: null,
         message: serverRes.message ?? serverRes.analysis?.summaryMessage ?? null,
       });
     }
     return finish({
-      state: 'retry_scheduled', errorCode: serverRes.errorCode ?? 'ocr_deferred',
-      message: serverRes.message ?? 'Etiketten-OCR vorübergehend verschoben – wird automatisch erneut versucht.',
+      state: 'retry_scheduled',
+      errorCode: serverRes.errorCode ?? 'ocr_deferred',
+      message:
+        serverRes.message ??
+        'Etiketten-OCR vorübergehend verschoben – wird automatisch erneut versucht.',
       nextRetryAt: retryAt(serverRes.retryAfterSeconds ?? 60),
     });
   } catch (err) {
     if (err instanceof AccessExpiredError) {
-      return finish({ state: 'auth_required', errorCode: 'access_session_expired', message: err.message });
+      return finish({
+        state: 'auth_required',
+        errorCode: 'access_session_expired',
+        message: err.message,
+      });
     }
-    if (err instanceof ApiError && (err.status < 500 || err.code === 'ocr_not_configured' || err.status === 502)) {
+    if (
+      err instanceof ApiError &&
+      (err.status < 500 || err.code === 'ocr_not_configured' || err.status === 502)
+    ) {
       return finish({ state: 'error', errorCode: err.code, message: err.message });
     }
     return finish({
-      state: 'pending_upload', errorCode: 'network_error',
+      state: 'pending_upload',
+      errorCode: 'network_error',
       message: 'Verbindung unterbrochen – Etikettenfoto wird bei Netz erneut ausgewertet.',
       nextRetryAt: retryAt(Math.min(900, 15 * 2 ** Math.min(attempts - 1, 6))),
     });
@@ -160,8 +184,9 @@ export async function dismissOcrProposalForScan(params: {
   now?: () => Date;
 }): Promise<LocalScanEntry | null> {
   const updatedAt = (params.now?.() ?? new Date()).toISOString();
-  return updateScanEntry(params.scanId, current => ({
-    ...current, updatedAt,
+  return updateScanEntry(params.scanId, (current) => ({
+    ...current,
+    updatedAt,
     ocr: current.ocr ? { ...current.ocr, state: 'dismissed', nextRetryAt: null, updatedAt } : null,
   }));
 }

@@ -20,7 +20,9 @@ export function createTestD1(sqlFiles: string[] = []): D1Database {
       },
       async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
         const prepared = sqlite.prepare(query);
-        const row = prepared.get(...(boundValues as never[])) as Record<string, unknown> | undefined;
+        const row = prepared.get(...(boundValues as never[])) as
+          | Record<string, unknown>
+          | undefined;
         if (!row) return null;
         if (colName) return (row[colName] as T) ?? null;
         return row as T;

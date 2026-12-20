@@ -1,5 +1,8 @@
 import {
-  formatCriterionDe, type EvaluationResult, type EvaluationStatus, type Topic,
+  formatCriterionDe,
+  type EvaluationResult,
+  type EvaluationStatus,
+  type Topic,
 } from '@impact-scan/shared';
 import type { LocalScanEntry, ScanSyncState } from '../storage/db.js';
 
@@ -37,24 +40,40 @@ function answer(kind: AnswerKind, reasons: Reason[] = [], moreCount = 0): Answer
 export const pendingAnswer = () => answer('pending');
 
 export function hitCriterion(ruleId: string): string | undefined {
-  return ruleId.startsWith('topic:') ? ruleId : ruleId.startsWith('concern:') ? ruleId.slice(8) : undefined;
+  return ruleId.startsWith('topic:')
+    ? ruleId
+    : ruleId.startsWith('concern:')
+      ? ruleId.slice(8)
+      : undefined;
 }
 
 const STATUS_KIND: Record<EvaluationStatus, AnswerKind> = {
-  avoid: 'yes', concern: 'yes', clear: 'no', unknown: 'unclear', stale: 'unclear',
+  avoid: 'yes',
+  concern: 'yes',
+  clear: 'no',
+  unknown: 'unclear',
+  stale: 'unclear',
 };
 
 function automaticAnswer(ev: EvaluationResult, topics: Topic[]): Answer {
   if (ev.automaticStatus === 'avoid' || ev.automaticStatus === 'concern') {
     // One reason per topic first, so two topics are never hidden behind one; backfill up to two.
-    const byRule = new Map(ev.hits.map(h => [h.ruleId, h] as const).reverse());
-    const distinct = ev.hits.filter(h => byRule.get(h.ruleId) === h);
-    const ordered = [...distinct, ...ev.hits.filter(h => !distinct.includes(h))];
+    const byRule = new Map(ev.hits.map((h) => [h.ruleId, h] as const).reverse());
+    const distinct = ev.hits.filter((h) => byRule.get(h.ruleId) === h);
+    const ordered = [...distinct, ...ev.hits.filter((h) => !distinct.includes(h))];
     const reasons = ordered.slice(0, 2).map((h): Reason => {
       const criterion = hitCriterion(h.ruleId);
-      return { text: h.summary, criterion, label: criterion && formatCriterionDe(criterion, topics) };
+      return {
+        text: h.summary,
+        criterion,
+        label: criterion && formatCriterionDe(criterion, topics),
+      };
     });
-    return answer('yes', reasons.length ? reasons : [{ text: ev.primaryReason }], ev.hits.length - reasons.length);
+    return answer(
+      'yes',
+      reasons.length ? reasons : [{ text: ev.primaryReason }],
+      ev.hits.length - reasons.length
+    );
   }
   if (ev.automaticStatus === 'clear') return answer('no');
   if (ev.stalePriorStatus) {
@@ -63,7 +82,7 @@ function automaticAnswer(ev: EvaluationResult, topics: Topic[]): Answer {
       : answer('unclear', [{ text: 'Früher gab es einen Treffer.' }, { text: ev.primaryReason }]);
   }
   const company = ev.involvedActors.find(
-    a => a.evidenceStatus === 'confirmed' && !a.isHistoricalOnly && a.role !== 'consolidated_by'
+    (a) => a.evidenceStatus === 'confirmed' && !a.isHistoricalOnly && a.role !== 'consolidated_by'
   );
   // An empty scope means nothing was evaluated, so "nichts bekannt" would claim too much.
   return company && ev.checkedScope.length
@@ -78,7 +97,8 @@ const PENDING: Partial<Record<ScanSyncState, [word: string, meaning: string]>> =
 };
 
 export function getAnswer(
-  entry: Pick<LocalScanEntry, 'evaluation' | 'syncState'>, topics: Topic[]
+  entry: Pick<LocalScanEntry, 'evaluation' | 'syncState'>,
+  topics: Topic[]
 ): Answer {
   const ev = entry.evaluation;
   if (!ev) {

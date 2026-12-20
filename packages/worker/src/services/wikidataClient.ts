@@ -148,7 +148,9 @@ export class WikidataClient {
     private readonly enwikiApiBase: string = 'https://en.wikipedia.org/w/api.php'
   ) {}
 
-  private async fetchJson(url: string): Promise<
+  private async fetchJson(
+    url: string
+  ): Promise<
     | { ok: true; data: unknown }
     | { ok: false; rateLimited: true; retryAfterSeconds: number }
     | { ok: false; rateLimited: false; errorCode: string }
@@ -188,7 +190,10 @@ export class WikidataClient {
     }
   }
 
-  private async fetchDeWikipediaRevision(title: string, nowIso: string): Promise<WikipediaLinkReference | null> {
+  private async fetchDeWikipediaRevision(
+    title: string,
+    nowIso: string
+  ): Promise<WikipediaLinkReference | null> {
     const url = `${this.dewikiApiBase}?action=query&prop=revisions&rvprop=ids|timestamp&titles=${encodeURIComponent(
       title
     )}&format=json&formatversion=2`;
@@ -241,10 +246,12 @@ export class WikidataClient {
     const nowIso = this.now().toISOString();
     const label = entity.labels?.de?.value || entity.labels?.en?.value || cleanQid;
     const aliases = Array.from(
-      new Set([
-        ...(entity.aliases?.de ?? []).map((a) => a.value ?? ''),
-        ...(entity.aliases?.en ?? []).map((a) => a.value ?? ''),
-      ].filter(Boolean))
+      new Set(
+        [
+          ...(entity.aliases?.de ?? []).map((a) => a.value ?? ''),
+          ...(entity.aliases?.en ?? []).map((a) => a.value ?? ''),
+        ].filter(Boolean)
+      )
     );
 
     const rawClaims: Array<{
@@ -281,7 +288,8 @@ export class WikidataClient {
       )}&languages=de|en&props=labels&format=json`;
       const labelsRes = await this.fetchJson(labelsUrl);
       if (labelsRes.ok) {
-        const entities = (labelsRes.data as { entities?: Record<string, RawWikidataEntity> }).entities ?? {};
+        const entities =
+          (labelsRes.data as { entities?: Record<string, RawWikidataEntity> }).entities ?? {};
         for (const [id, ent] of Object.entries(entities)) {
           const l = ent.labels?.de?.value || ent.labels?.en?.value;
           if (l) labelMap.set(id, l);
@@ -302,7 +310,8 @@ export class WikidataClient {
       ? await this.fetchDeWikipediaRevision(dewikiTitle, nowIso)
       : null;
 
-    const revId = typeof entity.lastrevid === 'number' && entity.lastrevid > 0 ? entity.lastrevid : 0;
+    const revId =
+      typeof entity.lastrevid === 'number' && entity.lastrevid > 0 ? entity.lastrevid : 0;
     const sourceUrl =
       revId > 0
         ? `https://www.wikidata.org/w/index.php?title=${encodeURIComponent(cleanQid)}&oldid=${revId}`
@@ -323,7 +332,11 @@ export class WikidataClient {
     };
   }
 
-  async searchEntities(query: string, limit = 5, lang: 'de' | 'en' = 'de'): Promise<WikidataSearchHit[]> {
+  async searchEntities(
+    query: string,
+    limit = 5,
+    lang: 'de' | 'en' = 'de'
+  ): Promise<WikidataSearchHit[]> {
     const clean = query.trim();
     if (clean.length < 2) return [];
     const url = `${this.wikidataApiBase}?action=wbsearchentities&search=${encodeURIComponent(
@@ -331,10 +344,13 @@ export class WikidataClient {
     )}&language=${lang}&uselang=${lang}&limit=${limit}&format=json`;
     const res = await this.fetchJson(url);
     if (!res.ok) return [];
-    const items = (res.data as { search?: Array<{ id?: string; label?: string; description?: string }> }).search ?? [];
+    const items =
+      (res.data as { search?: Array<{ id?: string; label?: string; description?: string }> })
+        .search ?? [];
     return items
-      .filter((item): item is { id: string; label?: string; description?: string } =>
-        typeof item.id === 'string' && /^Q\d+$/.test(item.id)
+      .filter(
+        (item): item is { id: string; label?: string; description?: string } =>
+          typeof item.id === 'string' && /^Q\d+$/.test(item.id)
       )
       .map((item) => ({
         qid: item.id,
@@ -343,7 +359,10 @@ export class WikidataClient {
       }));
   }
 
-  async searchWikipediaForQids(query: string, limit = 3): Promise<Array<{ title: string; qid: string }>> {
+  async searchWikipediaForQids(
+    query: string,
+    limit = 3
+  ): Promise<Array<{ title: string; qid: string }>> {
     const clean = query.trim();
     if (clean.length < 2) return [];
     const searchUrl = `${this.dewikiApiBase}?action=query&list=search&srsearch=${encodeURIComponent(
@@ -363,11 +382,12 @@ export class WikidataClient {
     )}&format=json&formatversion=2`;
     const propsRes = await this.fetchJson(propsUrl);
     if (!propsRes.ok) return [];
-    const pages = (
-      propsRes.data as {
-        query?: { pages?: Array<{ title?: string; pageprops?: { wikibase_item?: string } }> };
-      }
-    ).query?.pages ?? [];
+    const pages =
+      (
+        propsRes.data as {
+          query?: { pages?: Array<{ title?: string; pageprops?: { wikibase_item?: string } }> };
+        }
+      ).query?.pages ?? [];
 
     const out: Array<{ title: string; qid: string }> = [];
     for (const title of titles) {
@@ -431,9 +451,10 @@ export class WikidataClient {
     }
 
     const leiVal = entity.claims?.P1278?.[0]?.mainsnak?.datavalue?.value;
-    const lei = typeof leiVal === 'string' && /^[A-Z0-9]{20}$/i.test(leiVal.trim())
-      ? leiVal.trim().toUpperCase()
-      : null;
+    const lei =
+      typeof leiVal === 'string' && /^[A-Z0-9]{20}$/i.test(leiVal.trim())
+        ? leiVal.trim().toUpperCase()
+        : null;
 
     const inceptionDate = extractWikidataTime(
       entity.claims?.P571?.[0]?.mainsnak ? [entity.claims.P571[0].mainsnak] : undefined
@@ -445,7 +466,9 @@ export class WikidataClient {
       .filter((id): id is string => typeof id === 'string' && /^Q\d+$/.test(id))
       .slice(0, 8);
 
-    const hqQid = (entity.claims?.P159?.[0]?.mainsnak?.datavalue?.value as { id?: unknown } | undefined)?.id;
+    const hqQid = (
+      entity.claims?.P159?.[0]?.mainsnak?.datavalue?.value as { id?: unknown } | undefined
+    )?.id;
 
     const qidsToResolve = Array.from(
       new Set([
@@ -497,7 +520,7 @@ export class WikidataClient {
       lei,
       inceptionYear,
       industryLabels: industryQids.map((id) => labelMap.get(id) ?? id),
-      headquartersLabel: typeof hqQid === 'string' ? labelMap.get(hqQid) ?? null : null,
+      headquartersLabel: typeof hqQid === 'string' ? (labelMap.get(hqQid) ?? null) : null,
       dewikiTitle,
       enwikiTitle,
       entity: {

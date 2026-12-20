@@ -142,7 +142,8 @@ describe('Phase 2 non-blocking OCR proposal & A08 correction UI', () => {
 
     render(
       <DetailSheet
-        entry={entry} topics={[]}
+        entry={entry}
+        topics={[]}
         existingOverride={null}
         onClose={vi.fn()}
         onConfirmPackMark={onConfirmPackMark}
@@ -174,7 +175,9 @@ describe('Phase 2 non-blocking OCR proposal & A08 correction UI', () => {
     // Editing a candidate pre-fills input for manual correction
     const edit016Btn = screen.getByRole('button', { name: /DE BY-016 EG bearbeiten/i });
     fireEvent.click(edit016Btn);
-    const markInput = screen.getByLabelText(/Identitätskennzeichen manuell eingeben/i) as HTMLInputElement;
+    const markInput = screen.getByLabelText(
+      /Identitätskennzeichen manuell eingeben/i
+    ) as HTMLInputElement;
     expect(markInput.value).toBe('DE BY-016 EG');
 
     // User fixes digit manually and submits

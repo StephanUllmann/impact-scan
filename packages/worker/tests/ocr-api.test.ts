@@ -24,7 +24,9 @@ const LOCAL_SEEDS = [
   path.resolve(__dirname, '../seeds/0002_local_fixtures.sql'),
 ];
 const FIXED_NOW = new Date('2026-12-20T10:00:00Z');
-const VALID_JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+const VALID_JPEG = new Uint8Array([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9,
+]);
 
 function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
   return {
@@ -40,9 +42,10 @@ function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
   };
 }
 
-function makeFakeVertexClient(
-  handler: () => Promise<VertexOcrResult>
-): { client: VertexOcrClient; calls: () => number } {
+function makeFakeVertexClient(handler: () => Promise<VertexOcrResult>): {
+  client: VertexOcrClient;
+  calls: () => number;
+} {
   let count = 0;
   const client = {
     config: {
@@ -78,10 +81,7 @@ function ocrFormData(params: {
   const bytes = params.bytes ?? VALID_JPEG;
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  form.set(
-    'image',
-    new File([copy], 'label.jpg', { type: params.mimeType ?? 'image/jpeg' })
-  );
+  form.set('image', new File([copy], 'label.jpg', { type: params.mimeType ?? 'image/jpeg' }));
   return form;
 }
 
@@ -264,8 +264,12 @@ describe('Phase 2 Worker OCR & per-pack observation correction APIs', () => {
       await app.request('/api/lookup?gtin=2000000000084', {}, env)
     ).json()) as LookupResponse;
     expect(afterCorrectionLookup.observations).toHaveLength(2);
-    const obsPack1 = afterCorrectionLookup.observations.find((o) => o.id === 'obs-scan-scan-pack-1');
-    const obsPack2 = afterCorrectionLookup.observations.find((o) => o.id === 'obs-scan-scan-pack-2');
+    const obsPack1 = afterCorrectionLookup.observations.find(
+      (o) => o.id === 'obs-scan-scan-pack-1'
+    );
+    const obsPack2 = afterCorrectionLookup.observations.find(
+      (o) => o.id === 'obs-scan-scan-pack-2'
+    );
     expect(obsPack1?.normalizedMark).toBe('DE EFP-18 EG');
     expect(obsPack1?.resolvedActorId).toBe('actor-test-fac-018');
     expect(obsPack2?.normalizedMark).toBe('DE BY-016 EG');
@@ -375,19 +379,28 @@ describe('Recovery and scan identity', () => {
     let calls = 0;
     const app = createApp({
       now: () => new Date(time),
-      fetchFn: async () => ++calls === 1
-        ? new Response('', { status: 429, headers: { 'Retry-After': '60' } })
-        : Response.json({ status: 1, product: { code: unknown, product_name: 'Käse' } }),
+      fetchFn: async () =>
+        ++calls === 1
+          ? new Response('', { status: 429, headers: { 'Retry-After': '60' } })
+          : Response.json({ status: 1, product: { code: unknown, product_name: 'Käse' } }),
     });
-    const submit = () => app.request('/api/scans', {
-      method: 'POST',
-      body: JSON.stringify({ id: scanId, gtin: unknown, scannedAt: FIXED_NOW.toISOString() }),
-    }, env);
-    const confirm = () => app.request(`/api/scans/${scanId}/observation`, patch({ gtin: unknown }), env);
+    const submit = () =>
+      app.request(
+        '/api/scans',
+        {
+          method: 'POST',
+          body: JSON.stringify({ id: scanId, gtin: unknown, scannedAt: FIXED_NOW.toISOString() }),
+        },
+        env
+      );
+    const confirm = () =>
+      app.request(`/api/scans/${scanId}/observation`, patch({ gtin: unknown }), env);
     expect((await submit()).status).toBe(202);
     expect((await confirm()).status).toBe(409);
-    expect(await db.prepare('SELECT status, raw_mark FROM scan_jobs').first())
-      .toEqual({ status: 'queued', raw_mark: null });
+    expect(await db.prepare('SELECT status, raw_mark FROM scan_jobs').first()).toEqual({
+      status: 'queued',
+      raw_mark: null,
+    });
     time += 3600_000;
     expect((await submit()).status).toBe(200);
     expect(calls).toBe(2);
@@ -399,29 +412,46 @@ describe('Recovery and scan identity', () => {
   it('A08: rejects mismatched GTINs and unrelated OCR references before changing observations', async () => {
     const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
     const env = makeEnv(db);
-    const fake = makeFakeVertexClient(async () => { throw new Error('conflicting upload'); });
+    const fake = makeFakeVertexClient(async () => {
+      throw new Error('conflicting upload');
+    });
     const app = createApp({ now: () => FIXED_NOW, vertexOcrClient: fake.client });
     const url = `/api/scans/${scanId}/observation`;
     expect((await app.request(url, patch(), env)).status).toBe(200);
-    const mismatchedUpload = await app.request(`/api/scans/${scanId}/ocr`, {
-      method: 'POST', body: ocrFormData({ requestId, gtin: '2000000000077' }),
-    }, env);
+    const mismatchedUpload = await app.request(
+      `/api/scans/${scanId}/ocr`,
+      {
+        method: 'POST',
+        body: ocrFormData({ requestId, gtin: '2000000000077' }),
+      },
+      env
+    );
     expect(mismatchedUpload.status).toBe(409);
     expect(fake.calls()).toBe(0);
     for (const action of ['confirm', 'reject']) {
-      expect((await app.request(url, patch({ gtin: '2000000000077', action }), env)).status).toBe(409);
+      expect((await app.request(url, patch({ gtin: '2000000000077', action }), env)).status).toBe(
+        409
+      );
     }
-    await db.prepare(`INSERT INTO ocr_jobs
+    await db
+      .prepare(`INSERT INTO ocr_jobs
       (request_id, scan_id, gtin, image_sha256, status, created_at, updated_at)
       VALUES (?, 'another-scan', ?, 'hash', 'completed', ?, ?)`)
-      .bind(requestId, gtin, FIXED_NOW.toISOString(), FIXED_NOW.toISOString()).run();
+      .bind(requestId, gtin, FIXED_NOW.toISOString(), FIXED_NOW.toISOString())
+      .run();
     const wrongOcr = patch({ readMethod: 'ocr', ocrRequestId: requestId, rawMark: 'DE BY-018 EG' });
     expect((await app.request(url, wrongOcr, env)).status).toBe(409);
-    await db.prepare('UPDATE ocr_jobs SET scan_id = ?, gtin = ? WHERE request_id = ?')
-      .bind(scanId, '2000000000077', requestId).run();
+    await db
+      .prepare('UPDATE ocr_jobs SET scan_id = ?, gtin = ? WHERE request_id = ?')
+      .bind(scanId, '2000000000077', requestId)
+      .run();
     expect((await app.request(url, wrongOcr, env)).status).toBe(409);
-    expect(await db.prepare('SELECT gtin, raw_mark, confirmation_status FROM pack_observations WHERE id = ?')
-      .bind(`obs-scan-${scanId}`).first()).toMatchObject({ gtin, raw_mark: 'DE BY-016 EG', confirmation_status: 'confirmed' });
+    expect(
+      await db
+        .prepare('SELECT gtin, raw_mark, confirmation_status FROM pack_observations WHERE id = ?')
+        .bind(`obs-scan-${scanId}`)
+        .first()
+    ).toMatchObject({ gtin, raw_mark: 'DE BY-016 EG', confirmation_status: 'confirmed' });
   });
 
   it('A03: only allows retry after an interrupted OCR lock expires, using the same request ID', async () => {
@@ -429,21 +459,46 @@ describe('Recovery and scan identity', () => {
     const env = makeEnv(db);
     let time = FIXED_NOW.getTime();
     const fake = makeFakeVertexClient(async () => ({
-      ok: true, extraction: { marks: [], imageIssues: [], brandText: null, productName: null, manufacturerText: null },
-      usage: { promptTokens: 1, outputTokens: 1, thoughtsTokens: 0, totalTokens: 2,
-        estimatedCostMicroUsd: 1, latencyMs: 1, model: 'test' },
+      ok: true,
+      extraction: {
+        marks: [],
+        imageIssues: [],
+        brandText: null,
+        productName: null,
+        manufacturerText: null,
+      },
+      usage: {
+        promptTokens: 1,
+        outputTokens: 1,
+        thoughtsTokens: 0,
+        totalTokens: 2,
+        estimatedCostMicroUsd: 1,
+        latencyMs: 1,
+        model: 'test',
+      },
     }));
     const app = createApp({ now: () => new Date(time), vertexOcrClient: fake.client });
     const url = `/api/scans/${scanId}/ocr`;
-    const upload = () => app.request(url, { method: 'POST', body: ocrFormData({ requestId, gtin }) }, env);
-    const status = async () => OcrJobResponseSchema.parse(await (await app.request(`${url}/${requestId}`, {}, env)).json());
+    const upload = () =>
+      app.request(url, { method: 'POST', body: ocrFormData({ requestId, gtin }) }, env);
+    const status = async () =>
+      OcrJobResponseSchema.parse(await (await app.request(`${url}/${requestId}`, {}, env)).json());
     // Simulate interruption after the lock was acquired, before a result was persisted.
     const hash = Buffer.from(await crypto.subtle.digest('SHA-256', VALID_JPEG)).toString('hex');
-    await db.prepare(`INSERT INTO ocr_jobs
+    await db
+      .prepare(`INSERT INTO ocr_jobs
       (request_id, scan_id, gtin, image_sha256, status, lock_expires_at, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'processing', ?, ?, ?)`)
-      .bind(requestId, scanId, gtin, hash, new Date(time + 35000).toISOString(),
-        FIXED_NOW.toISOString(), FIXED_NOW.toISOString()).run();
+      .bind(
+        requestId,
+        scanId,
+        gtin,
+        hash,
+        new Date(time + 35000).toISOString(),
+        FIXED_NOW.toISOString(),
+        FIXED_NOW.toISOString()
+      )
+      .run();
     expect((await status()).status).toBe('processing');
     expect((await upload()).status).toBe(202);
     time += 35000;

@@ -28,7 +28,10 @@ import {
 
 const FIXED_NOW = new Date('2026-12-20T10:00:00Z');
 
-async function makeValidSnapshot(version: string, extraProducts: SnapshotData['products'] = []): Promise<SnapshotPayload> {
+async function makeValidSnapshot(
+  version: string,
+  extraProducts: SnapshotData['products'] = []
+): Promise<SnapshotPayload> {
   const data: SnapshotData = {
     products: [
       {
@@ -102,7 +105,12 @@ async function makeValidSnapshot(version: string, extraProducts: SnapshotData['p
       },
     ],
     statementEvidence: [
-      { statementType: 'product_actor_link', statementId: 'pal-a10', evidenceId: 'ev-1', stance: 'supports' },
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a10',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
       { statementType: 'event', statementId: 'evt-a10', evidenceId: 'ev-1', stance: 'supports' },
     ],
     checkRecords: [],
@@ -174,7 +182,11 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
           });
         }
         if (url.endsWith('/api/scans') && init?.method === 'POST') {
-          const body = JSON.parse(String(init.body)) as { id: string; gtin: string; scannedAt: string };
+          const body = JSON.parse(String(init.body)) as {
+            id: string;
+            gtin: string;
+            scannedAt: string;
+          };
           submittedScanIds.push(body.id);
           return new Response(
             JSON.stringify({
@@ -273,7 +285,11 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
           });
         }
         if (url.endsWith('/api/scans')) {
-          const body = JSON.parse(String(init?.body)) as { id: string; gtin: string; scannedAt: string };
+          const body = JSON.parse(String(init?.body)) as {
+            id: string;
+            gtin: string;
+            scannedAt: string;
+          };
           seenIds.push(body.id);
           return new Response(
             JSON.stringify({
@@ -360,30 +376,37 @@ describe('Concurrent scans, local profile and monthly research', () => {
   });
 
   it('creates a single pending entry when two offline scans overlap', async () => {
-    const scan = () => performScan({ gtin, apiClient: new ImpactScanApiClient(), now, isOnline: false });
+    const scan = () =>
+      performScan({ gtin, apiClient: new ImpactScanApiClient(), now, isOnline: false });
     const [a, b] = await Promise.all([scan(), scan()]);
     expect(a.entry.id).toBe(b.entry.id);
     expect(await listScanHistory()).toHaveLength(1);
   });
 
-  it.each([true, false])('serves a fresh OFF result locally and queues a refresh at expiry (found=%s)', async found => {
-    const snap = await makeValidSnapshot('monthly');
-    if (found) snap.data.products[0]!.source = 'open_food_facts';
-    else snap.data.products = [];
-    snap.meta.counts.products = snap.data.products.length;
-    snap.data.catalogChecks = [{ gtin, found, nextCheckAt: '2027-01-20T10:00:00.000Z' }];
-    snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
-    await installVerifiedSnapshot(snap);
-    const apiClient = new ImpactScanApiClient();
-    const local = await performScan({ gtin, apiClient, now, isOnline: false });
-    expect(local.entry.syncState).toBe('local_resolved');
-    expect(local.entry.catalogLookupStatus).toBe(found ? 'local_hit' : 'off_not_found');
-    const due = await performScan({
-      gtin, apiClient, now: () => new Date('2027-01-20T10:00:00Z'), isOnline: false,
-    });
-    expect(due.entry.syncState).toBe('pending_upload');
-    if (found) expect(due.entry.evaluation?.effectiveStatus).toBe('concern');
-  });
+  it.each([true, false])(
+    'serves a fresh OFF result locally and queues a refresh at expiry (found=%s)',
+    async (found) => {
+      const snap = await makeValidSnapshot('monthly');
+      if (found) snap.data.products[0]!.source = 'open_food_facts';
+      else snap.data.products = [];
+      snap.meta.counts.products = snap.data.products.length;
+      snap.data.catalogChecks = [{ gtin, found, nextCheckAt: '2027-01-20T10:00:00.000Z' }];
+      snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
+      await installVerifiedSnapshot(snap);
+      const apiClient = new ImpactScanApiClient();
+      const local = await performScan({ gtin, apiClient, now, isOnline: false });
+      expect(local.entry.syncState).toBe('local_resolved');
+      expect(local.entry.catalogLookupStatus).toBe(found ? 'local_hit' : 'off_not_found');
+      const due = await performScan({
+        gtin,
+        apiClient,
+        now: () => new Date('2027-01-20T10:00:00Z'),
+        isOnline: false,
+      });
+      expect(due.entry.syncState).toBe('pending_upload');
+      if (found) expect(due.entry.evaluation?.effectiveStatus).toBe('concern');
+    }
+  );
 
   it('does not trust an older confirmed link backed only by an OFF catalog hint', async () => {
     const snap = await makeValidSnapshot('legacy');
@@ -397,34 +420,58 @@ describe('Concurrent scans, local profile and monthly research', () => {
     const snap = await makeValidSnapshot('profile');
     const rawMark = 'DE BY-103 EG';
     snap.data.evidence.push({
-      ...snap.data.evidence[0]!, id: 'ev-off', datasetId: gtin, sourceName: 'Open Food Facts API v3',
+      ...snap.data.evidence[0]!,
+      id: 'ev-off',
+      datasetId: gtin,
+      sourceName: 'Open Food Facts API v3',
     });
     snap.meta.counts.evidence = snap.data.evidence.length;
     snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
     await installVerifiedSnapshot(snap);
     await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] });
     await saveLocalDecision(override);
-    const evaluation = evaluateProduct({ gtin, data: snap.data, evaluationDate: now().toISOString() });
+    const evaluation = evaluateProduct({
+      gtin,
+      data: snap.data,
+      evaluationDate: now().toISOString(),
+    });
     expect(evaluation.effectiveStatus).toBe('concern');
-    const apiClient = new ImpactScanApiClient({ fetchFn: async (url, init) => {
-      if (String(url).endsWith('/meta')) return Response.json(snap.meta);
-      return Response.json({
-        ...JSON.parse(String(init?.body)), status: 'completed', catalogLookupStatus: 'local_hit',
-        evaluation, evidence: [], product: snap.data.products[0], errorCode: null,
-        retryAfterSeconds: null, updatedAt: now().toISOString(),
-      });
-    } });
+    const apiClient = new ImpactScanApiClient({
+      fetchFn: async (url, init) => {
+        if (String(url).endsWith('/meta')) return Response.json(snap.meta);
+        return Response.json({
+          ...JSON.parse(String(init?.body)),
+          status: 'completed',
+          catalogLookupStatus: 'local_hit',
+          evaluation,
+          evidence: [],
+          product: snap.data.products[0],
+          errorCode: null,
+          retryAfterSeconds: null,
+          updatedAt: now().toISOString(),
+        });
+      },
+    });
     const { entry } = await performScan({ gtin, rawMark, now, apiClient, isOnline: true });
     expect(entry.syncState).toBe('synced');
-    expect(entry.evaluation).toMatchObject({ automaticStatus: 'unknown', effectiveStatus: 'clear' });
-    expect(entry.evidence.map(e => e.id)).toEqual(expect.arrayContaining(['ev-1', 'ev-off']));
+    expect(entry.evaluation).toMatchObject({
+      automaticStatus: 'unknown',
+      effectiveStatus: 'clear',
+    });
+    expect(entry.evidence.map((e) => e.id)).toEqual(expect.arrayContaining(['ev-1', 'ev-off']));
   });
 });
 
 const override: PersonalDecision = {
-  id: 'my-override', targetType: 'product', targetId: '2000000000107',
-  decisionKind: 'override_status', overrideStatus: 'clear', note: 'Offline',
-  donationRule: null, createdAt: FIXED_NOW.toISOString(), updatedAt: FIXED_NOW.toISOString(),
+  id: 'my-override',
+  targetType: 'product',
+  targetId: '2000000000107',
+  decisionKind: 'override_status',
+  overrideStatus: 'clear',
+  note: 'Offline',
+  donationRule: null,
+  createdAt: FIXED_NOW.toISOString(),
+  updatedAt: FIXED_NOW.toISOString(),
 };
 
 describe('Durable personal decision sync', () => {
@@ -435,15 +482,17 @@ describe('Durable personal decision sync', () => {
     let server: PersonalDecision[] = [];
     let fail = true;
     const methods: string[] = [];
-    const apiClient = new ImpactScanApiClient({ fetchFn: async (url, init) => {
-      if (String(url).endsWith('/meta')) return Response.json(snap.meta);
-      if (String(url).endsWith('/snapshot')) return Response.json(snap);
-      if (String(url).endsWith('/decisions')) return Response.json({ decisions: server });
-      methods.push(init!.method!);
-      if (fail) return Response.json({}, { status: 503 });
-      server = init?.method === 'PUT' ? [override] : [];
-      return Response.json({ decision: server[0], ok: true });
-    } });
+    const apiClient = new ImpactScanApiClient({
+      fetchFn: async (url, init) => {
+        if (String(url).endsWith('/meta')) return Response.json(snap.meta);
+        if (String(url).endsWith('/snapshot')) return Response.json(snap);
+        if (String(url).endsWith('/decisions')) return Response.json({ decisions: server });
+        methods.push(init!.method!);
+        if (fail) return Response.json({}, { status: 503 });
+        server = init?.method === 'PUT' ? [override] : [];
+        return Response.json({ decision: server[0], ok: true });
+      },
+    });
     const sync = () => runFullSync({ apiClient, now: () => FIXED_NOW });
     await saveLocalDecision(override);
     await sync();
@@ -480,16 +529,18 @@ it('retains a newer local edit made while the previous write was in flight', asy
   const latest = { ...override, note: 'Neuere Ã„nderung' };
   const writes: string[] = [];
   let server = override;
-  const apiClient = new ImpactScanApiClient({ fetchFn: async (url, init) => {
-    if (String(url).endsWith('/meta')) return Response.json(snap.meta);
-    if (init?.method === 'PUT') {
-      server = { ...override, ...JSON.parse(String(init.body)) };
-      writes.push(server.note!);
-      if (writes.length === 1) await saveLocalDecision(latest);
-      return Response.json({ decision: server });
-    }
-    return Response.json({ decisions: [server] });
-  } });
+  const apiClient = new ImpactScanApiClient({
+    fetchFn: async (url, init) => {
+      if (String(url).endsWith('/meta')) return Response.json(snap.meta);
+      if (init?.method === 'PUT') {
+        server = { ...override, ...JSON.parse(String(init.body)) };
+        writes.push(server.note!);
+        if (writes.length === 1) await saveLocalDecision(latest);
+        return Response.json({ decision: server });
+      }
+      return Response.json({ decisions: [server] });
+    },
+  });
   await runFullSync({ apiClient });
   expect(await listLocalDecisions()).toEqual([latest]);
   await runFullSync({ apiClient });
@@ -502,19 +553,29 @@ it('A03 recovers the completed job after a lost response using GET without anoth
   await installVerifiedSnapshot(snap);
   const gtin = '4008452027596';
   const requests: string[] = [];
-  const apiClient = new ImpactScanApiClient({ fetchFn: async (url, init) => {
-    const path = String(url);
-    if (path.endsWith('/meta')) return Response.json(snap.meta);
-    if (path.endsWith('/decisions')) return Response.json({ decisions: [] });
-    requests.push(path);
-    if (init?.method === 'POST') throw new TypeError('Response lost');
-    return Response.json({
-      id: path.split('/').pop(), gtin, scannedAt: FIXED_NOW.toISOString(), rawMark: null,
-      status: 'completed', catalogLookupStatus: 'off_not_found', errorCode: null,
-      evaluation: null, product: null, evidence: [], retryAfterSeconds: null,
-      updatedAt: FIXED_NOW.toISOString(),
-    });
-  } });
+  const apiClient = new ImpactScanApiClient({
+    fetchFn: async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/meta')) return Response.json(snap.meta);
+      if (path.endsWith('/decisions')) return Response.json({ decisions: [] });
+      requests.push(path);
+      if (init?.method === 'POST') throw new TypeError('Response lost');
+      return Response.json({
+        id: path.split('/').pop(),
+        gtin,
+        scannedAt: FIXED_NOW.toISOString(),
+        rawMark: null,
+        status: 'completed',
+        catalogLookupStatus: 'off_not_found',
+        errorCode: null,
+        evaluation: null,
+        product: null,
+        evidence: [],
+        retryAfterSeconds: null,
+        updatedAt: FIXED_NOW.toISOString(),
+      });
+    },
+  });
   const { entry } = await performScan({ apiClient, gtin, isOnline: true, now: () => FIXED_NOW });
   expect(entry.syncState).toBe('pending_upload');
   const report = await runFullSync({ apiClient, forceRetry: true });
@@ -528,19 +589,33 @@ it('preserves local rules when an online hit arrives before the first snapshot c
   const gtin = override.targetId;
   await saveLocalDecision(override);
   await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] });
-  const apiClient = new ImpactScanApiClient({ fetchFn: async (_, init) => {
-    if (init?.method !== 'POST') throw new TypeError('Offline');
-    return Response.json({
-      ...JSON.parse(String(init.body)), status: 'completed', catalogLookupStatus: 'local_hit',
-      evaluation: evaluateProduct({ gtin, data: snap.data, evaluationDate: FIXED_NOW.toISOString() }),
-      evidence: snap.data.evidence, product: snap.data.products[0], errorCode: null,
-      retryAfterSeconds: null, updatedAt: FIXED_NOW.toISOString(),
-    });
-  } });
+  const apiClient = new ImpactScanApiClient({
+    fetchFn: async (_, init) => {
+      if (init?.method !== 'POST') throw new TypeError('Offline');
+      return Response.json({
+        ...JSON.parse(String(init.body)),
+        status: 'completed',
+        catalogLookupStatus: 'local_hit',
+        evaluation: evaluateProduct({
+          gtin,
+          data: snap.data,
+          evaluationDate: FIXED_NOW.toISOString(),
+        }),
+        evidence: snap.data.evidence,
+        product: snap.data.products[0],
+        errorCode: null,
+        retryAfterSeconds: null,
+        updatedAt: FIXED_NOW.toISOString(),
+      });
+    },
+  });
   const result = await performScan({ gtin, isOnline: true, apiClient, now: () => FIXED_NOW });
   expect(result.entry.evaluation).toMatchObject({
-    effectiveStatus: 'clear', automaticStatus: 'unknown', isPersonalOverride: true,
-    checkedScope: [], personalOverrideNote: 'Offline',
+    effectiveStatus: 'clear',
+    automaticStatus: 'unknown',
+    isPersonalOverride: true,
+    checkedScope: [],
+    personalOverrideNote: 'Offline',
   });
   expect(result.entry.syncState).toBe('synced');
 });
@@ -548,7 +623,9 @@ it('preserves local rules when an online hit arrives before the first snapshot c
 it('migrates pending rules from the original IndexedDB schema and clears the outbox on reset', async () => {
   const name = 'legacy-settings';
   const legacy = await openDB(name, 1, {
-    upgrade(db) { db.createObjectStore('personal_decisions', { keyPath: 'id' }); },
+    upgrade(db) {
+      db.createObjectStore('personal_decisions', { keyPath: 'id' });
+    },
   });
   await legacy.put('personal_decisions', override);
   legacy.close();

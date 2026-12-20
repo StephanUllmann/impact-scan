@@ -1,6 +1,11 @@
 import {
-  dipIdentity, nextResearchAt, validateImportBatch,
-  type DipImportBatchRequest, type ImportRun, type PrtrImportBatchRequest, type VerifiedIncidentBatchRequest,
+  dipIdentity,
+  nextResearchAt,
+  validateImportBatch,
+  type DipImportBatchRequest,
+  type ImportRun,
+  type PrtrImportBatchRequest,
+  type VerifiedIncidentBatchRequest,
 } from '@impact-scan/shared';
 import { EVIDENCE_CONFLICT, insertManualEvidence, publishEvidenceBatch } from './manualEvidence.js';
 import { planDipImport } from './dipVersions.js';
@@ -13,9 +18,10 @@ export class ImportRepository {
   private async validateActors(ids: (string | null)[], errors: string[]) {
     const unique = [...new Set(ids)];
     if (!unique.length) return;
-    const count = await this.db.prepare(
-      'SELECT COUNT(*) AS count FROM actors WHERE id IN (SELECT value FROM json_each(?))'
-    ).bind(JSON.stringify(unique)).first<number>('count');
+    const count = await this.db
+      .prepare('SELECT COUNT(*) AS count FROM actors WHERE id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(unique))
+      .first<number>('count');
     if (count !== unique.length) errors.push('Fehlende oder unbekannte Akteurs-ID im Import.');
   }
 
@@ -77,17 +83,17 @@ export class ImportRepository {
    * - Keeps distinct recipients on the same day separate and retracts superseded preliminary records.
    * - Rejects empty/invalid batches before altering existing source data.
    */
-  async publishDipDonationBatch(params: {
-    batch: DipImportBatchRequest;
-    nowIso: string;
-  }): Promise<{
-    ok: true;
-    importRunId: string;
-    importedCount: number;
-    skippedPrivateCount: number;
-    supersededCount: number;
-    checkedActorsCount: number;
-  } | { ok: false; errors: string[]; importRunId: string }> {
+  async publishDipDonationBatch(params: { batch: DipImportBatchRequest; nowIso: string }): Promise<
+    | {
+        ok: true;
+        importRunId: string;
+        importedCount: number;
+        skippedPrivateCount: number;
+        supersededCount: number;
+        checkedActorsCount: number;
+      }
+    | { ok: false; errors: string[]; importRunId: string }
+  > {
     const { batch, nowIso } = params;
     const validation = validateImportBatch({
       sourceName: 'Deutscher Bundestag/Bundesrat – DIP',
@@ -96,8 +102,11 @@ export class ImportRepository {
       allowEmptyConfirmedZero: batch.allowEmptyConfirmedZero,
     });
 
-    const corporate = batch.records.filter(r => r.donorKind === 'legal_entity');
-    await this.validateActors([...batch.checkedActorIds, ...corporate.map(r => r.actorId)], validation.errors);
+    const corporate = batch.records.filter((r) => r.donorKind === 'legal_entity');
+    await this.validateActors(
+      [...batch.checkedActorIds, ...corporate.map((r) => r.actorId)],
+      validation.errors
+    );
     const dedup = await planDipImport(this.db, batch.records);
     validation.errors.push(...dedup.errors);
     if (validation.errors.length) {
@@ -117,14 +126,18 @@ export class ImportRepository {
     const recheckBy = nextResearchAt(nowIso);
     const statements: D1PreparedStatement[] = [];
 
-    const retractions = [...dedup.superseded].flatMap(key => {
+    const retractions = [...dedup.superseded].flatMap((key) => {
       const previous = dedup.bySource.get(key);
       return previous && !previous.retractedAt ? [previous.id] : [];
     });
     if (retractions.length) {
-      statements.push(this.db.prepare(
-        'UPDATE events SET retracted_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND retracted_at IS NULL'
-      ).bind(nowIso, JSON.stringify(retractions)));
+      statements.push(
+        this.db
+          .prepare(
+            'UPDATE events SET retracted_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND retracted_at IS NULL'
+          )
+          .bind(nowIso, JSON.stringify(retractions))
+      );
     }
 
     let importedCount = 0;
@@ -236,9 +249,13 @@ export class ImportRepository {
 
     for (const actorId of batch.checkedActorIds) {
       const checkId = `chk-dip-${slugId(actorId)}`;
-      statements.push(this.db.prepare(
-        "DELETE FROM statement_evidence WHERE statement_type = 'check_record' AND statement_id = ? AND stance = 'supports'"
-      ).bind(checkId));
+      statements.push(
+        this.db
+          .prepare(
+            "DELETE FROM statement_evidence WHERE statement_type = 'check_record' AND statement_id = ? AND stance = 'supports'"
+          )
+          .bind(checkId)
+      );
       statements.push(
         this.db
           .prepare(
@@ -320,14 +337,18 @@ export class ImportRepository {
       importVersion: batch.importVersion,
       recordCount: batch.records.length,
     });
-    await this.validateActors(batch.records.map(r => r.actorId), validation.errors);
+    await this.validateActors(
+      batch.records.map((r) => r.actorId),
+      validation.errors
+    );
     if (validation.errors.length) {
       const importRunId = await this.recordFailedImportRun({
         sourceName: 'Umweltbundesamt PRTR (thru.de)',
         sourceVersion: batch.sourceVersion ?? batch.importVersion,
         checkedPeriod: batch.checkedPeriod,
         importVersion: batch.importVersion,
-        usageRestriction: 'thru.de Nutzungsbedingungen – bloße Emissionsmeldung belegt keinen Verstoß',
+        usageRestriction:
+          'thru.de Nutzungsbedingungen – bloße Emissionsmeldung belegt keinen Verstoß',
         notes: validation.errors.join(' '),
         nowIso,
       });
@@ -437,7 +458,10 @@ export class ImportRepository {
       importVersion: batch.importVersion,
       recordCount: batch.records.length,
     });
-    await this.validateActors(batch.records.map(r => r.actorId), validation.errors);
+    await this.validateActors(
+      batch.records.map((r) => r.actorId),
+      validation.errors
+    );
     const reject = async (errors: string[]) => {
       const importRunId = await this.recordFailedImportRun({
         sourceName: 'Geprüfte Einzelnachweise (Umwelt/Arbeit)',
@@ -463,12 +487,17 @@ export class ImportRepository {
 
       importedCount++;
       statements.push(
-        insertManualEvidence(this.db, {
-          ...rec.evidence,
-          id: evidenceId,
-          datasetId: rec.evidence.datasetId ?? rec.caseNumber,
-          citationLocator,
-        }, nowIso, 'incident'),
+        insertManualEvidence(
+          this.db,
+          {
+            ...rec.evidence,
+            id: evidenceId,
+            datasetId: rec.evidence.datasetId ?? rec.caseNumber,
+            citationLocator,
+          },
+          nowIso,
+          'incident'
+        ),
         this.db
           .prepare(
             `INSERT OR REPLACE INTO events
@@ -518,7 +547,7 @@ export class ImportRepository {
       publishVersion(this.db, nowIso)
     );
 
-    if (!await publishEvidenceBatch(this.db, statements)) return reject([EVIDENCE_CONFLICT]);
+    if (!(await publishEvidenceBatch(this.db, statements))) return reject([EVIDENCE_CONFLICT]);
     return { ok: true, importRunId, importedCount };
   }
 }

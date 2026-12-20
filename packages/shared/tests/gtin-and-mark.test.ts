@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  extractHealthMarks,
-  parseHealthMark,
-  validateGtin,
-} from '../src/index.js';
+import { extractHealthMarks, parseHealthMark, validateGtin } from '../src/index.js';
 
 describe('validateGtin (A19 & Phase 0 Rule 1)', () => {
   it('accepts valid Phase 0 sample EAN-13 codes', () => {
@@ -76,7 +72,8 @@ describe('parseHealthMark & extractHealthMarks (Phase 0 samples)', () => {
 
   it('normalizes a hyphen-separated suffix separately from the establishment ID', () => {
     expect(parseHealthMark('DE-BY-901-EG')).toMatchObject({
-      ok: true, mark: { normalized: 'DE BY-901 EG', establishmentCode: 'BY-901', suffix: 'EG' },
+      ok: true,
+      mark: { normalized: 'DE BY-901 EG', establishmentCode: 'BY-901', suffix: 'EG' },
     });
   });
 

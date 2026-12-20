@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { DEFAULT_RULE_PROFILE, DEFAULT_TOPICS, type Actor, type RuleProfile } from '@impact-scan/shared';
+import {
+  DEFAULT_RULE_PROFILE,
+  DEFAULT_TOPICS,
+  type Actor,
+  type RuleProfile,
+} from '@impact-scan/shared';
 import { DetailSheet } from '../src/components/DetailSheet.js';
 import { RulesView } from '../src/components/RulesView.js';
 import { ScannerView } from '../src/components/ScannerView.js';
@@ -152,7 +157,9 @@ describe('Topics, ScannerView and DetailSheet UI regressions', () => {
     expect(latestProfile.activeCriteria).not.toContain('topic:petro');
 
     // Create a custom topic
-    fireEvent.change(screen.getByLabelText('Eigenes Thema'), { target: { value: 'Massentierhaltung' } });
+    fireEvent.change(screen.getByLabelText('Eigenes Thema'), {
+      target: { value: 'Massentierhaltung' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /Anlegen/i }));
 
     const created = latestProfile.topics.find((t) => t.label === 'Massentierhaltung');
@@ -163,7 +170,9 @@ describe('Topics, ScannerView and DetailSheet UI regressions', () => {
     const recipientInput = document.getElementById(`recipient-${created!.id}`) as HTMLInputElement;
     fireEvent.change(recipientInput, { target: { value: 'Lobbyverband X' } });
     fireEvent.submit(recipientInput.closest('form')!);
-    expect(latestProfile.topics.find((t) => t.id === created!.id)?.donationRecipients).toEqual(['Lobbyverband X']);
+    expect(latestProfile.topics.find((t) => t.id === created!.id)?.donationRecipients).toEqual([
+      'Lobbyverband X',
+    ]);
 
     const actorSelect = document.getElementById(`actor-${created!.id}`) as HTMLSelectElement;
     fireEvent.change(actorSelect, { target: { value: 'actor-1' } });

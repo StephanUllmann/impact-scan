@@ -132,7 +132,11 @@ export class YaleCeliClient {
 
   private async loadEntries(): Promise<{ entries: YaleCeliEntry[]; retrievedAt: string } | null> {
     const nowMs = this.now().getTime();
-    if (sharedCache && sharedCache.url === this.url && nowMs - sharedCache.fetchedAtMs < CACHE_TTL_MS) {
+    if (
+      sharedCache &&
+      sharedCache.url === this.url &&
+      nowMs - sharedCache.fetchedAtMs < CACHE_TTL_MS
+    ) {
       return { entries: sharedCache.entries, retrievedAt: sharedCache.retrievedAt };
     }
 

@@ -53,14 +53,58 @@ const GERMAN_LEGACY_CATEGORIES = new Set([
 
 // Known EU / EEA / CH / UK country codes for animal-origin oval health marks
 const EU_OVAL_COUNTRY_CODES = new Set([
-  'AT', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'EL', 'ES',
-  'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IS', 'IT', 'LI', 'LT', 'LU',
-  'LV', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK', 'UK',
+  'AT',
+  'BE',
+  'BG',
+  'CH',
+  'CY',
+  'CZ',
+  'DE',
+  'DK',
+  'EE',
+  'EL',
+  'ES',
+  'FI',
+  'FR',
+  'GR',
+  'HR',
+  'HU',
+  'IE',
+  'IS',
+  'IT',
+  'LI',
+  'LT',
+  'LU',
+  'LV',
+  'MT',
+  'NL',
+  'NO',
+  'PL',
+  'PT',
+  'RO',
+  'SE',
+  'SI',
+  'SK',
+  'UK',
 ]);
 
 // Recognized EU/national suffixes inside oval health marks (including EU under Reg. (EU) 2024/1141 and legacy EWG)
 const VALID_SUFFIXES = new Set([
-  'EG', 'EC', 'EU', 'CE', 'EK', 'EF', 'EO', 'EY', 'ES', 'EZ', 'EB', 'WE', 'EWG', 'EV', 'EM',
+  'EG',
+  'EC',
+  'EU',
+  'CE',
+  'EK',
+  'EF',
+  'EO',
+  'EY',
+  'ES',
+  'EZ',
+  'EB',
+  'WE',
+  'EWG',
+  'EV',
+  'EM',
 ]);
 
 // Known non-health-mark prefixes (e.g. forestry seals, French EMB packaging codes, lot/expiry)
@@ -246,24 +290,23 @@ export function extractHealthMarks(text: string | null | undefined): {
  * - Strictly preserves leading zeros (DE SN-016 !== DE SN-16) and country codes.
  * - Keeps legacy numbers separate from current numbers unless an actor explicitly documents `health_mark_legacy`.
  */
-export function findActorsForHealthMark(
-  actors: Actor[],
-  mark: ParsedHealthMark | string
-): Actor[] {
+export function findActorsForHealthMark(actors: Actor[], mark: ParsedHealthMark | string): Actor[] {
   const parsed = typeof mark === 'string' ? parseHealthMark(mark) : { ok: true as const, mark };
   if (!parsed.ok) return [];
   const targetKey = parsed.mark.matchKey;
 
   const matched: Actor[] = [];
   for (const actor of actors) {
-    const rawValues = [
-      actor.externalIds.health_mark,
-      actor.externalIds.health_mark_legacy,
-    ].filter((v): v is string => Boolean(v && v.trim()));
+    const rawValues = [actor.externalIds.health_mark, actor.externalIds.health_mark_legacy].filter(
+      (v): v is string => Boolean(v && v.trim())
+    );
 
     let isMatch = false;
     for (const rawVal of rawValues) {
-      const tokens = rawVal.split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
+      const tokens = rawVal
+        .split(/[,;]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
       for (const token of tokens) {
         const actorMark = parseHealthMark(token);
         if (actorMark.ok && actorMark.mark.matchKey === targetKey) {

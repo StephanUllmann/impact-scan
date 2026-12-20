@@ -87,11 +87,7 @@ export class ImpactScanApiClient {
       if (contentType.includes('text/html')) {
         throw new AccessExpiredError();
       }
-      throw new ApiError(
-        response.status,
-        'unexpected_content_type',
-        'Unerwartete Serverantwort.'
-      );
+      throw new ApiError(response.status, 'unexpected_content_type', 'Unerwartete Serverantwort.');
     }
 
     if (response.status === 304) {

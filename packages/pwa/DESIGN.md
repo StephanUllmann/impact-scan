@@ -2,41 +2,41 @@
 name: impact-scan
 description: Ein ruhiges Farbfeld beantwortet am Regal eine Frage.
 colors:
-  ink: "#14324c"
-  ink-soft: "#46607a"
-  ground: "#ffffff"
-  ground-tint: "#eef4f8"
-  line: "#c9d6e0"
-  answer-yes: "#f4b06a"
-  answer-no: "#aad491"
-  answer-none: "#b4d9ef"
-  answer-unclear: "#d9dfe3"
-  pending: "#f3e09a"
-  error-text: "#8f3d12"
+  ink: '#14324c'
+  ink-soft: '#46607a'
+  ground: '#ffffff'
+  ground-tint: '#eef4f8'
+  line: '#c9d6e0'
+  answer-yes: '#f4b06a'
+  answer-no: '#aad491'
+  answer-none: '#b4d9ef'
+  answer-unclear: '#d9dfe3'
+  pending: '#f3e09a'
+  error-text: '#8f3d12'
 typography:
   answer:
-    fontFamily: "Archivo, system-ui, sans-serif"
-    fontSize: "4rem"
+    fontFamily: 'Archivo, system-ui, sans-serif'
+    fontSize: '4rem'
     fontWeight: 600
     lineHeight: 1
-    letterSpacing: "-0.03em"
+    letterSpacing: '-0.03em'
   title:
-    fontFamily: "Archivo, system-ui, sans-serif"
-    fontSize: "1.75rem"
+    fontFamily: 'Archivo, system-ui, sans-serif'
+    fontSize: '1.75rem'
     fontWeight: 600
   body:
-    fontFamily: "Archivo, system-ui, sans-serif"
-    fontSize: "1rem"
+    fontFamily: 'Archivo, system-ui, sans-serif'
+    fontSize: '1rem'
     fontWeight: 400
     lineHeight: 1.45
 components:
   button:
-    backgroundColor: "{colors.ground}"
-    textColor: "{colors.ink}"
-    padding: "0.5rem 1rem"
+    backgroundColor: '{colors.ground}'
+    textColor: '{colors.ink}'
+    padding: '0.5rem 1rem'
   button-primary:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.ground}"
+    backgroundColor: '{colors.ink}'
+    textColor: '{colors.ground}'
 ---
 
 ## Overview

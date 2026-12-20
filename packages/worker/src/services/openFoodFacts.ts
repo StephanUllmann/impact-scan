@@ -32,7 +32,7 @@ export class OpenFoodFactsClient {
   constructor(
     private readonly baseUrl: string,
     private readonly userAgent: string,
-    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init)
   ) {}
 
   async fetchProduct(gtin: string): Promise<OffLookupResult> {
@@ -74,7 +74,10 @@ export class OpenFoodFactsClient {
       const retryHeader = Number(response.headers.get('Retry-After') ?? '60');
       return {
         status: 'rate_limited',
-        retryAfterSeconds: Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(86400, Math.ceil(retryHeader)) : 60,
+        retryAfterSeconds:
+          Number.isFinite(retryHeader) && retryHeader > 0
+            ? Math.min(86400, Math.ceil(retryHeader))
+            : 60,
       };
     }
 

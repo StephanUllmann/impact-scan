@@ -1,14 +1,24 @@
 import type { GleifConsolidation, GleifCorroborationLevel } from '@impact-scan/shared';
 
 export type GleifLookupResult =
-  | { status: 'found'; records: GleifConsolidation[]; lei: string; entityName: string; seat: string | null }
+  | {
+      status: 'found';
+      records: GleifConsolidation[];
+      lei: string;
+      entityName: string;
+      seat: string | null;
+    }
   | { status: 'not_found'; lei: string }
   | { status: 'rate_limited'; retryAfterSeconds: number }
   | { status: 'transient_error'; errorCode: string; retryAfterSeconds: number };
 
 type LookupFailure = Extract<GleifLookupResult, { status: 'rate_limited' | 'transient_error' }>;
 
-function lookupFailure(error: { status: number; retryAfterSeconds?: number; errorCode: string }): LookupFailure {
+function lookupFailure(error: {
+  status: number;
+  retryAfterSeconds?: number;
+  errorCode: string;
+}): LookupFailure {
   const retryAfterSeconds = error.retryAfterSeconds ?? 60;
   return error.status === 429
     ? { status: 'rate_limited', retryAfterSeconds }
@@ -75,7 +85,9 @@ export class GleifClient {
     private readonly now: () => Date = () => new Date()
   ) {}
 
-  private async getJson(url: string): Promise<
+  private async getJson(
+    url: string
+  ): Promise<
     | { ok: true; status: number; data: unknown }
     | { ok: false; status: number; retryAfterSeconds?: number; errorCode: string }
   > {
@@ -167,13 +179,17 @@ export class GleifClient {
     const parentLei = parentRecord?.attributes?.lei ?? parentRecord?.id ?? null;
     const parentName = parentRecord?.attributes?.entity?.legalName?.name?.trim() ?? null;
     if (!parentLei || !parentName || !relInfo) {
-      return { status: 'transient_error', errorCode: 'gleif_invalid_parent', retryAfterSeconds: 60 };
+      return {
+        status: 'transient_error',
+        errorCode: 'gleif_invalid_parent',
+        retryAfterSeconds: 60,
+      };
     }
     const parentSeat = formatSeat(parentRecord?.attributes?.entity?.legalAddress);
 
-    const relPeriod = relInfo?.relationshipPeriods?.find(
-      (p) => p.periodType === 'RELATIONSHIP_PERIOD'
-    ) ?? relInfo?.relationshipPeriods?.[0];
+    const relPeriod =
+      relInfo?.relationshipPeriods?.find((p) => p.periodType === 'RELATIONSHIP_PERIOD') ??
+      relInfo?.relationshipPeriods?.[0];
 
     return {
       childLei: lei,
@@ -243,7 +259,15 @@ export class GleifClient {
   async searchByName(
     name: string,
     limit = 3
-  ): Promise<Array<{ lei: string; legalName: string; seat: string | null; status: string; sourceUrl: string }>> {
+  ): Promise<
+    Array<{
+      lei: string;
+      legalName: string;
+      seat: string | null;
+      status: string;
+      sourceUrl: string;
+    }>
+  > {
     const clean = name.trim();
     if (clean.length < 3) return [];
     const cleanBase = this.baseUrl.replace(/\/+$/, '');

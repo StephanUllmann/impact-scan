@@ -13,13 +13,13 @@ Um API-Kosten und Latenzen im Supermarkt minimal zu halten, wird jedes Unternehm
 
 ## 2. Tech-Stack
 
-* **Frontend:** Schlanke PWA (Kamera-Zugriff, clientseitige Bildkomprimierung auf ca. 1024px Breite, native `BarcodeDetector`-API unter Android/Chrome).
-* **Backend:** Cloudflare Worker mit Hono (Routing) und Zod (Validierung der KI-JSON-Antworten).
-* **Datenbank:** Cloudflare D1 (SQLite).
-* **Absicherung:** `Authorization: Bearer <SECRET>` (Cloudflare Secret) oder Cloudflare Access, damit keine fremden Aufrufe API-Tokens verbrauchen.
-* **KI / Vertex AI:**
-  * **Stufe 1 (Vision/OCR):** Gemini 3.5 Flash-Lite
-  * **Stufe 2 (Recherche + Grounding):** Gemini Helium (optional Gemini 4 Neon für sehr komplexe Firmengeflechte)
+- **Frontend:** Schlanke PWA (Kamera-Zugriff, clientseitige Bildkomprimierung auf ca. 1024px Breite, native `BarcodeDetector`-API unter Android/Chrome).
+- **Backend:** Cloudflare Worker mit Hono (Routing) und Zod (Validierung der KI-JSON-Antworten).
+- **Datenbank:** Cloudflare D1 (SQLite).
+- **Absicherung:** `Authorization: Bearer <SECRET>` (Cloudflare Secret) oder Cloudflare Access, damit keine fremden Aufrufe API-Tokens verbrauchen.
+- **KI / Vertex AI:**
+  - **Stufe 1 (Vision/OCR):** Gemini 3.5 Flash-Lite
+  - **Stufe 2 (Recherche + Grounding):** Gemini Helium (optional Gemini 4 Neon für sehr komplexe Firmengeflechte)
 
 ## 3. D1-Datenbankschema (SQLite)
 
@@ -51,37 +51,37 @@ CREATE TABLE products (
 
 ## 4. API-Endpunkte (Cloudflare Worker)
 
-* **`GET /api/lookup?ean=...&id_mark=...`**
+- **`GET /api/lookup?ean=...&id_mark=...`**
   Schneller Read-Only-Check gegen D1.
-* **`POST /api/analyze`**
+- **`POST /api/analyze`**
   Nimmt `multipart/form-data` (komprimiertes Produktfoto) entgegen, führt Vision-Extraktion → zweiten D1-Check → ggf. Grounded Search aus, validiert per Zod und schreibt `entities` + `products` atomar via `env.DB.batch([...])`.
-* **`PATCH /api/entities/:id`**
+- **`PATCH /api/entities/:id`**
   Manuelles Override für eigene Notizen oder Status-Anpassungen (`avoid` / `ok`).
 
 ## 5. Prompt-Richtlinien für die Recherche
 
-* **Strenge Quellenpflicht:** Jedes Kritik-Flag (z. B. Parteispenden, Umweltkritik) erfordert eine konkrete URL aus dem Search Grounding. Ohne belastbare Quelle wird `unknown` gesetzt, nicht `avoid`.
-* **Aktueller Eigentümer-Stand:** Explizit nach den aktuellen Eigentumsverhältnissen fragen, damit bereits verkaufte Marken (wie ehemals Backwerk) nicht fälschlich markiert werden.
-* **Identitätskennzeichen nutzen:** Bei tierischen Eigenmarken das ovale EG-Kennzeichen (z. B. `DE BY 718 EG`, `DE SN 016 EG`, `DE BY 103 EG`) vorrangig zur Zuordnung verwenden.
+- **Strenge Quellenpflicht:** Jedes Kritik-Flag (z. B. Parteispenden, Umweltkritik) erfordert eine konkrete URL aus dem Search Grounding. Ohne belastbare Quelle wird `unknown` gesetzt, nicht `avoid`.
+- **Aktueller Eigentümer-Stand:** Explizit nach den aktuellen Eigentumsverhältnissen fragen, damit bereits verkaufte Marken (wie ehemals Backwerk) nicht fälschlich markiert werden.
+- **Identitätskennzeichen nutzen:** Bei tierischen Eigenmarken das ovale EG-Kennzeichen (z. B. `DE BY 718 EG`, `DE SN 016 EG`, `DE BY 103 EG`) vorrangig zur Zuordnung verwenden.
 
 ## 6. Kostenschätzung (Vertex / Gemini API, Stand 2026)
 
 ### Token-Preise (Global Endpoint)
 
-* **Gemini 3.5 Flash-Lite:** $0,30 Input / $2,50 Output pro 1M Tokens
-* **Gemini Helium:** $1,50 Input / $7,50 Output pro 1M Tokens
-* **Gemini 4 Neon:** $3,00 Input / $15,00 Output pro 1M Tokens
-* **Google Search Grounding:** 5.000 Anfragen/Monat frei (danach $14 / 1.000 Anfragen)
+- **Gemini 3.5 Flash-Lite:** $0,30 Input / $2,50 Output pro 1M Tokens
+- **Gemini Helium:** $1,50 Input / $7,50 Output pro 1M Tokens
+- **Gemini 4 Neon:** $3,00 Input / $15,00 Output pro 1M Tokens
+- **Google Search Grounding:** 5.000 Anfragen/Monat frei (danach $14 / 1.000 Anfragen)
 
 ### Kosten pro unbekanntem Produkt (ca. 2.500 Input / 1.200 Output Tokens)
 
-| Modell | Token-Kosten / Recherche | Mit Search Grounding (nach Freikontingent) |
-| --- | --- | --- |
-| Gemini Helium | ~$0,013 (~1,3 Cent) | ~$0,027 (~2,7 Cent) |
-| Gemini 4 Neon | ~$0,026 (~2,6 Cent) | ~$0,040 (~4,0 Cent) |
+| Modell        | Token-Kosten / Recherche | Mit Search Grounding (nach Freikontingent) |
+| ------------- | ------------------------ | ------------------------------------------ |
+| Gemini Helium | ~$0,013 (~1,3 Cent)      | ~$0,027 (~2,7 Cent)                        |
+| Gemini 4 Neon | ~$0,026 (~2,6 Cent)      | ~$0,040 (~4,0 Cent)                        |
 
-* **Privatbetrieb (z. B. 100 neue Produkte/Monat):** ca. $1,30 (~1,20 €) / Monat mit Gemini Helium (Grounding bleibt im Freikontingent).
-* **Optimierung:** Vision-Vorabprüfung über Flash-Lite kostet < $0,001 pro Foto.
+- **Privatbetrieb (z. B. 100 neue Produkte/Monat):** ca. $1,30 (~1,20 €) / Monat mit Gemini Helium (Grounding bleibt im Freikontingent).
+- **Optimierung:** Vision-Vorabprüfung über Flash-Lite kostet < $0,001 pro Foto.
 
 ## 7. Nächste Schritte (Umsetzung)
 

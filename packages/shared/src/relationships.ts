@@ -1,5 +1,10 @@
 import type {
-  Actor, ActorRelationship, ControlPathStep, InvolvedActorSummary, RelationshipRole, SnapshotData,
+  Actor,
+  ActorRelationship,
+  ControlPathStep,
+  InvolvedActorSummary,
+  RelationshipRole,
+  SnapshotData,
 } from './schemas.js';
 import { formatRoleDe } from './roles.js';
 import type { EvidenceIndex } from './evidence.js';
@@ -24,8 +29,17 @@ export interface ReachableActorNode {
 }
 
 export function resolveControlPaths({
-  roots, data, actorMap, getEvidenceFor, allEvidenceIdsReferenced, evalMs, ignoreExpiry,
-  gaps, involvedActors, trackExpiry, onExpired,
+  roots,
+  data,
+  actorMap,
+  getEvidenceFor,
+  allEvidenceIdsReferenced,
+  evalMs,
+  ignoreExpiry,
+  gaps,
+  involvedActors,
+  trackExpiry,
+  onExpired,
 }: EvidenceIndex & {
   roots: ReachableActorNode[];
   data: SnapshotData;
@@ -48,10 +62,7 @@ export function resolveControlPaths({
     relsBySource.set(rel.sourceActorId, list);
   }
 
-  function traverseFrom(
-    node: ReachableActorNode,
-    visitedIds: Set<string>
-  ) {
+  function traverseFrom(node: ReachableActorNode, visitedIds: Set<string>) {
     const outgoing = relsBySource.get(node.actor.id) ?? [];
     for (const rel of outgoing) {
       const targetActor = actorMap.get(rel.targetActorId);
@@ -63,9 +74,7 @@ export function resolveControlPaths({
       }
 
       if (evInfo.allRetracted) {
-        gaps.push(
-          `Beleg für Beziehung ${node.actor.name} → ${targetActor.name} wurde widerrufen.`
-        );
+        gaps.push(`Beleg für Beziehung ${node.actor.name} → ${targetActor.name} wurde widerrufen.`);
         continue;
       }
 
@@ -227,5 +236,5 @@ export function resolveControlPaths({
   }
 
   // Keep the direct facility, but do not inherit through a cyclic holding.
-  return reachableNodes.filter(node => !node.path.some(step => cyclic.has(step.actorId)));
+  return reachableNodes.filter((node) => !node.path.some((step) => cyclic.has(step.actorId)));
 }

@@ -53,7 +53,12 @@ export function registerObservationRoutes(app: Hono<{ Bindings: Env }>, now: () 
 
     if (req.ocrRequestId) {
       const ocr = await repo.getOcrJob(req.ocrRequestId);
-      if (!ocr || ocr.scan_id !== scanId || ocr.gtin !== gtinCheck.gtin || ocr.status !== 'completed') {
+      if (
+        !ocr ||
+        ocr.scan_id !== scanId ||
+        ocr.gtin !== gtinCheck.gtin ||
+        ocr.status !== 'completed'
+      ) {
         return c.json({ error: 'ocr_request_conflict' }, 409);
       }
     }
@@ -67,7 +72,12 @@ export function registerObservationRoutes(app: Hono<{ Bindings: Env }>, now: () 
     const product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
 
     // A snapshot hit can be local-only. Bind the ID before writing any observations.
-    const existingJob = await repo.getOrCreateLocalScan(scanId, gtinCheck.gtin, nowIso, Boolean(product));
+    const existingJob = await repo.getOrCreateLocalScan(
+      scanId,
+      gtinCheck.gtin,
+      nowIso,
+      Boolean(product)
+    );
     if (existingJob.gtin !== gtinCheck.gtin) {
       return c.json({ error: 'scan_id_conflict' }, 409);
     }

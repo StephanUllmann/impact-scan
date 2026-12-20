@@ -1,13 +1,27 @@
 import { catalogState, type ReadMethod } from '@impact-scan/shared';
 import {
-  createOrReusePendingScan, getActiveSnapshot, getRuleProfile, getScanEntry,
-  hasOpenOcr, hasOpenScan, hasPendingWork, listLocalDecisions, listScanHistory,
-  saveScanEntry, updateScanEntry, type LocalScanEntry,
+  createOrReusePendingScan,
+  getActiveSnapshot,
+  getRuleProfile,
+  getScanEntry,
+  hasOpenOcr,
+  hasOpenScan,
+  hasPendingWork,
+  listLocalDecisions,
+  listScanHistory,
+  saveScanEntry,
+  updateScanEntry,
+  type LocalScanEntry,
 } from '../storage/db.js';
 import { generateScanId } from './scanId.js';
 import { uploadSingleOcrJob } from './ocrSync.js';
 import { syncPendingObservation } from './observationSync.js';
-import { localResult, provisionalEvaluation, reevaluateHistoryLocally, syncSnapshotFromServer } from './snapshotSync.js';
+import {
+  localResult,
+  provisionalEvaluation,
+  reevaluateHistoryLocally,
+  syncSnapshotFromServer,
+} from './snapshotSync.js';
 import { syncDecisions } from './decisionSync.js';
 import { AccessExpiredError, ApiError, ImpactScanApiClient } from './api.js';
 
@@ -49,9 +63,10 @@ export async function performScan(params: {
     ? catalogState(snapshot.data, params.gtin, localProduct, Date.parse(nowIso))
     : 'due';
   const resolved = state !== 'due' && !rawMark;
-  const preview = snapshot && (localProduct || state === 'miss')
-    ? localResult(snapshot, params.gtin, rawMark, nowIso, ruleProfile, decisions)
-    : { evaluation: null, evidence: [] };
+  const preview =
+    snapshot && (localProduct || state === 'miss')
+      ? localResult(snapshot, params.gtin, rawMark, nowIso, ruleProfile, decisions)
+      : { evaluation: null, evidence: [] };
 
   const pendingDraft: LocalScanEntry = {
     id: generateScanId(),
@@ -62,7 +77,8 @@ export async function performScan(params: {
     syncState: resolved ? 'local_resolved' : params.isOnline ? 'syncing' : 'pending_upload',
     productName: localProduct?.name ?? null,
     ...preview,
-    catalogLookupStatus: state === 'miss' ? 'off_not_found' : localProduct ? 'local_hit' : 'skipped',
+    catalogLookupStatus:
+      state === 'miss' ? 'off_not_found' : localProduct ? 'local_hit' : 'skipped',
     attempts: 0,
     nextRetryAt: null,
     lastError: null,
@@ -107,8 +123,11 @@ async function submitOrRecover(entry: LocalScanEntry, apiClient: ImpactScanApiCl
   }
   const original = entry.originalScan ?? entry;
   return apiClient.submitScan({
-    id: entry.id, gtin: entry.gtin, scannedAt: entry.scannedAt,
-    rawMark: original.rawMark, readMethod: original.readMethod,
+    id: entry.id,
+    gtin: entry.gtin,
+    scannedAt: entry.scannedAt,
+    rawMark: original.rawMark,
+    readMethod: original.readMethod,
   });
 }
 
@@ -122,17 +141,21 @@ async function uploadSingleScan(
 
   // Merge only catalog fields. OCR and manual edits can finish during the request.
   const saveCatalogResult = async (result: LocalScanEntry) => {
-    const saved = await updateScanEntry(entry.id, current => {
+    const saved = await updateScanEntry(entry.id, (current) => {
       if (!hasOpenScan(current) || current.attempts !== entry.attempts) return current;
       return {
         ...current,
-        syncState: result.syncState, catalogLookupStatus: result.catalogLookupStatus,
-        productName: result.productName, attempts: result.attempts,
-        nextRetryAt: result.nextRetryAt, lastError: result.lastError,
+        syncState: result.syncState,
+        catalogLookupStatus: result.catalogLookupStatus,
+        productName: result.productName,
+        attempts: result.attempts,
+        nextRetryAt: result.nextRetryAt,
+        lastError: result.lastError,
         updatedAt: result.updatedAt,
         originalScan: result.syncState === 'synced' ? undefined : current.originalScan,
         ...(current.rawMark === entry.rawMark && result.syncState === 'synced'
-          ? { evaluation: result.evaluation, evidence: result.evidence } : {}),
+          ? { evaluation: result.evaluation, evidence: result.evidence }
+          : {}),
       };
     });
     return saved ?? entry;
@@ -142,15 +165,18 @@ async function uploadSingleScan(
     const serverRes = await submitOrRecover(entry, apiClient);
     if (serverRes.status === 'completed') {
       const [snapshot, profile, decisions] = await Promise.all([
-        getActiveSnapshot(), getRuleProfile(), listLocalDecisions(),
+        getActiveSnapshot(),
+        getRuleProfile(),
+        listLocalDecisions(),
       ]);
-      const known = snapshot?.data.products.some(p => p.gtin === entry.gtin);
-      const result = snapshot && known
-        ? localResult(snapshot, entry.gtin, entry.rawMark, nowIso, profile, decisions)
-        : {
-            evaluation: provisionalEvaluation(serverRes.evaluation, profile, decisions),
-            evidence: serverRes.evidence,
-          };
+      const known = snapshot?.data.products.some((p) => p.gtin === entry.gtin);
+      const result =
+        snapshot && known
+          ? localResult(snapshot, entry.gtin, entry.rawMark, nowIso, profile, decisions)
+          : {
+              evaluation: provisionalEvaluation(serverRes.evaluation, profile, decisions),
+              evidence: serverRes.evidence,
+            };
       const updated: LocalScanEntry = {
         ...entry,
         syncState: 'synced',
@@ -166,7 +192,8 @@ async function uploadSingleScan(
       return {
         entry: saved,
         authRequired: false,
-        needSnapshotRefresh: !known || serverRes.catalogLookupStatus !== 'local_hit' || entry.rawMark !== null,
+        needSnapshotRefresh:
+          !known || serverRes.catalogLookupStatus !== 'local_hit' || entry.rawMark !== null,
       };
     }
 

@@ -351,8 +351,18 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       retractedAt: null,
     });
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a10', evidenceId: 'ev-brand', stance: 'supports' },
-      { statementType: 'event', statementId: 'evt-a10', evidenceId: 'ev-ruling', stance: 'supports' }
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a10',
+        evidenceId: 'ev-brand',
+        stance: 'supports',
+      },
+      {
+        statementType: 'event',
+        statementId: 'evt-a10',
+        evidenceId: 'ev-ruling',
+        stance: 'supports',
+      }
     );
 
     const res = evaluateProduct({
@@ -439,9 +449,24 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       retractedAt: null,
     });
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a11', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-a11', evidenceId: 'ev-2', stance: 'supports' },
-      { statementType: 'event', statementId: 'evt-a11-warn', evidenceId: 'ev-3', stance: 'supports' }
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a11',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-a11',
+        evidenceId: 'ev-2',
+        stance: 'supports',
+      },
+      {
+        statementType: 'event',
+        statementId: 'evt-a11-warn',
+        evidenceId: 'ev-3',
+        stance: 'supports',
+      }
     );
 
     const personalDecisions: PersonalDecision[] = [
@@ -530,9 +555,24 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       recheckBy: '2027-03-01T00:00:00Z',
     });
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a12-brand', evidenceId: 'ev-pal', stance: 'supports' },
-      { statementType: 'product_actor_link', statementId: 'pal-a12-fac', evidenceId: 'ev-pal', stance: 'supports' },
-      { statementType: 'check_record', statementId: 'chk-env', evidenceId: 'ev-chk', stance: 'supports' }
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a12-brand',
+        evidenceId: 'ev-pal',
+        stance: 'supports',
+      },
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a12-fac',
+        evidenceId: 'ev-pal',
+        stance: 'supports',
+      },
+      {
+        statementType: 'check_record',
+        statementId: 'chk-env',
+        evidenceId: 'ev-chk',
+        stance: 'supports',
+      }
     );
 
     // Narrow active criterion ['environment'] -> green!
@@ -548,18 +588,28 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     // A confirmed oval on an earlier pack does not prove this pack's facility (A07)
     const earlierPack = structuredClone(data);
     earlierPack.productActorLinks.pop();
-    const barcodeOnly = () => evaluateProduct({
-      gtin: '2000000000121',
-      data: earlierPack,
-      ruleProfile: { ...DEFAULT_RULE_PROFILE, activeCriteria: ['environment'] },
-      evaluationDate: EVAL_DATE,
-    });
+    const barcodeOnly = () =>
+      evaluateProduct({
+        gtin: '2000000000121',
+        data: earlierPack,
+        ruleProfile: { ...DEFAULT_RULE_PROFILE, activeCriteria: ['environment'] },
+        evaluationDate: EVAL_DATE,
+      });
     expect(barcodeOnly()).toMatchObject({ effectiveStatus: 'unknown', needsOvalHint: false });
     earlierPack.observations.push({
-      id: 'obs-earlier', productId: 'prod-a12', gtin: '2000000000121', observedAt: '2026-11-15T00:00:00Z',
-      rawMark: 'DE BY-103 EG', normalizedMark: 'DE BY-103 EG', countryCode: 'DE', establishmentCode: 'BY-103',
-      readMethod: 'manual_mark', confirmationStatus: 'confirmed', resolvedActorId: 'actor-klar',
-      ambiguousCandidateActorIds: [], notes: null,
+      id: 'obs-earlier',
+      productId: 'prod-a12',
+      gtin: '2000000000121',
+      observedAt: '2026-11-15T00:00:00Z',
+      rawMark: 'DE BY-103 EG',
+      normalizedMark: 'DE BY-103 EG',
+      countryCode: 'DE',
+      establishmentCode: 'BY-103',
+      readMethod: 'manual_mark',
+      confirmationStatus: 'confirmed',
+      resolvedActorId: 'actor-klar',
+      ambiguousCandidateActorIds: [],
+      notes: null,
     });
     expect(barcodeOnly()).toMatchObject({
       effectiveStatus: 'unknown',
@@ -587,7 +637,9 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
 
     const evaluateCheck = (input: SnapshotData, evaluationDate = EVAL_DATE) =>
       evaluateProduct({
-        gtin: '2000000000121', data: input, evaluationDate,
+        gtin: '2000000000121',
+        data: input,
+        evaluationDate,
         ruleProfile: { ...DEFAULT_RULE_PROFILE, activeCriteria: ['environment'] },
       });
     const noProof = structuredClone(data);
@@ -595,13 +647,19 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     expect(evaluateCheck(noProof).effectiveStatus).toBe('unknown');
     const disputed = structuredClone(data);
     disputed.statementEvidence.push({
-      statementType: 'check_record', statementId: 'chk-env', evidenceId: 'ev-pal', stance: 'disputes',
+      statementType: 'check_record',
+      statementId: 'chk-env',
+      evidenceId: 'ev-pal',
+      stance: 'disputes',
     });
     expect(evaluateCheck(disputed).effectiveStatus).toBe('unknown');
     for (const change of [
-      { periodStart: '2026-12-01T00:00:00Z' }, { periodEnd: null },
+      { periodStart: '2026-12-01T00:00:00Z' },
+      { periodEnd: null },
       { periodEnd: '2024-10-01T00:00:00Z', periodStart: '2021-10-01T00:00:00Z' },
-      { sourceVersion: null }, { coverageScope: ' ' }, { checkedAt: '2027-01-01T00:00:00Z' },
+      { sourceVersion: null },
+      { coverageScope: ' ' },
+      { checkedAt: '2027-01-01T00:00:00Z' },
     ]) {
       const altered = structuredClone(data);
       Object.assign(altered.checkRecords[0]!, change);
@@ -672,9 +730,24 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       recheckBy: '2026-08-10T00:00:00Z', // Expired before 2026-12-20!
     });
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a13-b', evidenceId: 'ev-pal', stance: 'supports' },
-      { statementType: 'product_actor_link', statementId: 'pal-a13-f', evidenceId: 'ev-pal', stance: 'supports' },
-      { statementType: 'check_record', statementId: 'chk-a13', evidenceId: 'ev-chk', stance: 'supports' }
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a13-b',
+        evidenceId: 'ev-pal',
+        stance: 'supports',
+      },
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a13-f',
+        evidenceId: 'ev-pal',
+        stance: 'supports',
+      },
+      {
+        statementType: 'check_record',
+        statementId: 'chk-a13',
+        evidenceId: 'ev-chk',
+        stance: 'supports',
+      }
     );
 
     const staleRes = evaluateProduct({
@@ -836,11 +909,36 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       }
     );
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a14', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-old', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-consol', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-sister', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'event', statementId: 'evt-old-parent', evidenceId: 'ev-1', stance: 'supports' },
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a14',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-old',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-consol',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-sister',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'event',
+        statementId: 'evt-old-parent',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
       { statementType: 'event', statementId: 'evt-sister', evidenceId: 'ev-1', stance: 'supports' }
     );
 
@@ -853,9 +951,7 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     expect(res.effectiveStatus).toBe('unknown');
     // Historical parent preserved in detail view with isHistoricalOnly: true
     expect(
-      res.involvedActors.some(
-        (a) => a.actorId === 'actor-old-parent' && a.isHistoricalOnly
-      )
+      res.involvedActors.some((a) => a.actorId === 'actor-old-parent' && a.isHistoricalOnly)
     ).toBe(true);
   });
 
@@ -1020,19 +1116,28 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     // Private donation excluded from company infoNotes; both corporate donations kept distinct
     const donationInfos = res.infoNotes.filter((n) => n.ruleId === 'info:political_donation');
     expect(donationInfos).toHaveLength(2);
-    const donation = data.events.find(e => e.id === 'evt-corp-don-a')!;
-    const donationResult = () => evaluateProduct({
-      gtin: '2000000000152', data, evaluationDate: EVAL_DATE,
-      ruleProfile: { ...DEFAULT_RULE_PROFILE, donationExclusions: [
-        { id: 'rule', recipient: 'Partei A', minAmountCents: 1, lookbackMonths: 60 },
-      ] },
-    });
+    const donation = data.events.find((e) => e.id === 'evt-corp-don-a')!;
+    const donationResult = () =>
+      evaluateProduct({
+        gtin: '2000000000152',
+        data,
+        evaluationDate: EVAL_DATE,
+        ruleProfile: {
+          ...DEFAULT_RULE_PROFILE,
+          donationExclusions: [
+            { id: 'rule', recipient: 'Partei A', minAmountCents: 1, lookbackMonths: 60 },
+          ],
+        },
+      });
     expect(donationResult().effectiveStatus).toBe('avoid');
     for (const status of ['allegation', 'overturned', 'neutral_registry'] as const) {
       donation.proceduralStatus = status;
       expect(donationResult().hits).toHaveLength(0);
     }
-    expect(donationInfos.map((d) => d.eventId).sort()).toEqual(['evt-corp-don-a', 'evt-corp-don-b']);
+    expect(donationInfos.map((d) => d.eventId).sort()).toEqual([
+      'evt-corp-don-a',
+      'evt-corp-don-b',
+    ]);
   });
 
   it('A17: personal override takes display priority while preserving automatic warning; removing override restores warning', () => {
@@ -1085,7 +1190,12 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       retractedAt: null,
     });
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a17', evidenceId: 'ev-1', stance: 'supports' },
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a17',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
       { statementType: 'event', statementId: 'evt-a17', evidenceId: 'ev-1', stance: 'supports' }
     );
 
@@ -1232,12 +1342,42 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       retractedAt: null,
     });
     data.statementEvidence.push(
-      { statementType: 'product_actor_link', statementId: 'pal-a18', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-cyc-1', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-cyc-2', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-disp', evidenceId: 'ev-1', stance: 'supports' },
-      { statementType: 'actor_relationship', statementId: 'rel-disp', evidenceId: 'ev-dispute', stance: 'disputes' },
-      { statementType: 'event', statementId: 'evt-disputed-parent', evidenceId: 'ev-1', stance: 'supports' }
+      {
+        statementType: 'product_actor_link',
+        statementId: 'pal-a18',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-cyc-1',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-cyc-2',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-disp',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      },
+      {
+        statementType: 'actor_relationship',
+        statementId: 'rel-disp',
+        evidenceId: 'ev-dispute',
+        stance: 'disputes',
+      },
+      {
+        statementType: 'event',
+        statementId: 'evt-disputed-parent',
+        evidenceId: 'ev-1',
+        stance: 'supports',
+      }
     );
 
     const res = evaluateProduct({
@@ -1247,14 +1387,22 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     });
     expect(res.effectiveStatus).toBe('unknown');
     expect(res.hits).toHaveLength(0); // Did not inherit warning from disputed parent!
-    expect(res.involvedActors.some((a) => a.actorId === 'fac-a18' && a.evidenceStatus === 'confirmed')).toBe(true);
+    expect(
+      res.involvedActors.some((a) => a.actorId === 'fac-a18' && a.evidenceStatus === 'confirmed')
+    ).toBe(true);
     expect(res.gaps.some((g) => g.includes('Kreis in der Kontrollkette'))).toBe(true);
     data.events[0]!.actorId = 'hold-a';
     const input = { gtin: '2000000000183', data, evaluationDate: EVAL_DATE };
     expect(evaluateProduct(input).hits).toHaveLength(0);
-    expect(evaluateProduct({ ...input, ruleProfile: {
-      ...DEFAULT_RULE_PROFILE, excludedActorIds: ['hold-a'],
-    }}).hits).toHaveLength(0);
+    expect(
+      evaluateProduct({
+        ...input,
+        ruleProfile: {
+          ...DEFAULT_RULE_PROFILE,
+          excludedActorIds: ['hold-a'],
+        },
+      }).hits
+    ).toHaveLength(0);
     data.actorRelationships[1]!.evidenceStatus = 'revoked';
     expect(evaluateProduct(input).effectiveStatus).toBe('concern');
     expect(res.gaps.some((g) => g.includes('Widersprüchliche'))).toBe(true);

@@ -34,10 +34,7 @@ function decodeJwtPart<T>(part: string): T {
   return JSON.parse(text) as T;
 }
 
-async function loadAccessJwks(
-  teamDomain: string,
-  fetchFn: typeof fetch
-): Promise<JwkKey[]> {
+async function loadAccessJwks(teamDomain: string, fetchFn: typeof fetch): Promise<JwkKey[]> {
   const cleanDomain = teamDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const now = Date.now();
   const cached = jwksCache.get(cleanDomain);
@@ -75,7 +72,13 @@ export async function verifyCloudflareAccessJwt(
 
   const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
   let header: { alg?: string; kid?: string };
-  let payload: { aud?: string | string[]; exp?: number; nbf?: number; email?: string; sub?: string };
+  let payload: {
+    aud?: string | string[];
+    exp?: number;
+    nbf?: number;
+    email?: string;
+    sub?: string;
+  };
 
   try {
     header = decodeJwtPart(headerPart);
@@ -88,11 +91,7 @@ export async function verifyCloudflareAccessJwt(
     return { ok: false, reason: 'unsupported_alg' };
   }
 
-  const audList = Array.isArray(payload.aud)
-    ? payload.aud
-    : payload.aud
-      ? [payload.aud]
-      : [];
+  const audList = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
   if (!audList.includes(expectedAud)) {
     return { ok: false, reason: 'invalid_audience' };
   }

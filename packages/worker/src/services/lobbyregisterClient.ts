@@ -60,10 +60,7 @@ export class LobbyregisterClient {
     private readonly now: () => Date = () => new Date()
   ) {}
 
-  async fetchEntry(
-    registerNumber: string,
-    entryId?: string
-  ): Promise<LobbyregisterLookupResult> {
+  async fetchEntry(registerNumber: string, entryId?: string): Promise<LobbyregisterLookupResult> {
     const cleanReg = registerNumber.trim().toUpperCase();
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const url = entryId?.trim()
@@ -144,8 +141,7 @@ export class LobbyregisterClient {
       .filter(Boolean)
       .slice(0, 25);
 
-    const active =
-      details?.activeLobbyist !== false && details?.registerEntryActive !== false;
+    const active = details?.activeLobbyist !== false && details?.registerEntryActive !== false;
     const sourceUrl =
       details?.detailPageUrl?.trim() ||
       `${cleanBase}/suche/${encodeURIComponent(cleanReg)}/${encodeURIComponent(resolvedEntryId)}`;
@@ -158,7 +154,10 @@ export class LobbyregisterClient {
         version: Math.trunc(version),
         organizationName,
         active,
-        entryDate: details?.validFromDate?.slice(0, 10) ?? details?.firstPublicationDate?.slice(0, 10) ?? null,
+        entryDate:
+          details?.validFromDate?.slice(0, 10) ??
+          details?.firstPublicationDate?.slice(0, 10) ??
+          null,
         lastUpdatedAt: details?.lastUpdateDate ?? null,
         representationRole: deriveRepresentationRole(raw),
         regulatoryProjects: projects,
@@ -219,8 +218,7 @@ export class LobbyregisterClient {
         .filter(Boolean)
         .slice(0, 10);
 
-      const active =
-        details?.activeLobbyist !== false && details?.registerEntryActive !== false;
+      const active = details?.activeLobbyist !== false && details?.registerEntryActive !== false;
       const sourceUrl =
         details?.detailPageUrl?.trim() ||
         `${cleanBase}/suche/${encodeURIComponent(registerNumber)}/${encodeURIComponent(entryId)}`;

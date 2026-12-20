@@ -15,7 +15,9 @@ export const MAJOR_DONATIONS = 'political_donation:major_35k';
 export function donationRules(profile: RuleProfile, decisions: PersonalDecision[]) {
   return [
     ...profile.donationExclusions,
-    ...decisions.flatMap(d => d.decisionKind === 'exclusion_donation' && d.donationRule ? [d.donationRule] : []),
+    ...decisions.flatMap((d) =>
+      d.decisionKind === 'exclusion_donation' && d.donationRule ? [d.donationRule] : []
+    ),
   ];
 }
 
@@ -24,13 +26,21 @@ export function matchesDonationRole(rule: DonationExclusionRule, role: Relations
 }
 
 // A major-only check covers amounts strictly above EUR 35,000. The user's minimum is inclusive.
-export function requiredChecks(profile: RuleProfile, rules: DonationExclusionRule[], roles?: RelationshipRole[]) {
-  const requirements = new Map(profile.activeCriteria.map(c => [c, profile.violationLookbackMonths]));
+export function requiredChecks(
+  profile: RuleProfile,
+  rules: DonationExclusionRule[],
+  roles?: RelationshipRole[]
+) {
+  const requirements = new Map(
+    profile.activeCriteria.map((c) => [c, profile.violationLookbackMonths])
+  );
   for (const topic of activeTopics(profile)) {
     const defaultRecipients = new Set(
-      (DEFAULT_TOPICS.find(d => d.id === topic.id)?.donationRecipients ?? []).map(r => r.trim().toLowerCase())
+      (DEFAULT_TOPICS.find((d) => d.id === topic.id)?.donationRecipients ?? []).map((r) =>
+        r.trim().toLowerCase()
+      )
     );
-    const hasCustomRecipient = topic.donationRecipients.some(r => {
+    const hasCustomRecipient = topic.donationRecipients.some((r) => {
       const clean = r.trim().toLowerCase();
       return clean && !defaultRecipients.has(clean);
     });
@@ -42,7 +52,7 @@ export function requiredChecks(profile: RuleProfile, rules: DonationExclusionRul
     }
   }
   for (const rule of rules) {
-    if (roles && !roles.some(role => matchesDonationRole(rule, role))) continue;
+    if (roles && !roles.some((role) => matchesDonationRole(rule, role))) continue;
     const criterion = rule.minAmountCents > 3_500_000 ? MAJOR_DONATIONS : 'political_donation';
     requirements.set(criterion, Math.max(requirements.get(criterion) ?? 0, rule.lookbackMonths));
   }
@@ -63,12 +73,16 @@ export function indexChecks(records: CheckRecord[]) {
 }
 
 export function matchesCriterion(check: CheckRecord, criterion: string) {
-  return check.criterion === criterion ||
-    (criterion === MAJOR_DONATIONS && check.criterion === 'political_donation');
+  return (
+    check.criterion === criterion ||
+    (criterion === MAJOR_DONATIONS && check.criterion === 'political_donation')
+  );
 }
 
 export function verifiedExpiry(
-  check: CheckRecord, months: number, now: number,
+  check: CheckRecord,
+  months: number,
+  now: number,
   evidence: ReturnType<EvidenceIndex['getEvidenceFor']>
 ) {
   if (!evidence.supports.length || evidence.disputes.length) return null;

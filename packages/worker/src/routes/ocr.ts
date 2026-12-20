@@ -1,9 +1,5 @@
 import type { Hono } from 'hono';
-import {
-  evaluateOcrResult,
-  validateGtin,
-  type OcrJobResponse,
-} from '@impact-scan/shared';
+import { evaluateOcrResult, validateGtin, type OcrJobResponse } from '@impact-scan/shared';
 import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexOcrClient } from '../ai/vertexClient.js';
 import { AiUsageRepository } from '../db/aiUsage.js';
@@ -76,8 +72,12 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
       return null;
     }
     const client = cachedClient;
-    if (client && (Object.keys(config) as (keyof typeof config)[])
-      .every(key => client.config[key] === config[key])) {
+    if (
+      client &&
+      (Object.keys(config) as (keyof typeof config)[]).every(
+        (key) => client.config[key] === config[key]
+      )
+    ) {
       return client;
     }
     cachedClient = new VertexOcrClient(config, fetchFn, now);
@@ -112,10 +112,7 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
 
     const requestId = String(formData.get('requestId') ?? '').trim();
     if (requestId.length < 8 || requestId.length > 128) {
-      return c.json(
-        { error: 'invalid_request_id', message: 'Ungültige OCR-Auftrags-ID.' },
-        400
-      );
+      return c.json({ error: 'invalid_request_id', message: 'Ungültige OCR-Auftrags-ID.' }, 400);
     }
 
     const rawGtin = String(formData.get('gtin') ?? '').trim();
@@ -165,7 +162,8 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
     const nowDate = now();
     const nowIso = nowDate.toISOString();
     // Allow time for OAuth (10s), inference and persistence before another POST can take over.
-    const inferenceMs = mode === 'background' ? vertexClient.config.bgTimeoutMs : vertexClient.config.uiTimeoutMs;
+    const inferenceMs =
+      mode === 'background' ? vertexClient.config.bgTimeoutMs : vertexClient.config.uiTimeoutMs;
     const lockExpiresAt = new Date(nowDate.getTime() + 15_000 + inferenceMs).toISOString();
 
     const lock = await repo.createOrLockOcrJob({
@@ -214,7 +212,10 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
         retryAfterSeconds: existing.retry_after_seconds,
         updatedAt: existing.updated_at,
       };
-      return c.json(pending, existing.status === 'processing' || existing.status === 'queued' ? 202 : 200);
+      return c.json(
+        pending,
+        existing.status === 'processing' || existing.status === 'queued' ? 202 : 200
+      );
     }
 
     // Reserve daily OCR slot atomically BEFORE contacting Vertex AI
@@ -385,7 +386,8 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
     }
 
     // Only a POST with the original image hash can acquire the expired lock.
-    const expired = job.status === 'processing' &&
+    const expired =
+      job.status === 'processing' &&
       (!job.lock_expires_at || Date.parse(job.lock_expires_at) <= now().getTime());
     const response: OcrJobResponse = {
       requestId: job.request_id,

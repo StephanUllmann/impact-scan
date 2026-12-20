@@ -1,6 +1,10 @@
 import { matchesDonationRole } from './checks.js';
 import type {
-  DonationExclusionRule, EvaluationHit, EventRecord, RuleProfile, SnapshotData,
+  DonationExclusionRule,
+  EvaluationHit,
+  EventRecord,
+  RuleProfile,
+  SnapshotData,
 } from './schemas.js';
 import type { EvidenceIndex } from './evidence.js';
 import type { ReachableActorNode } from './relationships.js';
@@ -25,8 +29,15 @@ function sortHitsDeterministically(hits: EvaluationHit[]): EvaluationHit[] {
 }
 
 export function evaluateEvents({
-  data, evalMs, reachableNodes, profile, excludedActorIds, donationExclusions,
-  getEvidenceFor, allEvidenceIdsReferenced, gaps,
+  data,
+  evalMs,
+  reachableNodes,
+  profile,
+  excludedActorIds,
+  donationExclusions,
+  getEvidenceFor,
+  allEvidenceIdsReferenced,
+  gaps,
 }: EvidenceIndex & {
   data: SnapshotData;
   evalMs: number;
@@ -122,11 +133,14 @@ export function evaluateEvents({
       }
 
       // A topic fact with only a start date is still going on, e.g. a running business in a country.
-      const ongoing = supportedTopicId(ev) !== null && !ev.occurredOn && !ev.periodEnd &&
+      const ongoing =
+        supportedTopicId(ev) !== null &&
+        !ev.occurredOn &&
+        !ev.periodEnd &&
         (parseIsoMs(ev.periodStart) ?? Infinity) <= evalMs;
       const eventDateIso = ongoing
         ? new Date(evalMs).toISOString()
-        : ev.occurredOn ?? ev.periodEnd ?? ev.periodStart;
+        : (ev.occurredOn ?? ev.periodEnd ?? ev.periodStart);
       const eventMs = parseIsoMs(eventDateIso);
 
       // Verify inheritance validity for indirect/controlling actors
@@ -159,7 +173,10 @@ export function evaluateEvents({
 
       // Political donations: private individuals never count as the company (A15), only as its owner above
       if (ev.category === 'political_donation' && ev.donation) {
-        if (ev.donation.donorKind !== 'legal_entity' || ev.proceduralStatus !== 'official_disclosure') {
+        if (
+          ev.donation.donorKind !== 'legal_entity' ||
+          ev.proceduralStatus !== 'official_disclosure'
+        ) {
           continue;
         }
 

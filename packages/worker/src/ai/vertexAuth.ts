@@ -27,7 +27,12 @@ export interface VertexConfig {
   outputPricePer1mMicroUsd: number;
 }
 
-function parsePositiveInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+function parsePositiveInt(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
   if (!raw) return fallback;
   const n = Number.parseInt(raw, 10);
   if (!Number.isFinite(n) || n < min) return fallback;

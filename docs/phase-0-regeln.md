@@ -18,16 +18,16 @@ Das Ziel ist eine kurze, erklärbare Kaufhilfe. Die folgenden Startwerte sind Pr
 
 ## Fachliches Datenmodell für D1
 
-| Gegenstand | Wesentliche Angaben |
-| --- | --- |
-| Produkt und Beobachtung | Interne Produkt-ID, GTIN als Text, Marke, Packungsbeobachtung mit Zeitpunkt, Originalkennzeichen, Lesart und Bestätigung. Mehrere Beobachtungen je GTIN. |
-| Akteur | Stabile interne ID, Art (Marke, Betrieb, Rechtsträger, Konzern), vollständiger Name, Sitz, externe Kennungen und beliebig viele Aliase. |
-| Beziehung | Ausgang, Rolle, Ziel, gültig von/bis, geprüft am, erneut prüfen bis, Belegstatus und Belegverweise. Mehrere gleichzeitige Beziehungen möglich. |
-| Ereignis | Akteur, Kategorie, Typ, Ort, Datum oder Zeitraum, strukturierte Angaben, Verfahrensstand, Korrektur- oder Abhilfebezug. Bei Spenden Betrag in Cent, Währung, Empfänger, Meldungsart und Quellenschlüssel. |
-| Beleg | Quelle, Datensatz-ID, URL, Dokumentversion, genaue Stelle, Veröffentlichungs- und Abrufdatum, Nutzungsgrenze. Zuordnung einzeln zu jeder gestützten oder bestrittenen Aussage. |
-| Prüfung | Akteur, Kriterium, Zeitraum, Quellenstand, Abdeckung, Lücken, Ergebnis und nächste Prüfung. Auch ein geprüfter Zeitraum ohne Treffer ist dokumentierbar. |
-| Persönliche Entscheidung | Ziel und Geltungsbereich, Regel oder eigener Status, Notiz, Zeitstempel. Getrennt von Quellen und automatischer Bewertung. |
-| Abgeleitete Bewertung | Status, auslösende Regel, beteiligte Beleg- und Beziehungs-IDs, Prüfstand, Regelversion und frühestes Ablaufdatum. Jederzeit neu berechenbar. |
+| Gegenstand               | Wesentliche Angaben                                                                                                                                                                                       |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Produkt und Beobachtung  | Interne Produkt-ID, GTIN als Text, Marke, Packungsbeobachtung mit Zeitpunkt, Originalkennzeichen, Lesart und Bestätigung. Mehrere Beobachtungen je GTIN.                                                  |
+| Akteur                   | Stabile interne ID, Art (Marke, Betrieb, Rechtsträger, Konzern), vollständiger Name, Sitz, externe Kennungen und beliebig viele Aliase.                                                                   |
+| Beziehung                | Ausgang, Rolle, Ziel, gültig von/bis, geprüft am, erneut prüfen bis, Belegstatus und Belegverweise. Mehrere gleichzeitige Beziehungen möglich.                                                            |
+| Ereignis                 | Akteur, Kategorie, Typ, Ort, Datum oder Zeitraum, strukturierte Angaben, Verfahrensstand, Korrektur- oder Abhilfebezug. Bei Spenden Betrag in Cent, Währung, Empfänger, Meldungsart und Quellenschlüssel. |
+| Beleg                    | Quelle, Datensatz-ID, URL, Dokumentversion, genaue Stelle, Veröffentlichungs- und Abrufdatum, Nutzungsgrenze. Zuordnung einzeln zu jeder gestützten oder bestrittenen Aussage.                            |
+| Prüfung                  | Akteur, Kriterium, Zeitraum, Quellenstand, Abdeckung, Lücken, Ergebnis und nächste Prüfung. Auch ein geprüfter Zeitraum ohne Treffer ist dokumentierbar.                                                  |
+| Persönliche Entscheidung | Ziel und Geltungsbereich, Regel oder eigener Status, Notiz, Zeitstempel. Getrennt von Quellen und automatischer Bewertung.                                                                                |
+| Abgeleitete Bewertung    | Status, auslösende Regel, beteiligte Beleg- und Beziehungs-IDs, Prüfstand, Regelversion und frühestes Ablaufdatum. Jederzeit neu berechenbar.                                                             |
 
 Rollen getrennt führen. Eine Marke gehört einem Inhaber (`brand_owned_by`). Die Packung kann hergestellt (`manufactured_by`), verpackt (`packaged_by`) oder nur einem letzten Bearbeitungsbetrieb zugeordnet sein (`last_handled_by`). Weitere Rollen sind Vertrieb (`distributed_by`), Betreiber (`operated_by`), Eigentum (`owned_by`), Kontrolle (`controlled_by`) und bilanzielle Konsolidierung (`consolidated_by`). Jede Rolle braucht den dafür passenden Nachweis.
 
@@ -44,13 +44,13 @@ Rollen getrennt führen. Eine Marke gehört einem Inhaber (`brand_owned_by`). Di
 
 ### Reihenfolge für die kurze Anzeige
 
-| Vorrang | Ergebnis | Auslöser und Erklärung |
-| --- | --- | --- |
-| 1 | 🔴 Meiden | Aktueller, eindeutig zugeordneter Treffer einer persönlichen Ausschlussregel. „Dein Ausschluss trifft auf den Markeninhaber zu.“ |
-| 2 | 🟠 Bedenken | Aktueller, belegter Warnhinweis. „Bestätigter Umweltverstoß beim Betreiber.“ |
-| 3 | 🕓 Veraltet | Ein früher belastbares Ergebnis lässt sich wegen abgelaufener Prüfung nicht mehr aktuell bestätigen. Datum und letzte Einschätzung im Detail. |
-| 4 | ⚪ Unbekannt | Fehlende, mehrdeutige oder widersprüchliche Zuordnung, dünne Quellenlage oder unvollständiger Prüfumfang. Konkrete Lücke in einem Satz nennen. |
-| 5 | 🟢 Unauffällig | Vollständige aktuelle Prüfung im gewählten Umfang ohne zutreffende Warn- oder Ausschlussregel. „Keine Treffer nach deinen Kriterien.“ |
+| Vorrang | Ergebnis       | Auslöser und Erklärung                                                                                                                         |
+| ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | 🔴 Meiden      | Aktueller, eindeutig zugeordneter Treffer einer persönlichen Ausschlussregel. „Dein Ausschluss trifft auf den Markeninhaber zu.“               |
+| 2       | 🟠 Bedenken    | Aktueller, belegter Warnhinweis. „Bestätigter Umweltverstoß beim Betreiber.“                                                                   |
+| 3       | 🕓 Veraltet    | Ein früher belastbares Ergebnis lässt sich wegen abgelaufener Prüfung nicht mehr aktuell bestätigen. Datum und letzte Einschätzung im Detail.  |
+| 4       | ⚪ Unbekannt   | Fehlende, mehrdeutige oder widersprüchliche Zuordnung, dünne Quellenlage oder unvollständiger Prüfumfang. Konkrete Lücke in einem Satz nennen. |
+| 5       | 🟢 Unauffällig | Vollständige aktuelle Prüfung im gewählten Umfang ohne zutreffende Warn- oder Ausschlussregel. „Keine Treffer nach deinen Kriterien.“          |
 
 Eine belegte Warnung beim Markeninhaber bleibt sichtbar, auch wenn der Abfüller fehlt. Eine strittige Verbindung selbst darf keine Warnung tragen. Ein widerrufener Beleg wird sofort entfernt und das Ergebnis neu berechnet. „Veraltet“ gilt nur bei Zeitablauf. Fehlende Informationen über kleine Unternehmen führen weder zur Aufwertung noch zur Abwertung. Unter dem breiten Startprofil ist anfangs viel Grau zu erwarten.
 
