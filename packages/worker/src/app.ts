@@ -5,6 +5,7 @@ import {
   DecisionUpsertRequestSchema,
   catalogState,
   evaluateProduct,
+  findActorsForHealthMark,
   parseHealthMark,
   validateGtin,
   collectEvidence,
@@ -15,6 +16,7 @@ import {
 } from '@impact-scan/shared';
 import { createAccessAuthMiddleware } from './auth/access.js';
 import { ImpactScanRepository } from './db/repository.js';
+import { registerOcrRoutes } from './routes/ocr.js';
 import { OpenFoodFactsClient } from './services/openFoodFacts.js';
 import type { Env, WorkerDeps } from './types.js';
 
@@ -39,7 +41,12 @@ export function createApp(deps: WorkerDeps = {}) {
   app.use('/api/*', createAccessAuthMiddleware(fetchFn, now));
 
   app.get('/api/login', c => c.redirect('/'));
-  app.use('/api/*', bodyLimit({ maxSize: 32 * 1024 }));
+  app.use('/api/*', async (c, next) => {
+    const maxSize = /^\/api\/scans\/[^/]+\/ocr$/.test(c.req.path) ? 1200 * 1024 : 32 * 1024;
+    return bodyLimit({ maxSize })(c, next);
+  });
+
+  registerOcrRoutes(app, deps);
 
   // Read-only fast lookup (zero cost-triggering writes!)
   app.get('/api/lookup', async (c) => {
@@ -253,9 +260,7 @@ export function createApp(deps: WorkerDeps = {}) {
     // Save pack-specific manual mark observation if provided and product exists
     let currentPack: CurrentPackContext | null = null;
     if (parsedMark?.ok) {
-      const matchingActors = data.actors.filter(
-        (a) => a.externalIds.health_mark === parsedMark!.mark.normalized
-      );
+      const matchingActors = findActorsForHealthMark(data.actors, parsedMark.mark);
       const resolvedActorId = matchingActors.length === 1 ? matchingActors[0]!.id : null;
       const ambiguousIds = matchingActors.length > 1 ? matchingActors.map((a) => a.id) : [];
 
