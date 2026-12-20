@@ -86,9 +86,9 @@ Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ei
 
 ### Phase 3 · Belegte Recherche ausbauen
 
-- [ ] Wikidata und Wikipedia für Kandidaten, GLEIF für Konsolidierungsbeziehungen und DIP für Unternehmensspenden integrieren. Lobbyregister gemäß Quellenmatrix einbinden.
-- [ ] Versionierte Importe, Belegprüfung, Konfliktbehandlung und persönliche Auswahlregeln vervollständigen. Quellenabdeckung je Kategorie sichtbar machen.
-- [ ] Umwelt- und Arbeitsereignisse über geprüfte Einzelnachweise ergänzen. KI-Extraktion nur dort ergänzen, wo deterministische Verarbeitung Lücken lässt.
+- [x] Wikidata und Wikipedia für Kandidaten, GLEIF für Konsolidierungsbeziehungen und DIP für Unternehmensspenden integrieren. Lobbyregister gemäß Quellenmatrix einbinden.
+- [x] Versionierte Importe, Belegprüfung, Konfliktbehandlung und persönliche Auswahlregeln vervollständigen. Quellenabdeckung je Kategorie sichtbar machen.
+- [x] Umwelt- und Arbeitsereignisse über geprüfte Einzelnachweise ergänzen. KI-Extraktion nur dort ergänzen, wo deterministische Verarbeitung Lücken lässt.
 
 ### Phase 4 · Mit realen Einkäufen verbessern
 

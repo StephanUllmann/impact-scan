@@ -77,6 +77,7 @@ pnpm --filter @impact-scan/worker exec wrangler secret put VERTEX_SERVICE_ACCOUN
 ```
 
 4. `VERTEX_LOCATION` (Standard: `global` für `gemini-helium`), `VERTEX_OCR_MODEL`, `AI_OCR_THINKING_LEVEL` (Standard: `LOW`) und die atomaren Tageskontingente (`AI_OCR_DAILY_LIMIT`, `AI_DOC_DAILY_LIMIT`) stehen konfigurierbar in `packages/worker/wrangler.json`. Im Tab **Daten** der PWA siehst du täglich Verbrauch, Tokens einschließlich Reasoning und geschätzte Kosten je bestätigter Zuordnung.
+5. **Optional (Phase 3):** Für automatisierte Abfragen bei Bundestag DIP und Lobbyregister API v2 können `DIP_API_KEY` und `LOBBYREGISTER_API_KEY` als Worker-Secrets hinterlegt werden (`wrangler secret put DIP_API_KEY` / `LOBBYREGISTER_API_KEY`). Wikidata, Wikipedia, GLEIF sowie alle strukturierten Importe funktionieren ohne zusätzliche Schlüssel.
 
 ## Spätere Releases
 

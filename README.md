@@ -2,13 +2,13 @@
 
 Private, offline-fähige PWA für den Supermarkt. Ein Scan zeigt eine kurze Einschätzung mit Begründung oder merkt das Produkt für später vor. Die Grundlage bilden überprüfbare Angaben zu Produkten, Betrieben, Eigentumsverhältnissen und konkreten Ereignissen.
 
-**Stand 20.12.2026** · Phase 0 abgeschlossen · Phase 1 & Phase 2 implementiert (Etikettenfoto-Zuschnitt, optionale Vertex-AI-OCR mit Tageskontingent & Korrekturfluss; physischer Gerätetest auf Zieltelefon steht noch aus).
+**Stand 20.12.2026** · Phase 0 abgeschlossen · Phase 1, Phase 2 & Phase 3 implementiert (belegte Quellen-Clients für Wikidata/Wikipedia, GLEIF Level 2, Bundestag DIP & Lobbyregister, versionierte Importe, Konfliktprüfung, PRTR/Einzelnachweise, optionale Dokumentextraktion & erweiterte persönliche Regeln).
 
 ## Struktur
 
-- `packages/shared` – GTIN-Prüfung, EU-Identitätskennzeichen-Parser (alte/neue Formate & `EG`/`EU`), deterministische OCR-Kandidaten- & Verwechslungsprüfung, Zod-Verträge, SHA-256-Snapshot-Prüfung und Regel-Engine (identisch für Worker und PWA)
-- `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Cloudflare Access JWT-Prüfung + Open-Food-Facts-API-v3-Client + optionaler Vertex-AI-OCR-Client mit OAuth-Token-Cache, atomaren Tageskontingenten und Token-/Kostenmessung)
-- `packages/pwa` – Installierbare Offline-PWA (React + Vite + Service Worker + IndexedDB + lokaler Barcode-Scanner + optionaler Etikettenfoto-Zuschnitt mit sofortiger Bildlöschung und nicht blockierender Vorschlagskorrektur)
+- `packages/shared` – GTIN-Prüfung, EU-Identitätskennzeichen-Parser (alte/neue Formate & `EG`/`EU`), deterministische OCR-Kandidaten- & Verwechslungsprüfung, Phase-3-Quellenverträge (DIP-Deduplizierung A15/A16, Wikidata-Kandidatenprüfung, Import-Validierung & Quellenabdeckung je Kategorie), Zod-Verträge, SHA-256-Snapshot-Prüfung und Regel-Engine (identisch für Worker und PWA)
+- `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Cloudflare Access JWT-Prüfung + Open-Food-Facts-API-v3-Client + Phase-3-Clients für Wikidata/Wikipedia, GLEIF Level 2, Bundestag DIP & Lobbyregister + versionierte Import-/Prüf-APIs für DIP, PRTR & Einzelnachweise + optionaler Vertex-AI-OCR- & Dokumentextraktions-Client mit `gemini-helium`, OAuth-Token-Cache und getrennten atomaren Tageskontingenten)
+- `packages/pwa` – Installierbare Offline-PWA (React + Vite + Service Worker + IndexedDB + lokaler Barcode-Scanner + optionaler Etikettenfoto-Zuschnitt mit sofortiger Bildlöschung, nicht blockierender Vorschlagskorrektur, Spenden-Ausschlussregeln, Quellenabdeckung je Kategorie & Kandidaten-/Konfliktprüfung)
 
 ## Wie oft wird recherchiert?
 
