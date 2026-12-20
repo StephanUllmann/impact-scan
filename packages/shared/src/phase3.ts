@@ -243,9 +243,11 @@ type DipIdentity = Pick<DipDonationInput,
   'noticeReceivedDate' | 'publishedAt' | 'amountCents' | 'documentNumber' | 'currency'>;
 
 export function dipIdentity(rec: DipIdentity): string {
-  const period = rec.reportType === 'annual_summary'
-    ? [rec.periodStart?.slice(0, 4), rec.periodEnd?.slice(0, 4)]
-    : (rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt ?? '').slice(0, 10);
+  const date = rec.donationDate ?? rec.noticeReceivedDate ?? rec.publishedAt;
+  const precision = rec.reportType === 'annual_summary' ? 4 : 10;
+  const period = rec.reportType === 'single_major_donation' && date
+    ? date.slice(0, 10)
+    : [rec.periodStart?.slice(0, precision), rec.periodEnd?.slice(0, precision)];
   return JSON.stringify([
     rec.actorId, normalizeLookupKey(rec.recipient), rec.reportType, period,
     rec.amountCents, rec.currency, normalizeLookupKey(rec.documentNumber),

@@ -176,6 +176,16 @@ export class SourceRepository {
       this.db
         .prepare('UPDATE actors SET external_ids_json = json_patch(external_ids_json, ?), updated_at = ? WHERE id = ?')
         .bind(JSON.stringify(nextExternalIds), nowIso, actor.id),
+      // A successful lookup covers both levels, including missing parents and reporting exceptions.
+      this.db.prepare(`
+        DELETE FROM statement_evidence
+        WHERE statement_type = 'actor_relationship' AND stance = 'supports'
+          AND evidence_id GLOB 'ev-gleif-*'
+          AND statement_id IN (
+            SELECT id FROM actor_relationships WHERE source_actor_id = ?
+              AND role = 'consolidated_by' AND id GLOB 'rel-gleif-*'
+          )
+      `).bind(actor.id),
     ];
 
     let savedRelationships = 0;
@@ -227,8 +237,6 @@ export class SourceRepository {
             nowIso,
             nowIso
           ),
-        // This evidence ID is reused when the parent changes and must not keep supporting the former one.
-        this.db.prepare('DELETE FROM statement_evidence WHERE evidence_id = ?').bind(evId),
         this.db
           .prepare(
             `INSERT OR REPLACE INTO actor_relationships
@@ -255,6 +263,16 @@ export class SourceRepository {
     }
 
     statements.push(
+      // Retire only former GLEIF links without independent support.
+      this.db.prepare(`
+        UPDATE actor_relationships SET evidence_status = 'revoked', checked_at = ?
+        WHERE source_actor_id = ? AND role = 'consolidated_by' AND id GLOB 'rel-gleif-*'
+          AND evidence_status = 'confirmed' AND NOT EXISTS (
+            SELECT 1 FROM statement_evidence se JOIN evidence e ON e.id = se.evidence_id
+            WHERE se.statement_type = 'actor_relationship' AND se.statement_id = actor_relationships.id
+              AND se.stance = 'supports' AND e.retracted_at IS NULL
+          )
+      `).bind(nowIso, actor.id),
       this.db
         .prepare(
           `INSERT INTO import_runs

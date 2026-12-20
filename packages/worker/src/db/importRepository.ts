@@ -2,6 +2,7 @@ import {
   dipIdentity, nextResearchAt, validateImportBatch,
   type DipImportBatchRequest, type ImportRun, type PrtrImportBatchRequest, type VerifiedIncidentBatchRequest,
 } from '@impact-scan/shared';
+import { EVIDENCE_CONFLICT, insertManualEvidence, publishEvidenceBatch } from './manualEvidence.js';
 import { planDipImport } from './dipVersions.js';
 import { slugId, UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 import { publishVersion } from './repository.js';
@@ -247,7 +248,8 @@ export class ImportRepository {
                CASE WHEN EXISTS (
                  SELECT 1 FROM events WHERE actor_id = ? AND category = 'political_donation'
                    AND event_type = 'single_major_donation' AND retracted_at IS NULL
-                   AND date(occurred_on) BETWEEN date(?) AND date(?)
+                   AND date(COALESCE(occurred_on, period_end, period_start))
+                     BETWEEN COALESCE(date(?), '0000-01-01') AND date(?)
                ) THEN 'findings' ELSE 'no_findings' END, ?, ?)`
           )
           .bind(
@@ -436,18 +438,19 @@ export class ImportRepository {
       recordCount: batch.records.length,
     });
     await this.validateActors(batch.records.map(r => r.actorId), validation.errors);
-    if (validation.errors.length) {
+    const reject = async (errors: string[]) => {
       const importRunId = await this.recordFailedImportRun({
         sourceName: 'Geprüfte Einzelnachweise (Umwelt/Arbeit)',
         sourceVersion: batch.sourceVersion ?? batch.importVersion,
         checkedPeriod: batch.checkedPeriod,
         importVersion: batch.importVersion,
         usageRestriction: null,
-        notes: validation.errors.join(' '),
+        notes: errors.join(' '),
         nowIso,
       });
-      return { ok: false, errors: validation.errors, importRunId };
-    }
+      return { ok: false as const, errors, importRunId };
+    };
+    if (validation.errors.length) return reject(validation.errors);
 
     const importRunId = `imp-inc-${slugId(batch.importVersion)}-${crypto.randomUUID().slice(0, 8)}`;
     const statements: D1PreparedStatement[] = [];
@@ -460,26 +463,12 @@ export class ImportRepository {
 
       importedCount++;
       statements.push(
-        this.db
-          .prepare(
-            `INSERT INTO evidence
-             (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ${UPDATE_EXISTING_EVIDENCE}`
-          )
-          .bind(
-            evidenceId,
-            rec.evidence.sourceName,
-            rec.evidence.datasetId ?? rec.caseNumber,
-            rec.evidence.url ?? null,
-            rec.evidence.documentVersion ?? null,
-            citationLocator,
-            rec.evidence.publishedAt ?? rec.occurredOn ?? null,
-            rec.evidence.retrievedAt ?? nowIso,
-            rec.evidence.usageRestriction ?? null,
-            null, // Only the event is retracted; the document may support other incidents.
-            nowIso
-          ),
+        insertManualEvidence(this.db, {
+          ...rec.evidence,
+          id: evidenceId,
+          datasetId: rec.evidence.datasetId ?? rec.caseNumber,
+          citationLocator,
+        }, nowIso, 'incident'),
         this.db
           .prepare(
             `INSERT OR REPLACE INTO events
@@ -529,7 +518,7 @@ export class ImportRepository {
       publishVersion(this.db, nowIso)
     );
 
-    await this.db.batch(statements);
+    if (!await publishEvidenceBatch(this.db, statements)) return reject([EVIDENCE_CONFLICT]);
     return { ok: true, importRunId, importedCount };
   }
 }

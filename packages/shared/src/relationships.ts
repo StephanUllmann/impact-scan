@@ -120,6 +120,8 @@ export function resolveControlPaths({
 
       // Consolidation alone does NOT trigger inheritance (Phase 0 rule & A14/GLEIF)
       if (rel.role === 'consolidated_by') {
+        // Old snapshots can still contain a former parent with no supporting document.
+        if (!evInfo.supports.length) continue;
         involvedActors.push({
           actorId: targetActor.id,
           actorName: targetActor.name,

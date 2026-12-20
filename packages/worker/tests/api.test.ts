@@ -366,6 +366,18 @@ function setupCatalog(status = 404) {
 }
 
 describe('Catalog freshness and durable scan claims', () => {
+  it('keeps an explicit OFF revocation across a catalog refresh', async () => {
+    const api = setupCatalog(200);
+    expect((await api.post('first-job')).status).toBe(200);
+    const id = 'ev-off-4008452027596';
+    await api.db.prepare('UPDATE evidence SET retracted_at = ? WHERE id = ?').bind(FIXED_NOW.toISOString(), id).run();
+    api.setTime('2027-02-01T12:00:00Z');
+    expect((await api.post('second-job')).status).toBe(200);
+    expect(api.calls()).toBe(2);
+    expect(await api.db.prepare('SELECT retracted_at FROM evidence WHERE id = ?').bind(id).first('retracted_at'))
+      .toBe(FIXED_NOW.toISOString());
+  });
+
   it.each([200, 404])('reuses OFF %i for one month across jobs and manual observations', async status => {
     const api = setupCatalog(status);
     api.setTime('2027-01-31T12:00:00Z');
@@ -379,6 +391,7 @@ describe('Catalog freshness and durable scan claims', () => {
     if (status === 200) {
       expect(fresh.product?.name).toBe('Version 2');
       const lookup = await (await api.get('/api/lookup?gtin=4008452027596')).json() as LookupResponse;
+      expect(lookup.evidence).toContainEqual(expect.objectContaining({ id: 'ev-off-4008452027596', retractedAt: null }));
       expect(lookup.observations.map(o => o.readMethod).sort()).toEqual(['manual_mark', 'off_candidate']);
       expect(lookup.observations.every(o => o.normalizedMark === 'DE BY-103 EG')).toBe(true);
     } else {

@@ -548,8 +548,9 @@ export class ImpactScanRepository {
       ).bind(params.gtin),
       this.db.prepare("DELETE FROM pack_observations WHERE gtin = ? AND read_method = 'off_candidate'")
         .bind(params.gtin),
-      this.db.prepare("UPDATE evidence SET retracted_at = ? WHERE dataset_id = ? AND source_name = 'Open Food Facts API v3'")
-        .bind(params.nowIso, params.gtin),
+      this.db.prepare(`UPDATE evidence SET retracted_at = ?
+        WHERE dataset_id = ? AND source_name = 'Open Food Facts API v3' AND id <> ? AND retracted_at IS NULL`)
+        .bind(params.nowIso, params.gtin, evidenceId),
       this.db
         .prepare(
           `INSERT INTO products (id, gtin, name, brand_text, source, source_updated_at, created_at, updated_at)

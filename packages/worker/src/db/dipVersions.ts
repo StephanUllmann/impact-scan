@@ -21,7 +21,9 @@ interface StoredVersion {
 }
 
 function storedIdentity(row: StoredVersion) {
-  return row.identity ?? dipIdentity({ ...row, noticeReceivedDate: null });
+  // Older imports used an empty day for all period-only single donations.
+  if (row.identity && (row.donationDate || row.reportType === 'annual_summary')) return row.identity;
+  return dipIdentity({ ...row, noticeReceivedDate: null });
 }
 
 function validateKeys(records: DipDonationInput[], stored: Map<string, StoredVersion>): string[] {
@@ -65,7 +67,8 @@ export async function planDipImport(db: D1Database, records: DipDonationInput[])
     WHERE e.category = 'political_donation' AND (
       json_extract(e.donation_json, '$.sourceKey') IN (SELECT value FROM json_each(?))
       OR (e.retracted_at IS NULL AND (e.dip_identity IN (SELECT value FROM json_each(?))
-        OR (e.dip_identity IS NULL AND e.actor_id IN (SELECT value FROM json_each(?)))))
+        OR ((e.dip_identity IS NULL OR (e.occurred_on IS NULL AND e.event_type = 'single_major_donation'))
+          AND e.actor_id IN (SELECT value FROM json_each(?)))))
     )
   `).bind(
     JSON.stringify(keys), JSON.stringify(batch.accepted.map(dipIdentity)),
