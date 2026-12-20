@@ -239,4 +239,31 @@ export class GleifClient {
       records,
     };
   }
+
+  async searchByName(
+    name: string,
+    limit = 3
+  ): Promise<Array<{ lei: string; legalName: string; seat: string | null; status: string; sourceUrl: string }>> {
+    const clean = name.trim();
+    if (clean.length < 3) return [];
+    const cleanBase = this.baseUrl.replace(/\/+$/, '');
+    const url = `${cleanBase}/lei-records?filter[fulltext]=${encodeURIComponent(clean)}&page[size]=${limit}`;
+    const res = await this.getJson(url);
+    if (!res.ok) return [];
+    const rows = (res.data as { data?: RawLeiRecord[] }).data ?? [];
+    return rows
+      .map((row) => {
+        const lei = row.attributes?.lei ?? row.id ?? '';
+        const legalName = row.attributes?.entity?.legalName?.name?.trim() ?? '';
+        if (!lei || !legalName) return null;
+        return {
+          lei,
+          legalName,
+          seat: formatSeat(row.attributes?.entity?.legalAddress),
+          status: row.attributes?.entity?.status ?? 'ACTIVE',
+          sourceUrl: `${cleanBase}/lei-records/${encodeURIComponent(lei)}`,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+  }
 }
