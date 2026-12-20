@@ -1,7 +1,9 @@
 import {
   AiUsageSummarySchema,
   ConfirmScanObservationResponseSchema,
+  ImportRunSchema,
   OcrJobResponseSchema,
+  PendingReviewItemSchema,
   PersonalDecisionSchema,
   ScanJobResponseSchema,
   SnapshotMetaSchema,
@@ -12,11 +14,14 @@ import type {
   ConfirmScanObservationResponse,
   CreateScanRequest,
   DecisionUpsertRequest,
+  ImportRun,
   OcrJobResponse,
+  PendingReviewItem,
   PersonalDecision,
   ScanJobResponse,
   SnapshotMeta,
   SnapshotPayload,
+  StatementReviewRequest,
 } from '@impact-scan/shared';
 
 export class AccessExpiredError extends Error {
@@ -201,5 +206,28 @@ export class ImpactScanApiClient {
   async getAiUsage(): Promise<AiUsageSummary> {
     const res = await this.requestJson<AiUsageSummary>('/api/ai/usage');
     return AiUsageSummarySchema.parse(res.data);
+  }
+
+  async listPendingReviews(): Promise<PendingReviewItem[]> {
+    const res = await this.requestJson<{ items: PendingReviewItem[] }>('/api/review/pending');
+    return PendingReviewItemSchema.array().parse(res.data.items);
+  }
+
+  async reviewStatement(
+    body: StatementReviewRequest
+  ): Promise<{ ok: boolean; snapshotVersion: string }> {
+    const res = await this.requestJson<{ ok: boolean; snapshotVersion: string }>(
+      '/api/review/statements',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    );
+    return res.data;
+  }
+
+  async listImportRuns(): Promise<ImportRun[]> {
+    const res = await this.requestJson<{ runs: ImportRun[] }>('/api/imports');
+    return ImportRunSchema.array().parse(res.data.runs);
   }
 }

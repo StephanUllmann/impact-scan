@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
-import type { AiUsageSummary, SnapshotPayload } from '@impact-scan/shared';
+import {
+  computeSnapshotCategoryCoverage,
+  type AiUsageSummary,
+  type CategoryCoverageStatus,
+  type PendingReviewItem,
+  type SnapshotPayload,
+  type StatementReviewRequest,
+} from '@impact-scan/shared';
 
 interface DataSyncViewProps {
   snapshot: SnapshotPayload | null;
@@ -10,13 +17,39 @@ interface DataSyncViewProps {
   pendingCount: number;
   lastError: string | null;
   aiUsage?: AiUsageSummary | null;
+  pendingReviews?: PendingReviewItem[];
   onSyncNow: () => Promise<void>;
+  onReviewStatement?: (req: StatementReviewRequest) => Promise<void>;
   onClearDevice: () => Promise<void>;
 }
 
 function formatMicroUsd(microUsd: number): string {
   const usd = microUsd / 1_000_000;
   return `$${usd.toFixed(4)}`;
+}
+
+function formatCoverageStatusDe(status: CategoryCoverageStatus): string {
+  switch (status) {
+    case 'covered':
+      return 'Abgedeckt';
+    case 'partial':
+      return 'Teilweise';
+    case 'expired':
+      return 'Abgelaufen';
+    case 'uncovered':
+      return 'Offen';
+  }
+}
+
+function formatImportOutcomeDe(outcome: 'success' | 'partial' | 'failed'): string {
+  switch (outcome) {
+    case 'success':
+      return 'Erfolgreich';
+    case 'partial':
+      return 'Teilweise';
+    case 'failed':
+      return 'Fehlgeschlagen';
+  }
 }
 
 export function DataSyncView({
@@ -27,10 +60,46 @@ export function DataSyncView({
   pendingCount,
   lastError,
   aiUsage = null,
+  pendingReviews = [],
   onSyncNow,
+  onReviewStatement,
   onClearDevice,
 }: DataSyncViewProps) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [sourceInput, setSourceInput] = useState<Record<string, string>>({});
+
+  const categoryCoverage = snapshot
+    ? computeSnapshotCategoryCoverage(snapshot.data, snapshot.meta.publishedAt)
+    : [];
+  const importRuns = snapshot?.data.importRuns ?? [];
+
+  async function handleReviewAction(
+    item: PendingReviewItem,
+    action: 'confirm' | 'dispute' | 'revoke'
+  ) {
+    if (!onReviewStatement) return;
+    setReviewingId(item.statementId);
+    try {
+      const citation = sourceInput[item.statementId]?.trim();
+      await onReviewStatement({
+        statementType: item.statementType,
+        statementId: item.statementId,
+        action,
+        ...(action === 'confirm' && citation
+          ? {
+              evidence: {
+                sourceName: 'Manuelle Primärbeleg-Prüfung',
+                citationLocator: citation,
+              },
+            }
+          : {}),
+        ...(action === 'dispute' && citation ? { reason: citation } : {}),
+      });
+    } finally {
+      setReviewingId(null);
+    }
+  }
 
   return (
     <div className="stack">
@@ -91,13 +160,142 @@ export function DataSyncView({
         )}
       </section>
 
+      {snapshot && (
+        <section className="card" aria-label="Quellenabdeckung je Kategorie">
+          <h2 className="card-title">Quellenabdeckung je Kategorie</h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Zeigt für alle gespeicherten Akteure, welche Prüfbereiche aktuell belegt sind und wo
+            noch Lücken bestehen.
+          </p>
+          <ul className="detail-list">
+            {categoryCoverage.map((cat) => (
+              <li key={cat.category}>
+                <div className="row-between">
+                  <strong>{cat.label}</strong>
+                  <span
+                    className={`pill ${cat.status === 'covered' ? 'pill--online' : 'pill--offline'}`}
+                  >
+                    {formatCoverageStatusDe(cat.status)}
+                  </span>
+                </div>
+                <div className="muted">
+                  {cat.checkedActors} / {cat.totalActors} Akteure geprüft
+                  {cat.latestCheckedAt ? ` · Stand ${cat.latestCheckedAt.slice(0, 10)}` : ''}
+                  {cat.findingsCount > 0 ? ` · ${cat.findingsCount} Befund(e)` : ''}
+                  {cat.infoCount > 0 ? ` · ${cat.infoCount} Hinweis(e)` : ''}
+                </div>
+                {cat.sourceVersions.length > 0 && (
+                  <div className="muted" style={{ fontSize: '0.75rem' }}>
+                    Quellenstand: {cat.sourceVersions.join(', ')}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {importRuns.length > 0 && (
+        <section className="card" aria-label="Letzte Importläufe und Quellenstände">
+          <h2 className="card-title">Quellen-Importläufe ({importRuns.length})</h2>
+          <ul className="detail-list">
+            {importRuns.slice(0, 10).map((run) => (
+              <li key={run.id}>
+                <div className="row-between">
+                  <strong>{run.sourceName}</strong>
+                  <span
+                    className={`pill ${run.outcome === 'success' ? 'pill--online' : 'pill--offline'}`}
+                  >
+                    {formatImportOutcomeDe(run.outcome)}
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: '0.8125rem' }}>
+                  Version: <span className="mono">{run.importVersion}</span> · Abruf{' '}
+                  {run.fetchedAt.slice(0, 10)}
+                  {run.checkedPeriod ? ` · Zeitraum: ${run.checkedPeriod}` : ''}
+                </div>
+                {run.notes && (
+                  <div className="muted" style={{ fontSize: '0.8125rem' }}>
+                    {run.notes}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {pendingReviews.length > 0 && onReviewStatement && (
+        <section className="card" aria-label="Offene Kandidaten und Konflikte prüfen">
+          <h2 className="card-title">
+            Offene Kandidaten & Konflikte ({pendingReviews.length})
+          </h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Wikidata-/Katalog-Kandidaten und strittige Aussagen werden erst nach Prüfung mit
+            Primärbeleg in die automatische Bewertung übernommen.
+          </p>
+          <ul className="detail-list">
+            {pendingReviews.map((item) => (
+              <li key={`${item.statementType}-${item.statementId}`} className="stack">
+                <div className="row-between">
+                  <strong>{item.summary}</strong>
+                  <span className="pill pill--offline">
+                    {item.status === 'disputed' ? 'Strittig' : 'Kandidat'}
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: '0.8125rem' }}>
+                  {item.roleOrCategory} · Belege: {item.evidenceCount} · Widersprüche:{' '}
+                  {item.disputeCount}
+                </div>
+                <input
+                  type="text"
+                  className="text-input"
+                  aria-label={`Primärbeleg oder Grund für ${item.summary}`}
+                  placeholder="Primärbeleg (z. B. HRB-Eintrag / Aktenzeichen) oder Konfliktgrund"
+                  value={sourceInput[item.statementId] ?? ''}
+                  onChange={(e) =>
+                    setSourceInput((prev) => ({ ...prev, [item.statementId]: e.target.value }))
+                  }
+                />
+                <div className="input-row">
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    disabled={!isOnline || reviewingId === item.statementId}
+                    onClick={() => void handleReviewAction(item, 'confirm')}
+                  >
+                    Mit Beleg bestätigen
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={!isOnline || reviewingId === item.statementId}
+                    onClick={() => void handleReviewAction(item, 'dispute')}
+                  >
+                    Strittig
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm"
+                    disabled={!isOnline || reviewingId === item.statementId}
+                    onClick={() => void handleReviewAction(item, 'revoke')}
+                  >
+                    Widerrufen
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {aiUsage && (
-        <section className="card" aria-label="Etiketten-OCR und Kontingent">
-          <h2 className="card-title">Etiketten-OCR & Tageskontingent</h2>
+        <section className="card" aria-label="KI-Kontingente und Verbrauch">
+          <h2 className="card-title">KI-Nutzung & Tageskontingente</h2>
           {!aiUsage.configured ? (
             <p className="muted" style={{ margin: 0 }}>
-              Vertex AI OCR ist auf dem Server nicht konfiguriert. Barcode-Scan und manuelle
-              Kennzeicheneingabe funktionieren vollständig ohne KI.
+              Vertex AI ist auf dem Server nicht konfiguriert. Barcode-Scan, manuelle
+              Kennzeicheneingabe und strukturierte Importe funktionieren vollständig ohne KI.
             </p>
           ) : (
             <ul className="detail-list">
@@ -107,22 +305,26 @@ export function DataSyncView({
                   {aiUsage.model} ({aiUsage.location})
                 </span>
               </li>
-              {aiUsage.features
-                .filter((f) => f.feature === 'ocr')
-                .map((ocr) => (
-                  <li key={ocr.feature}>
-                    <strong>OCR heute ({aiUsage.today}):</strong> {ocr.reservedCount} /{' '}
-                    {ocr.dailyLimit} Versuche ({ocr.completedCount} erfolgreich, {ocr.failedCount}{' '}
-                    Fehler)
-                    <div className="muted" style={{ marginTop: '0.25rem' }}>
-                      Tokens: {ocr.promptTokens + ocr.outputTokens + ocr.thoughtsTokens} gesamt (davon{' '}
-                      {ocr.thoughtsTokens} Reasoning) · geschätzt {formatMicroUsd(ocr.estimatedCostMicroUsd)}
-                      {ocr.successfulAssignments > 0 && ocr.costPerAssignmentMicroUsd !== null
-                        ? ` · ${ocr.successfulAssignments} bestätigte Zuordnungen (${formatMicroUsd(ocr.costPerAssignmentMicroUsd)}/Zuordnung)`
-                        : ''}
-                    </div>
-                  </li>
-                ))}
+              {aiUsage.features.map((feat) => (
+                <li key={feat.feature}>
+                  <strong>
+                    {feat.feature === 'ocr' ? 'Etiketten-OCR' : 'Dokumentextraktion'} heute (
+                    {aiUsage.today}):
+                  </strong>{' '}
+                  {feat.reservedCount} / {feat.dailyLimit} Versuche ({feat.completedCount}{' '}
+                  erfolgreich, {feat.failedCount} Fehler)
+                  <div className="muted" style={{ marginTop: '0.25rem' }}>
+                    Tokens: {feat.promptTokens + feat.outputTokens + feat.thoughtsTokens} gesamt
+                    (davon {feat.thoughtsTokens} Reasoning) · geschätzt{' '}
+                    {formatMicroUsd(feat.estimatedCostMicroUsd)}
+                    {feat.feature === 'ocr' &&
+                    feat.successfulAssignments > 0 &&
+                    feat.costPerAssignmentMicroUsd !== null
+                      ? ` · ${feat.successfulAssignments} bestätigte Zuordnungen (${formatMicroUsd(feat.costPerAssignmentMicroUsd)}/Zuordnung)`
+                      : ''}
+                  </div>
+                </li>
+              ))}
             </ul>
           )}
         </section>
