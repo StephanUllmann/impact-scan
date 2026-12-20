@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build & Wrangler
+dist/
+build/
+.wrangler/
+.dev.vars
+.env
+.env.*
+
+# Local data dumps / caches
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+data/raw/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
