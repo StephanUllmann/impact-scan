@@ -1,33 +1,22 @@
+import { bodyLimit } from 'hono/body-limit';
 import { Hono } from 'hono';
 import {
   CreateScanRequestSchema,
   DecisionUpsertRequestSchema,
-  computeSnapshotDataHash,
+  catalogState,
   evaluateProduct,
   parseHealthMark,
   validateGtin,
+  collectEvidence,
   type CurrentPackContext,
-  type EvidenceRecord,
   type LookupResponse,
   type PersonalDecision,
   type ScanJobResponse,
-  type SnapshotPayload,
 } from '@impact-scan/shared';
 import { createAccessAuthMiddleware } from './auth/access.js';
 import { ImpactScanRepository } from './db/repository.js';
 import { OpenFoodFactsClient } from './services/openFoodFacts.js';
 import type { Env, WorkerDeps } from './types.js';
-
-function collectReferencedEvidence(
-  allEvidence: EvidenceRecord[],
-  referencedIds: string[],
-  gtin: string
-): EvidenceRecord[] {
-  const idSet = new Set(referencedIds);
-  // Also include product-level OFF evidence if present
-  idSet.add(`ev-off-${gtin}`);
-  return allEvidence.filter((e) => idSet.has(e.id));
-}
 
 export function createApp(deps: WorkerDeps = {}) {
   const fetchFn = deps.fetchFn ?? fetch;
@@ -48,6 +37,9 @@ export function createApp(deps: WorkerDeps = {}) {
 
   // Protect all remaining /api/* routes via Cloudflare Access middleware
   app.use('/api/*', createAccessAuthMiddleware(fetchFn, now));
+
+  app.get('/api/login', c => c.redirect('/'));
+  app.use('/api/*', bodyLimit({ maxSize: 32 * 1024 }));
 
   // Read-only fast lookup (zero cost-triggering writes!)
   app.get('/api/lookup', async (c) => {
@@ -90,11 +82,7 @@ export function createApp(deps: WorkerDeps = {}) {
       currentPack,
     });
 
-    const evidence = collectReferencedEvidence(
-      data.evidence,
-      evaluation.evidenceIds,
-      gtinCheck.gtin
-    );
+    const evidence = collectEvidence(data.evidence, evaluation.evidenceIds);
 
     const payload: LookupResponse = {
       found: product !== null,
@@ -157,9 +145,12 @@ export function createApp(deps: WorkerDeps = {}) {
 
     if (lockResult.action === 'existing') {
       const existing = lockResult.row;
+      if (existing.gtin !== gtinCheck.gtin || existing.raw_mark !== (parsedMark?.ok ? parsedMark.mark.raw : null)) {
+        return c.json({ error: 'scan_id_conflict' }, 409);
+      }
       if (existing.result_json) {
         try {
-          return c.json(JSON.parse(existing.result_json) as ScanJobResponse, 200);
+          return c.json(JSON.parse(existing.result_json) as ScanJobResponse, existing.status === 'completed' ? 200 : 202);
         } catch {
           // Fall through to structured response
         }
@@ -188,15 +179,23 @@ export function createApp(deps: WorkerDeps = {}) {
       ? 'local_hit'
       : 'skipped';
 
-    // Targeted Open Food Facts API v3 lookup ONLY when GTIN is unknown locally
-    if (!product) {
-      const offClient = new OpenFoodFactsClient(
-        c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
-        c.env.OFF_USER_AGENT || 'impact-scan/0.1 (private grocery lookup)',
-        fetchFn,
-        now
-      );
-      const offRes = await offClient.fetchProduct(gtinCheck.gtin);
+    const state = catalogState(data, gtinCheck.gtin, product, nowDate.getTime());
+    if (state === 'miss') catalogLookupStatus = 'off_not_found';
+    if (state === 'due') {
+      const gtin = gtinCheck.gtin;
+      const claimed = await repo.claimCatalogLookup(gtin, nowDate);
+      const wait = claimed ? await repo.reserveOffRequest(nowDate.getTime()) : 5;
+      const offRes = wait === null
+        ? await new OpenFoodFactsClient(
+            c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
+            c.env.OFF_USER_AGENT || 'impact-scan/0.1 (private grocery lookup)',
+            fetchFn
+          ).fetchProduct(gtin)
+        : {
+            status: 'transient_error' as const,
+            errorCode: claimed ? 'off_rate_limited' : 'off_pending',
+            retryAfterSeconds: wait,
+          };
 
       if (offRes.status === 'found') {
         catalogLookupStatus = 'off_hit';
@@ -214,9 +213,14 @@ export function createApp(deps: WorkerDeps = {}) {
         product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
       } else if (offRes.status === 'not_found') {
         // Definitive catalog miss: complete immediately without retry loop (A04)
+        await repo.saveCatalogMiss(gtin, nowIso);
         catalogLookupStatus = 'off_not_found';
       } else {
         // Rate limited or transient error: keep job queued for later retry (A04)
+        if (claimed) {
+          await repo.deferCatalogLookup(gtin, new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
+            offRes.status === 'rate_limited');
+        }
         const deferredResponse: ScanJobResponse = {
           id: req.id,
           gtin: gtinCheck.gtin,
@@ -233,6 +237,7 @@ export function createApp(deps: WorkerDeps = {}) {
           updatedAt: nowIso,
         };
         await repo.finishScanJob({
+          attempt: lockResult.row.attempts,
           id: req.id,
           status: 'queued',
           catalogLookupStatus: 'off_deferred',
@@ -285,18 +290,14 @@ export function createApp(deps: WorkerDeps = {}) {
       currentPack,
     });
 
-    if (catalogLookupStatus === 'off_not_found') {
+    if (catalogLookupStatus === 'off_not_found' && !product) {
       evaluation.primaryReason = 'Produkt weder im Bestand noch bei Open Food Facts gefunden.';
       if (!evaluation.gaps.includes('Kein Eintrag bei Open Food Facts (HTTP 404).')) {
         evaluation.gaps.push('Kein Eintrag bei Open Food Facts (HTTP 404).');
       }
     }
 
-    const evidence = collectReferencedEvidence(
-      data.evidence,
-      evaluation.evidenceIds,
-      gtinCheck.gtin
-    );
+    const evidence = collectEvidence(data.evidence, evaluation.evidenceIds);
 
     const response: ScanJobResponse = {
       id: req.id,
@@ -314,6 +315,7 @@ export function createApp(deps: WorkerDeps = {}) {
     };
 
     await repo.finishScanJob({
+      attempt: lockResult.row.attempts,
       id: req.id,
       status: 'completed',
       catalogLookupStatus,
@@ -363,61 +365,17 @@ export function createApp(deps: WorkerDeps = {}) {
   // Versioned snapshot metadata
   app.get('/api/snapshot/meta', async (c) => {
     const repo = new ImpactScanRepository(c.env.DB);
-    const [meta, data] = await Promise.all([
-      repo.getSnapshotMetaRow(),
-      repo.loadFullSnapshotData(),
-    ]);
-    const sha256 = await computeSnapshotDataHash(data);
-    return c.json({
-      version: meta.version,
-      publishedAt: meta.publishedAt,
-      ruleVersion: meta.ruleVersion,
-      sha256,
-      counts: {
-        products: data.products.length,
-        observations: data.observations.length,
-        actors: data.actors.length,
-        events: data.events.length,
-        evidence: data.evidence.length,
-      },
-    });
+    return c.json(await repo.getSnapshotMeta());
   });
 
-  // Full verified snapshot with SHA-256 checksum & ETag support
   app.get('/api/snapshot', async (c) => {
     const repo = new ImpactScanRepository(c.env.DB);
-    const [meta, data] = await Promise.all([
-      repo.getSnapshotMetaRow(),
-      repo.loadFullSnapshotData(),
-    ]);
-    const sha256 = await computeSnapshotDataHash(data);
-    const etag = `"${meta.version}-${sha256.slice(0, 16)}"`;
-
+    const payload = await repo.getPublishedSnapshot();
+    const etag = `"${payload.meta.version}-${payload.meta.sha256.slice(0, 16)}"`;
     if (c.req.header('If-None-Match') === etag) {
       return c.body(null, 304, { ETag: etag });
     }
-
-    const payload: SnapshotPayload = {
-      meta: {
-        version: meta.version,
-        publishedAt: meta.publishedAt,
-        ruleVersion: meta.ruleVersion,
-        sha256,
-        counts: {
-          products: data.products.length,
-          observations: data.observations.length,
-          actors: data.actors.length,
-          events: data.events.length,
-          evidence: data.evidence.length,
-        },
-      },
-      data,
-    };
-
-    return c.json(payload, 200, {
-      ETag: etag,
-      'Cache-Control': 'no-cache',
-    });
+    return c.json(payload, 200, { ETag: etag, 'Cache-Control': 'no-cache' });
   });
 
   // Personal decisions (stored separately from source data!)

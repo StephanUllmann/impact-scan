@@ -51,6 +51,10 @@ interface ImpactScanDbSchema extends DBSchema {
     value: LocalScanEntry;
     indexes: { 'by-scannedAt': string; 'by-gtin': string };
   };
+  decision_changes: {
+    key: string;
+    value: { id: string; revision: string; decision: PersonalDecision | null };
+  };
   personal_decisions: {
     key: string;
     value: PersonalDecision;
@@ -72,7 +76,7 @@ export class SnapshotIntegrityError extends Error {
 }
 
 const DB_NAME = 'impact-scan-local';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<ImpactScanDbSchema>> | null = null;
 
@@ -81,7 +85,7 @@ export function getLocalDb(dbName: string = DB_NAME): Promise<IDBPDatabase<Impac
     return dbPromise;
   }
   const opened = openDB<ImpactScanDbSchema>(dbName, DB_VERSION, {
-    upgrade(db) {
+    async upgrade(db, oldVersion, _, tx) {
       if (!db.objectStoreNames.contains('meta')) {
         db.createObjectStore('meta', { keyPath: 'key' });
       }
@@ -95,6 +99,15 @@ export function getLocalDb(dbName: string = DB_NAME): Promise<IDBPDatabase<Impac
       }
       if (!db.objectStoreNames.contains('personal_decisions')) {
         db.createObjectStore('personal_decisions', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('decision_changes')) {
+        const changes = db.createObjectStore('decision_changes', { keyPath: 'id' });
+        // v1 did not distinguish offline edits from acknowledged decisions.
+        if (oldVersion === 1) {
+          for (const decision of await tx.objectStore('personal_decisions').getAll()) {
+            await changes.put({ id: decision.id, revision: crypto.randomUUID(), decision });
+          }
+        }
       }
     },
   });
@@ -128,10 +141,11 @@ export async function getActiveSnapshot(
   db?: IDBPDatabase<ImpactScanDbSchema>
 ): Promise<SnapshotPayload | null> {
   const conn = db ?? (await getLocalDb());
-  const activeMeta = await conn.get('meta', 'activeSnapshotVersion');
+  const tx = conn.transaction(['meta', 'snapshots']);
+  const activeMeta = await tx.objectStore('meta').get('activeSnapshotVersion');
   const version = typeof activeMeta?.value === 'string' ? activeMeta.value : null;
   if (!version) return null;
-  return (await conn.get('snapshots', version)) ?? null;
+  return (await tx.objectStore('snapshots').get(version)) ?? null;
 }
 
 export async function getLastSyncAt(
@@ -201,6 +215,7 @@ export async function getRuleProfile(
     return {
       ...DEFAULT_RULE_PROFILE,
       ...(rec.value as Partial<RuleProfile>),
+      ruleVersion: DEFAULT_RULE_PROFILE.ruleVersion,
     };
   }
   return { ...DEFAULT_RULE_PROFILE };
@@ -226,28 +241,50 @@ export async function listLocalDecisions(
   return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function saveLocalDecision(
-  decision: PersonalDecision,
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<void> {
+async function changeDecision(
+  id: string, decision: PersonalDecision | null, db?: IDBPDatabase<ImpactScanDbSchema>
+) {
   const conn = db ?? (await getLocalDb());
   try {
-    await conn.put('personal_decisions', decision);
+    const tx = conn.transaction(['personal_decisions', 'decision_changes'], 'readwrite');
+    const local = tx.objectStore('personal_decisions');
+    await Promise.all([
+      decision ? local.put(decision) : local.delete(id),
+      tx.objectStore('decision_changes').put({ id, revision: crypto.randomUUID(), decision }),
+      tx.done,
+    ]);
   } catch (err) {
     wrapStorageError(err);
   }
 }
 
-export async function deleteLocalDecision(
-  id: string,
-  db?: IDBPDatabase<ImpactScanDbSchema>
-): Promise<void> {
-  const conn = db ?? (await getLocalDb());
-  try {
-    await conn.delete('personal_decisions', id);
-  } catch (err) {
-    wrapStorageError(err);
+export function saveLocalDecision(decision: PersonalDecision, db?: IDBPDatabase<ImpactScanDbSchema>) {
+  return changeDecision(decision.id, decision, db);
+}
+
+export function deleteLocalDecision(id: string, db?: IDBPDatabase<ImpactScanDbSchema>) {
+  return changeDecision(id, null, db);
+}
+
+export async function reconcileDecisions(remote: PersonalDecision[], sent: Map<string, string>) {
+  const conn = await getLocalDb();
+  const tx = conn.transaction(['personal_decisions', 'decision_changes'], 'readwrite');
+  const changes = tx.objectStore('decision_changes');
+  const local = tx.objectStore('personal_decisions');
+  const pending = new Set<string>();
+  for (const change of await changes.getAll()) {
+    // An edit made while the network request was running wins over its old acknowledgement.
+    if (sent.get(change.id) === change.revision) await changes.delete(change.id);
+    else pending.add(change.id);
   }
+  const remoteIds = new Set(remote.map(d => d.id));
+  for (const id of await local.getAllKeys()) {
+    if (!pending.has(id) && !remoteIds.has(id)) await local.delete(id);
+  }
+  for (const decision of remote) {
+    if (!pending.has(decision.id)) await local.put(decision);
+  }
+  await tx.done;
 }
 
 export async function listScanHistory(
@@ -295,21 +332,13 @@ export async function createOrReusePendingScan(
     'auth_required',
   ]);
 
-  if (openStates.has(entry.syncState)) {
-    const existingForGtin = await conn.getAllFromIndex('scan_history', 'by-gtin', entry.gtin);
-    const matchingOpen = existingForGtin.find(
-      (e) =>
-        openStates.has(e.syncState) &&
-        (e.rawMark ?? null) === (entry.rawMark ?? null)
-    );
-    if (matchingOpen) {
-      return { entry: matchingOpen, reused: true };
-    }
-  }
-
   try {
-    await conn.put('scan_history', entry);
-    return { entry, reused: false };
+    const tx = conn.transaction('scan_history', 'readwrite');
+    const existing = await tx.store.index('by-gtin').getAll(entry.gtin);
+    const match = existing.find(e => openStates.has(e.syncState) && e.rawMark === entry.rawMark);
+    if (!match) await tx.store.add(entry);
+    await tx.done;
+    return { entry: match ?? entry, reused: Boolean(match) };
   } catch (err) {
     wrapStorageError(err);
   }
@@ -323,7 +352,7 @@ export async function clearAllLocalData(
 ): Promise<void> {
   const conn = db ?? (await getLocalDb());
   const tx = conn.transaction(
-    ['meta', 'snapshots', 'scan_history', 'personal_decisions'],
+    ['meta', 'snapshots', 'scan_history', 'personal_decisions', 'decision_changes'],
     'readwrite'
   );
   await Promise.all([
@@ -331,6 +360,7 @@ export async function clearAllLocalData(
     tx.objectStore('snapshots').clear(),
     tx.objectStore('scan_history').clear(),
     tx.objectStore('personal_decisions').clear(),
+    tx.objectStore('decision_changes').clear(),
     tx.done,
   ]);
 

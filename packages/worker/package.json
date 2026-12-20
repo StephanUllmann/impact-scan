@@ -15,11 +15,11 @@
   },
   "dependencies": {
     "@impact-scan/shared": "workspace:*",
-    "hono": "^4.7.10",
-    "zod": "^3.24.4"
+    "hono": "^4.7.10"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250520.0",
+    "@types/node": "^26.6.12",
     "wrangler": "^4.16.1"
   }
 }

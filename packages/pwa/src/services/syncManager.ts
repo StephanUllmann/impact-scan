@@ -1,8 +1,12 @@
 import {
+  DEFAULT_RULE_PROFILE,
   evaluateProduct,
+  personalStatus,
+  type EvaluationResult,
+  catalogState,
   parseHealthMark,
   type CurrentPackContext,
-  type EvidenceRecord,
+  collectEvidence,
   type PersonalDecision,
   type ReadMethod,
   type RuleProfile,
@@ -15,11 +19,12 @@ import {
   installVerifiedSnapshot,
   listLocalDecisions,
   listScanHistory,
-  saveLocalDecision,
+  getScanEntry,
   saveScanEntry,
   type LocalScanEntry,
 } from '../storage/db.js';
-import { AccessExpiredError, ImpactScanApiClient } from './api.js';
+import { syncDecisions } from './decisionSync.js';
+import { AccessExpiredError, ApiError, ImpactScanApiClient } from './api.js';
 
 export interface SyncReport {
   snapshotUpdated: boolean;
@@ -37,16 +42,6 @@ function generateScanId(): string {
   return `scan-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
-function collectEvidenceForEvaluation(
-  snapshot: SnapshotPayload,
-  evidenceIds: string[],
-  gtin: string
-): EvidenceRecord[] {
-  const idSet = new Set(evidenceIds);
-  idSet.add(`ev-off-${gtin}`);
-  return snapshot.data.evidence.filter((e) => idSet.has(e.id));
-}
-
 function buildCurrentPackFromMark(rawMark: string | null): CurrentPackContext | null {
   if (!rawMark || !rawMark.trim()) return null;
   const parsed = parseHealthMark(rawMark);
@@ -57,13 +52,18 @@ function buildCurrentPackFromMark(rawMark: string | null): CurrentPackContext | 
   };
 }
 
-/**
- * Performs an immediate local-first scan.
- * - If the product is already in the verified local snapshot (and no new unrecorded manual mark is supplied),
- *   evaluates locally with ZERO network delay (A01).
- * - Otherwise persists a stable local scan job UUID BEFORE any network request so offline drops or
- *   Access session expiry never lose the scan (A02, A03).
- */
+function localResult(
+  snapshot: SnapshotPayload, gtin: string, rawMark: string | null, evaluationDate: string,
+  ruleProfile: RuleProfile, personalDecisions: PersonalDecision[]
+) {
+  const evaluation = evaluateProduct({
+    gtin, data: snapshot.data, ruleProfile, personalDecisions, evaluationDate,
+    currentPack: buildCurrentPackFromMark(rawMark),
+  });
+  const evidence = collectEvidence(snapshot.data.evidence, evaluation.evidenceIds);
+  return { evaluation, evidence };
+}
+
 export async function performScan(params: {
   gtin: string;
   rawMark?: string | null;
@@ -85,117 +85,123 @@ export async function performScan(params: {
 
   const localProduct = snapshot?.data.products.find((p) => p.gtin === params.gtin) ?? null;
 
-  // Fast local path: product known locally AND no new manual mark to record on server
-  if (snapshot && localProduct && !rawMark) {
-    const evaluation = evaluateProduct({
-      gtin: params.gtin,
-      data: snapshot.data,
-      ruleProfile,
-      personalDecisions: decisions,
-      evaluationDate: nowIso,
-      currentPack: null,
-    });
-    const evidence = collectEvidenceForEvaluation(snapshot, evaluation.evidenceIds, params.gtin);
+  const state = snapshot
+    ? catalogState(snapshot.data, params.gtin, localProduct, Date.parse(nowIso))
+    : 'due';
+  const resolved = state !== 'due' && !rawMark;
+  const preview = snapshot && (localProduct || state === 'miss')
+    ? localResult(snapshot, params.gtin, rawMark, nowIso, ruleProfile, decisions)
+    : { evaluation: null, evidence: [] };
 
-    const entry: LocalScanEntry = {
-      id: generateScanId(),
-      gtin: params.gtin,
-      scannedAt: nowIso,
-      rawMark: null,
-      readMethod,
-      syncState: 'local_resolved',
-      productName: localProduct.name,
-      evaluation,
-      evidence,
-      catalogLookupStatus: 'local_hit',
-      attempts: 0,
-      nextRetryAt: null,
-      lastError: null,
-      updatedAt: nowIso,
-    };
-    await saveScanEntry(entry);
-    return { entry, reused: false, authRequired: false };
-  }
-
-  // Compute immediate local preview if product exists locally and user entered a pack mark
-  const currentPack = buildCurrentPackFromMark(rawMark);
-  const localPreviewEval =
-    snapshot && localProduct
-      ? evaluateProduct({
-          gtin: params.gtin,
-          data: snapshot.data,
-          ruleProfile,
-          personalDecisions: decisions,
-          evaluationDate: nowIso,
-          currentPack,
-        })
-      : null;
-
-  const localPreviewEvidence =
-    snapshot && localPreviewEval
-      ? collectEvidenceForEvaluation(snapshot, localPreviewEval.evidenceIds, params.gtin)
-      : [];
-
-  // Persist local job BEFORE sending over network (with A02 duplicate suppression)
   const pendingDraft: LocalScanEntry = {
     id: generateScanId(),
     gtin: params.gtin,
     scannedAt: nowIso,
     rawMark,
     readMethod,
-    syncState: params.isOnline ? 'syncing' : 'pending_upload',
+    syncState: resolved ? 'local_resolved' : params.isOnline ? 'syncing' : 'pending_upload',
     productName: localProduct?.name ?? null,
-    evaluation: localPreviewEval,
-    evidence: localPreviewEvidence,
-    catalogLookupStatus: localProduct ? 'local_hit' : 'skipped',
+    ...preview,
+    catalogLookupStatus: state === 'miss' ? 'off_not_found' : localProduct ? 'local_hit' : 'skipped',
     attempts: 0,
     nextRetryAt: null,
     lastError: null,
     updatedAt: nowIso,
   };
 
-  const { entry: savedEntry, reused } = await createOrReusePendingScan(pendingDraft);
-
-  if (!params.isOnline) {
-    return { entry: savedEntry, reused, authRequired: false };
+  if (resolved) {
+    await saveScanEntry(pendingDraft);
+    return { entry: pendingDraft, reused: false, authRequired: false };
   }
 
-  // Attempt immediate online submission; never block or drop on failure
-  const submitted = await uploadSingleScan(savedEntry, params.apiClient, ruleProfile, decisions, now);
+  const { entry, reused } = await createOrReusePendingScan(pendingDraft);
+  if (!params.isOnline || reused) {
+    return { entry, reused, authRequired: entry.syncState === 'auth_required' };
+  }
+
+  const submitted = await uploadSingleScan(entry, params.apiClient, now);
+  if (submitted.needSnapshotRefresh) {
+    try {
+      await syncSnapshotFromServer(params.apiClient, now);
+      await reevaluateHistoryLocally(now);
+    } catch (err) {
+      // The confirmed scan survives a failed refresh. Startup sync will retry the snapshot.
+      if (err instanceof AccessExpiredError) submitted.authRequired = true;
+    }
+  }
   return {
-    entry: submitted.entry,
+    entry: (await getScanEntry(entry.id)) ?? submitted.entry,
     reused,
     authRequired: submitted.authRequired,
+  };
+}
+
+async function submitOrRecover(entry: LocalScanEntry, apiClient: ImpactScanApiClient) {
+  if (entry.attempts > 0 && entry.syncState === 'pending_upload') {
+    try {
+      const known = await apiClient.getScanStatus(entry.id);
+      if (known.status === 'completed' || known.status === 'processing') return known;
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
+    }
+  }
+  return apiClient.submitScan({
+    id: entry.id, gtin: entry.gtin, scannedAt: entry.scannedAt,
+    rawMark: entry.rawMark, readMethod: entry.readMethod,
+  });
+}
+
+// Before the first snapshot, a server answer can use a different profile. Do not
+// present that verdict as a local evaluation while waiting for the source data.
+function provisionalEvaluation(
+  evaluation: EvaluationResult | null, profile: RuleProfile, decisions: PersonalDecision[]
+): EvaluationResult | null {
+  if (!evaluation) return null;
+  const { gtin, checkedScope, automaticStatus } = evaluation;
+  const compatible = evaluation.ruleVersion === profile.ruleVersion &&
+    profile.violationLookbackMonths === DEFAULT_RULE_PROFILE.violationLookbackMonths &&
+    checkedScope.length === profile.activeCriteria.length &&
+    profile.activeCriteria.every(c => checkedScope.includes(c)) &&
+    automaticStatus !== 'avoid' && !profile.excludedActorIds.length && !profile.donationExclusions.length &&
+    !decisions.some(d => d.decisionKind === 'exclusion_actor' || d.decisionKind === 'exclusion_donation');
+  if (compatible) return { ...evaluation, ...personalStatus(gtin, automaticStatus, decisions) };
+  const reason = 'Lokale Regeln werden nach dem nächsten Datenabgleich ausgewertet.';
+  return {
+    ...evaluation,
+    automaticStatus: 'unknown',
+    ...personalStatus(gtin, 'unknown', decisions),
+    primaryReason: reason,
+    checkedScope: [], hits: [], gaps: Array.from(new Set([reason, ...evaluation.gaps])),
+    staleLastCheckedAt: null, stalePriorStatus: null,
   };
 }
 
 async function uploadSingleScan(
   entry: LocalScanEntry,
   apiClient: ImpactScanApiClient,
-  ruleProfile: RuleProfile,
-  decisions: PersonalDecision[],
   now: () => Date
 ): Promise<{ entry: LocalScanEntry; authRequired: boolean; needSnapshotRefresh: boolean }> {
   const nowDate = now();
   const nowIso = nowDate.toISOString();
 
   try {
-    const serverRes = await apiClient.submitScan({
-      id: entry.id,
-      gtin: entry.gtin,
-      scannedAt: entry.scannedAt,
-      rawMark: entry.rawMark,
-      readMethod: entry.readMethod,
-    });
-
+    const serverRes = await submitOrRecover(entry, apiClient);
     if (serverRes.status === 'completed') {
-      // Re-evaluate against client's active ruleProfile if snapshot is present, or use server evaluation
+      const [snapshot, profile, decisions] = await Promise.all([
+        getActiveSnapshot(), getRuleProfile(), listLocalDecisions(),
+      ]);
+      const known = snapshot?.data.products.some(p => p.gtin === entry.gtin);
+      const result = snapshot && known
+        ? localResult(snapshot, entry.gtin, entry.rawMark, nowIso, profile, decisions)
+        : {
+            evaluation: provisionalEvaluation(serverRes.evaluation, profile, decisions),
+            evidence: serverRes.evidence,
+          };
       const updated: LocalScanEntry = {
         ...entry,
         syncState: 'synced',
         productName: serverRes.product?.name ?? entry.productName,
-        evaluation: serverRes.evaluation,
-        evidence: serverRes.evidence,
+        ...result,
         catalogLookupStatus: serverRes.catalogLookupStatus,
         attempts: entry.attempts + 1,
         nextRetryAt: null,
@@ -206,7 +212,7 @@ async function uploadSingleScan(
       return {
         entry: updated,
         authRequired: false,
-        needSnapshotRefresh: serverRes.catalogLookupStatus === 'off_hit' || entry.rawMark !== null,
+        needSnapshotRefresh: !known || serverRes.catalogLookupStatus !== 'local_hit' || entry.rawMark !== null,
       };
     }
 
@@ -272,22 +278,6 @@ export async function syncSnapshotFromServer(
   const fullPayload = await apiClient.getSnapshot();
   const installed = await installVerifiedSnapshot(fullPayload, now().toISOString());
 
-  // Merge server-stored personal decisions without discarding local-only ones
-  try {
-    const serverDecisions = await apiClient.listDecisions();
-    const localDecisions = await listLocalDecisions();
-    const localMap = new Map(localDecisions.map((d) => [d.id, d]));
-
-    for (const remoteDec of serverDecisions) {
-      const localDec = localMap.get(remoteDec.id);
-      if (!localDec || remoteDec.updatedAt > localDec.updatedAt) {
-        await saveLocalDecision(remoteDec);
-      }
-    }
-  } catch {
-    // Non-fatal: keep local personal decisions intact
-  }
-
   return { updated: true, version: installed.meta.version };
 }
 
@@ -321,12 +311,18 @@ export async function runFullSync(params: {
     }
   }
 
+  // Decision changes are independent of whether the catalog changed or passed validation.
   if (!authRequired) {
-    const [history, ruleProfile, decisions] = await Promise.all([
-      listScanHistory(),
-      getRuleProfile(),
-      listLocalDecisions(),
-    ]);
+    try {
+      await syncDecisions(params.apiClient);
+    } catch (err) {
+      authRequired = err instanceof AccessExpiredError;
+      errorMessage ??= err instanceof Error ? err.message : 'Regelabgleich fehlgeschlagen.';
+    }
+  }
+
+  if (!authRequired) {
+    const history = await listScanHistory();
 
     const uploadable = history.filter((item) => {
       if (
@@ -344,7 +340,7 @@ export async function runFullSync(params: {
 
     let needRefreshAfterScans = false;
     for (const item of uploadable) {
-      const res = await uploadSingleScan(item, params.apiClient, ruleProfile, decisions, now);
+      const res = await uploadSingleScan(item, params.apiClient, now);
       if (res.authRequired) {
         authRequired = true;
         errorMessage = res.entry.lastError;
@@ -403,7 +399,6 @@ export async function reevaluateHistoryLocally(
     listScanHistory(),
   ]);
 
-  if (!snapshot) return;
   const evalDate = now().toISOString();
 
   for (const item of history) {
@@ -413,24 +408,17 @@ export async function reevaluateHistoryLocally(
     ) {
       continue;
     }
-    const product = snapshot.data.products.find((p) => p.gtin === item.gtin);
-    if (!product && item.catalogLookupStatus === 'off_not_found') {
+    if (!snapshot) {
+      const evaluation = provisionalEvaluation(item.evaluation, ruleProfile, decisions);
+      await saveScanEntry({ ...item, evaluation });
       continue;
     }
-    const evaluation = evaluateProduct({
-      gtin: item.gtin,
-      data: snapshot.data,
-      ruleProfile,
-      personalDecisions: decisions,
-      evaluationDate: evalDate,
-      currentPack: buildCurrentPackFromMark(item.rawMark),
-    });
-    const evidence = collectEvidenceForEvaluation(snapshot, evaluation.evidenceIds, item.gtin);
+    const product = snapshot.data.products.find(p => p.gtin === item.gtin);
+    const result = localResult(snapshot, item.gtin, item.rawMark, evalDate, ruleProfile, decisions);
     await saveScanEntry({
       ...item,
       productName: product?.name ?? item.productName,
-      evaluation,
-      evidence,
+      ...result,
     });
   }
 }

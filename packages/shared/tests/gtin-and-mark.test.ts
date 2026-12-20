@@ -74,6 +74,12 @@ describe('parseHealthMark & extractHealthMarks (Phase 0 samples)', () => {
     }
   });
 
+  it('normalizes a hyphen-separated suffix separately from the establishment ID', () => {
+    expect(parseHealthMark('DE-BY-901-EG')).toMatchObject({
+      ok: true, mark: { normalized: 'DE BY-901 EG', establishmentCode: 'BY-901', suffix: 'EG' },
+    });
+  });
+
   it('extracts DE BY-103 EG and ignores FSC-C014047 (Weihenstephan Phase 0 sample)', () => {
     const result = extractHealthMarks('DE BY-103 EG, FSC-C014047');
     expect(result.valid).toHaveLength(1);

@@ -4,3 +4,7 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
+
+# Workbox 7 still requests glob 11. Keep its file discovery on the patched line.
+overrides:
+  "workbox-build>glob": "^14.0.6"

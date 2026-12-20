@@ -16,7 +16,6 @@
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "zod": "^3.24.4",
     "zxing-wasm": "^2.1.2"
   },
   "devDependencies": {

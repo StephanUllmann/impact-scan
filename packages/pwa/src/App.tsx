@@ -19,7 +19,8 @@ import { DetailSheet } from './components/DetailSheet.js';
 import { HistoryView } from './components/HistoryView.js';
 import { RulesView } from './components/RulesView.js';
 import { ScannerView } from './components/ScannerView.js';
-import { ImpactScanApiClient } from './services/api.js';
+import { syncDecisions } from './services/decisionSync.js';
+import { AccessExpiredError, ImpactScanApiClient } from './services/api.js';
 import {
   performScan,
   reevaluateHistoryLocally,
@@ -152,6 +153,20 @@ export function App() {
     [handleScanGtin]
   );
 
+  const refreshDecisions = useCallback(async () => {
+    await reevaluateHistoryLocally();
+    await refreshLocalState();
+    if (!isOnline) return;
+    try {
+      await syncDecisions(apiClient);
+      await reevaluateHistoryLocally();
+      await refreshLocalState();
+    } catch (err) {
+      if (err instanceof AccessExpiredError) setAuthRequired(true);
+      else setBannerError('Regel lokal gespeichert. Abgleich wird später wiederholt.');
+    }
+  }, [apiClient, isOnline, refreshLocalState]);
+
   const handleSaveOverride = useCallback(
     async (gtin: string, status: EvaluationStatus, note: string) => {
       const nowIso = new Date().toISOString();
@@ -168,24 +183,9 @@ export function App() {
         updatedAt: nowIso,
       };
       await saveLocalDecision(decision);
-      await reevaluateHistoryLocally();
-      await refreshLocalState();
-
-      if (isOnline) {
-        try {
-          await apiClient.upsertDecision(id, {
-            targetType: 'product',
-            targetId: gtin,
-            decisionKind: 'override_status',
-            overrideStatus: status,
-            note: note || null,
-          });
-        } catch {
-          // Local override remains active even if server sync fails
-        }
-      }
+      await refreshDecisions();
     },
-    [apiClient, isOnline, refreshLocalState]
+    [refreshDecisions]
   );
 
   const handleAddActorExclusion = useCallback(
@@ -204,40 +204,17 @@ export function App() {
         updatedAt: nowIso,
       };
       await saveLocalDecision(decision);
-      await reevaluateHistoryLocally();
-      await refreshLocalState();
-
-      if (isOnline) {
-        try {
-          await apiClient.upsertDecision(id, {
-            targetType: 'actor',
-            targetId: actorId,
-            decisionKind: 'exclusion_actor',
-            note: note || null,
-          });
-        } catch {
-          // Saved locally
-        }
-      }
+      await refreshDecisions();
     },
-    [apiClient, isOnline, refreshLocalState]
+    [refreshDecisions]
   );
 
   const handleRemoveDecision = useCallback(
     async (decisionId: string) => {
       await deleteLocalDecision(decisionId);
-      await reevaluateHistoryLocally();
-      await refreshLocalState();
-
-      if (isOnline) {
-        try {
-          await apiClient.deleteDecision(decisionId);
-        } catch {
-          // Removed locally
-        }
-      }
+      await refreshDecisions();
     },
-    [apiClient, isOnline, refreshLocalState]
+    [refreshDecisions]
   );
 
   const handleChangeRuleProfile = useCallback(
@@ -306,13 +283,7 @@ export function App() {
               <strong>Anmeldung abgelaufen.</strong> Offene Scans bleiben auf diesem Gerät
               gespeichert und werden nach erneuter Anmeldung fortgesetzt.
             </div>
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={() => window.location.reload()}
-            >
-              Anmelden
-            </button>
+            <a className="btn btn--sm" href="/api/login">Anmelden</a>
           </div>
         )}
 

@@ -1,3 +1,4 @@
+import { PersonalDecisionSchema, ScanJobResponseSchema, SnapshotMetaSchema } from '@impact-scan/shared';
 import type {
   CreateScanRequest,
   DecisionUpsertRequest,
@@ -98,7 +99,7 @@ export class ImpactScanApiClient {
 
   async getSnapshotMeta(): Promise<SnapshotMeta> {
     const res = await this.requestJson<SnapshotMeta>('/api/snapshot/meta');
-    return res.data;
+    return SnapshotMetaSchema.parse(res.data);
   }
 
   async getSnapshot(): Promise<SnapshotPayload> {
@@ -111,17 +112,17 @@ export class ImpactScanApiClient {
       method: 'POST',
       body: JSON.stringify(req),
     });
-    return res.data;
+    return ScanJobResponseSchema.parse(res.data);
   }
 
   async getScanStatus(id: string): Promise<ScanJobResponse> {
     const res = await this.requestJson<ScanJobResponse>(`/api/scans/${encodeURIComponent(id)}`);
-    return res.data;
+    return ScanJobResponseSchema.parse(res.data);
   }
 
   async listDecisions(): Promise<PersonalDecision[]> {
     const res = await this.requestJson<{ decisions: PersonalDecision[] }>('/api/decisions');
-    return res.data.decisions;
+    return PersonalDecisionSchema.array().parse(res.data.decisions);
   }
 
   async upsertDecision(id: string, body: DecisionUpsertRequest): Promise<PersonalDecision> {

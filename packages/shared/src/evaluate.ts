@@ -1,15 +1,17 @@
+import { catalogState } from './research.js';
+import { indexEvidence } from './evidence.js';
+import { evaluateEvents } from './events.js';
+import { formatRoleDe } from './roles.js';
+import { resolveControlPaths, type ReachableActorNode } from './relationships.js';
+import { coverageExpiry, formatMonthYearDe, isExpiredAt, isHistoricalOnly, isValidAt, parseIsoMs } from './validity.js';
 import {
   DEFAULT_RULE_PROFILE,
   type Actor,
-  type ActorRelationship,
   type CheckRecord,
-  type ControlPathStep,
   type DonationExclusionRule,
   type EvaluationHit,
   type EvaluationResult,
   type EvaluationStatus,
-  type EventRecord,
-  type EvidenceRecord,
   type InvolvedActorSummary,
   type PackObservation,
   type PersonalDecision,
@@ -17,8 +19,9 @@ import {
   type RelationshipRole,
   type RuleProfile,
   type SnapshotData,
-  type StatementType,
 } from './schemas.js';
+
+export { formatRoleDe } from './roles.js';
 
 export interface CurrentPackContext {
   rawMark?: string | null;
@@ -41,110 +44,6 @@ const FACILITY_ROLES = new Set<RelationshipRole>([
   'packaged_by',
   'last_handled_by',
 ]);
-
-const CONTROL_INHERITANCE_ROLES = new Set<RelationshipRole>([
-  'owned_by',
-  'controlled_by',
-  'operated_by',
-]);
-
-const ROLE_LABELS_DE: Record<RelationshipRole, string> = {
-  brand_owned_by: 'Markeninhaber',
-  manufactured_by: 'Hersteller',
-  packaged_by: 'Abfüller/Verpacker',
-  last_handled_by: 'letzter Bearbeitungsbetrieb',
-  distributed_by: 'Vertrieb',
-  operated_by: 'Betreiber',
-  owned_by: 'Eigentümer',
-  controlled_by: 'kontrollierendes Unternehmen',
-  consolidated_by: 'konsolidierende Gesellschaft',
-};
-
-const ROLE_PRIORITY: Record<RelationshipRole, number> = {
-  brand_owned_by: 1,
-  manufactured_by: 2,
-  packaged_by: 3,
-  last_handled_by: 4,
-  operated_by: 5,
-  distributed_by: 6,
-  owned_by: 7,
-  controlled_by: 8,
-  consolidated_by: 9,
-};
-
-export function formatRoleDe(role: RelationshipRole): string {
-  return ROLE_LABELS_DE[role];
-}
-
-function parseIsoMs(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? null : ms;
-}
-
-function subtractMonthsMs(baseMs: number, months: number): number {
-  const d = new Date(baseMs);
-  d.setUTCMonth(d.getUTCMonth() - months);
-  return d.getTime();
-}
-
-function isValidAt(validFrom: string | null, validTo: string | null, targetMs: number): boolean {
-  const fromMs = parseIsoMs(validFrom);
-  const toMs = parseIsoMs(validTo);
-  if (fromMs !== null && fromMs > targetMs) return false;
-  if (toMs !== null && toMs < targetMs) return false;
-  return true;
-}
-
-function isHistoricalOnly(validTo: string | null, evalMs: number): boolean {
-  const toMs = parseIsoMs(validTo);
-  return toMs !== null && toMs < evalMs;
-}
-
-function isExpiredAt(recheckBy: string | null, evalMs: number): boolean {
-  const expiryMs = parseIsoMs(recheckBy);
-  return expiryMs !== null && expiryMs < evalMs;
-}
-
-function formatMonthYearDe(iso: string): string {
-  const ms = parseIsoMs(iso);
-  if (ms === null) return iso;
-  const d = new Date(ms);
-  const months = [
-    'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
-    'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember',
-  ];
-  return `${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-}
-
-interface ReachableActorNode {
-  actor: Actor;
-  directRole: RelationshipRole;
-  effectiveRole: RelationshipRole;
-  isDirect: boolean;
-  path: ControlPathStep[];
-  /** Latest validFrom along the control chain; null if any hop has unknown validFrom */
-  chainValidFromMs: number | null;
-  chainHasKnownStart: boolean;
-  evidenceIds: string[];
-  hasExpiredLink: boolean;
-  earliestLinkExpiry: string | null;
-  latestLinkCheckedAt: string | null;
-}
-
-function sortHitsDeterministically(hits: EvaluationHit[]): EvaluationHit[] {
-  return [...hits].sort((a, b) => {
-    if (a.isDirect !== b.isDirect) return a.isDirect ? -1 : 1;
-    const roleDiff = ROLE_PRIORITY[a.directRole] - ROLE_PRIORITY[b.directRole];
-    if (roleDiff !== 0) return roleDiff;
-    const aMs = parseIsoMs(a.eventDate) ?? -1;
-    const bMs = parseIsoMs(b.eventDate) ?? -1;
-    if (aMs !== bMs) return bMs - aMs; // Most recent first
-    const aKey = a.eventId ?? a.actorId;
-    const bKey = b.eventId ?? b.actorId;
-    return aKey.localeCompare(bKey);
-  });
-}
 
 function dedupeStrings(items: string[]): string[] {
   return Array.from(new Set(items));
@@ -211,55 +110,17 @@ function runEvaluationPass(
   );
 
   const actorMap = new Map<string, Actor>(data.actors.map((a) => [a.id, a]));
-  const activeEvidenceMap = new Map<string, EvidenceRecord>();
-  const allEvidenceIdsReferenced = new Set<string>();
-
-  for (const ev of data.evidence) {
-    const retractedMs = parseIsoMs(ev.retractedAt);
-    if (retractedMs !== null && retractedMs <= evalMs) {
-      continue;
-    }
-    activeEvidenceMap.set(ev.id, ev);
-  }
-
-  // Index statement evidence links
-  const stmtSupport = new Map<string, string[]>();
-  const stmtDispute = new Map<string, string[]>();
-  const stmtHadAnyEvidenceRecord = new Set<string>();
-
-  for (const link of data.statementEvidence) {
-    const key = `${link.statementType}:${link.statementId}`;
-    stmtHadAnyEvidenceRecord.add(key);
-    if (!activeEvidenceMap.has(link.evidenceId)) {
-      continue; // Retracted evidence immediately removed
-    }
-    if (link.stance === 'supports') {
-      const list = stmtSupport.get(key) ?? [];
-      list.push(link.evidenceId);
-      stmtSupport.set(key, list);
-    } else {
-      const list = stmtDispute.get(key) ?? [];
-      list.push(link.evidenceId);
-      stmtDispute.set(key, list);
-    }
-  }
-
-  function getEvidenceFor(type: StatementType, id: string) {
-    const key = `${type}:${id}`;
-    const supports = stmtSupport.get(key) ?? [];
-    const disputes = stmtDispute.get(key) ?? [];
-    const allRetracted = stmtHadAnyEvidenceRecord.has(key) && supports.length === 0 && disputes.length === 0;
-    return { supports, disputes, allRetracted };
-  }
+  const { getEvidenceFor, allEvidenceIdsReferenced } = indexEvidence(data, gtin, evalMs);
 
   const product = data.products.find((p) => p.gtin === gtin) ?? null;
   if (!product) {
+    const miss = catalogState(data, gtin, product, evalMs) === 'miss';
     return {
       status: 'unknown',
-      primaryReason: 'Produkt noch nicht im Datenbestand.',
+      primaryReason: miss ? 'Produkt weder im Bestand noch bei Open Food Facts gefunden.' : 'Produkt noch nicht im Datenbestand.',
       hits: [],
       infoNotes: [],
-      gaps: ['Für diese GTIN liegen noch keine Produktdaten vor.'],
+      gaps: [miss ? 'Kein Eintrag bei Open Food Facts (HTTP 404).' : 'Für diese GTIN liegen noch keine Produktdaten vor.'],
       involvedActors: [],
       evidenceIds: [],
       checkedScope: profile.activeCriteria,
@@ -272,7 +133,7 @@ function runEvaluationPass(
 
   const gaps: string[] = [];
   const involvedActors: InvolvedActorSummary[] = [];
-  const reachableNodes: ReachableActorNode[] = [];
+  const roots: ReachableActorNode[] = [];
   let needsOvalHint = false;
   let hadExpiredDependency = false;
   let earliestExpiryMs: number | null = null;
@@ -377,7 +238,7 @@ function runEvaluationPass(
       path: [],
       evidenceIds: [],
     });
-    reachableNodes.push({
+    roots.push({
       actor,
       directRole: 'last_handled_by',
       effectiveRole: 'last_handled_by',
@@ -386,9 +247,6 @@ function runEvaluationPass(
       chainValidFromMs: null,
       chainHasKnownStart: true,
       evidenceIds: [],
-      hasExpiredLink: false,
-      earliestLinkExpiry: null,
-      latestLinkCheckedAt: evaluationDate,
     });
   }
 
@@ -517,7 +375,7 @@ function runEvaluationPass(
       evidenceIds: evInfo.supports,
     });
 
-    reachableNodes.push({
+    roots.push({
       actor,
       directRole: link.role,
       effectiveRole: link.role,
@@ -526,9 +384,6 @@ function runEvaluationPass(
       chainValidFromMs: null,
       chainHasKnownStart: true,
       evidenceIds: evInfo.supports,
-      hasExpiredLink: linkExpired,
-      earliestLinkExpiry: link.recheckBy,
-      latestLinkCheckedAt: link.checkedAt,
     });
   }
 
@@ -551,382 +406,16 @@ function runEvaluationPass(
     }
   }
 
-  // 3. Traverse actor-to-actor relationships (control / ownership / operation)
-  const relsBySource = new Map<string, ActorRelationship[]>();
-  for (const rel of data.actorRelationships) {
-    if (rel.evidenceStatus === 'revoked') continue;
-    const list = relsBySource.get(rel.sourceActorId) ?? [];
-    list.push(rel);
-    relsBySource.set(rel.sourceActorId, list);
-  }
+  const reachableNodes = resolveControlPaths({
+    roots, data, actorMap, getEvidenceFor, allEvidenceIdsReferenced, evalMs, ignoreExpiry,
+    gaps, involvedActors, trackExpiry,
+    onExpired: () => { hadExpiredDependency = true; },
+  });
 
-  function traverseFrom(
-    node: ReachableActorNode,
-    visitedIds: Set<string>
-  ) {
-    const outgoing = relsBySource.get(node.actor.id) ?? [];
-    for (const rel of outgoing) {
-      const targetActor = actorMap.get(rel.targetActorId);
-      if (!targetActor) continue;
-
-      const evInfo = getEvidenceFor('actor_relationship', rel.id);
-      for (const id of [...evInfo.supports, ...evInfo.disputes]) {
-        allEvidenceIdsReferenced.add(id);
-      }
-
-      if (evInfo.allRetracted) {
-        gaps.push(
-          `Beleg für Beziehung ${node.actor.name} → ${targetActor.name} wurde widerrufen.`
-        );
-        continue;
-      }
-
-      const nextStep: ControlPathStep = {
-        actorId: targetActor.id,
-        actorName: targetActor.name,
-        role: rel.role,
-        relationshipId: rel.id,
-      };
-      const nextPath = [...node.path, nextStep];
-
-      // Historical relationships: show in detail view for transparency (A14), never traverse/inherit
-      if (isHistoricalOnly(rel.validTo, evalMs)) {
-        involvedActors.push({
-          actorId: targetActor.id,
-          actorName: targetActor.name,
-          kind: targetActor.kind,
-          companySize: targetActor.companySize,
-          role: rel.role,
-          isDirect: false,
-          evidenceStatus: rel.evidenceStatus,
-          isHistoricalOnly: true,
-          path: nextPath,
-          evidenceIds: evInfo.supports,
-        });
-        continue;
-      }
-
-      if (!isValidAt(rel.validFrom, rel.validTo, evalMs)) {
-        continue;
-      }
-
-      // Cycle detection (A18)
-      if (visitedIds.has(targetActor.id)) {
-        gaps.push(
-          `Kreis in der Kontrollkette erkannt (${node.actor.name} → ${targetActor.name}) – Pfad abgebrochen.`
-        );
-        continue;
-      }
-
-      // Disputed relationship (A18)
-      if (rel.evidenceStatus === 'disputed' || evInfo.disputes.length > 0) {
-        involvedActors.push({
-          actorId: targetActor.id,
-          actorName: targetActor.name,
-          kind: targetActor.kind,
-          companySize: targetActor.companySize,
-          role: rel.role,
-          isDirect: false,
-          evidenceStatus: 'disputed',
-          isHistoricalOnly: false,
-          path: nextPath,
-          evidenceIds: [...evInfo.supports, ...evInfo.disputes],
-        });
-        gaps.push(
-          `Widersprüchliche Eigentums- oder Kontrollnachweise bei ${node.actor.name} → ${targetActor.name} – Pfad nicht gewertet.`
-        );
-        continue;
-      }
-
-      // Consolidation alone does NOT trigger inheritance (Phase 0 rule & A14/GLEIF)
-      if (rel.role === 'consolidated_by') {
-        involvedActors.push({
-          actorId: targetActor.id,
-          actorName: targetActor.name,
-          kind: targetActor.kind,
-          companySize: targetActor.companySize,
-          role: rel.role,
-          isDirect: false,
-          evidenceStatus: rel.evidenceStatus,
-          isHistoricalOnly: false,
-          path: nextPath,
-          evidenceIds: evInfo.supports,
-        });
-        continue;
-      }
-
-      if (!CONTROL_INHERITANCE_ROLES.has(rel.role)) {
-        continue;
-      }
-
-      if (rel.evidenceStatus === 'candidate' || evInfo.supports.length === 0) {
-        involvedActors.push({
-          actorId: targetActor.id,
-          actorName: targetActor.name,
-          kind: targetActor.kind,
-          companySize: targetActor.companySize,
-          role: rel.role,
-          isDirect: false,
-          evidenceStatus: 'candidate',
-          isHistoricalOnly: false,
-          path: nextPath,
-          evidenceIds: evInfo.supports,
-        });
-        gaps.push(
-          `Unbestätigte Verbindung ${node.actor.name} → ${targetActor.name} (${formatRoleDe(rel.role)}).`
-        );
-        continue;
-      }
-
-      const relExpired = isExpiredAt(rel.recheckBy, evalMs);
-      trackExpiry(rel.recheckBy, rel.checkedAt);
-      if (relExpired) {
-        hadExpiredDependency = true;
-        if (!ignoreExpiry) {
-          gaps.push(
-            `Prüfung der Verbindung ${node.actor.name} → ${targetActor.name} ist abgelaufen.`
-          );
-          continue;
-        }
-      }
-
-      const relFromMs = parseIsoMs(rel.validFrom);
-      const nextHasKnownStart = node.chainHasKnownStart && relFromMs !== null;
-      const nextChainValidFromMs = nextHasKnownStart
-        ? node.chainValidFromMs === null
-          ? relFromMs
-          : Math.max(node.chainValidFromMs, relFromMs!)
-        : null;
-
-      involvedActors.push({
-        actorId: targetActor.id,
-        actorName: targetActor.name,
-        kind: targetActor.kind,
-        companySize: targetActor.companySize,
-        role: rel.role,
-        isDirect: false,
-        evidenceStatus: 'confirmed',
-        isHistoricalOnly: false,
-        path: nextPath,
-        evidenceIds: evInfo.supports,
-      });
-
-      const childNode: ReachableActorNode = {
-        actor: targetActor,
-        directRole: node.directRole,
-        effectiveRole: rel.role,
-        isDirect: false,
-        path: nextPath,
-        chainValidFromMs: nextChainValidFromMs,
-        chainHasKnownStart: nextHasKnownStart,
-        evidenceIds: dedupeStrings([...node.evidenceIds, ...evInfo.supports]),
-        hasExpiredLink: node.hasExpiredLink || relExpired,
-        earliestLinkExpiry: rel.recheckBy,
-        latestLinkCheckedAt: rel.checkedAt,
-      };
-
-      reachableNodes.push(childNode);
-
-      const nextVisited = new Set(visitedIds);
-      nextVisited.add(targetActor.id);
-      traverseFrom(childNode, nextVisited);
-    }
-  }
-
-  for (const rootNode of [...reachableNodes]) {
-    traverseFrom(rootNode, new Set([rootNode.actor.id]));
-  }
-
-  // 4. Evaluate exclusions & events across confirmed reachable nodes
-  const eventsByActor = new Map<string, EventRecord[]>();
-  for (const ev of data.events) {
-    const retractedMs = parseIsoMs(ev.retractedAt);
-    if (retractedMs !== null && retractedMs <= evalMs) {
-      continue;
-    }
-    const list = eventsByActor.get(ev.actorId) ?? [];
-    list.push(ev);
-    eventsByActor.set(ev.actorId, list);
-  }
-
-  const avoidHits: EvaluationHit[] = [];
-  const concernHits: EvaluationHit[] = [];
-  const infoNotes: EvaluationHit[] = [];
-  const lookbackCutoffMs = subtractMonthsMs(evalMs, profile.violationLookbackMonths);
-
-  function canInheritEvent(node: ReachableActorNode, eventDateIso: string | null): boolean {
-    if (node.isDirect) return true;
-    // Inheriting a parent's event requires known historical validity of the entire control chain at event time (A14)
-    if (!node.chainHasKnownStart || node.chainValidFromMs === null) return false;
-    const eventMs = parseIsoMs(eventDateIso);
-    if (eventMs === null) return false;
-    return node.chainValidFromMs <= eventMs;
-  }
-
-  for (const node of reachableNodes) {
-    // 4a. Direct or controlling actor personal exclusion (A11)
-    if (excludedActorIds.has(node.actor.id)) {
-      const roleDesc = node.isDirect
-        ? formatRoleDe(node.directRole)
-        : `${formatRoleDe(node.effectiveRole)} (${node.actor.name})`;
-      avoidHits.push({
-        severity: 'avoid',
-        ruleId: `exclusion:actor:${node.actor.id}`,
-        actorId: node.actor.id,
-        actorName: node.actor.name,
-        directRole: node.directRole,
-        isDirect: node.isDirect,
-        eventId: null,
-        eventDate: null,
-        summary: node.isDirect
-          ? `Dein Ausschluss trifft auf den ${roleDesc} zu.`
-          : `Dein Ausschluss trifft über die Kontrollkette auf ${node.actor.name} zu.`,
-        remediationNote: null,
-        path: node.path,
-        evidenceIds: node.evidenceIds,
-      });
-    }
-
-    // 4b. Events on this actor
-    const actorEvents = eventsByActor.get(node.actor.id) ?? [];
-    for (const ev of actorEvents) {
-      const evEvidence = getEvidenceFor('event', ev.id);
-      for (const id of [...evEvidence.supports, ...evEvidence.disputes]) {
-        allEvidenceIdsReferenced.add(id);
-      }
-
-      if (evEvidence.allRetracted || evEvidence.supports.length === 0) {
-        continue; // No valid supporting evidence
-      }
-      if (evEvidence.disputes.length > 0) {
-        gaps.push(`Beleglage zum Ereignis „${ev.title}“ ist strittig.`);
-        continue;
-      }
-
-      const eventDateIso = ev.occurredOn ?? ev.periodEnd ?? ev.periodStart;
-      const eventMs = parseIsoMs(eventDateIso);
-
-      // Verify inheritance validity for indirect/controlling actors
-      if (!canInheritEvent(node, eventDateIso)) {
-        continue;
-      }
-
-      const combinedEvidence = dedupeStrings([...node.evidenceIds, ...evEvidence.supports]);
-
-      // Political donations: never attribute private individuals to companies (A15)
-      if (ev.category === 'political_donation' && ev.donation) {
-        if (ev.donation.donorKind !== 'legal_entity') {
-          continue;
-        }
-
-        let matchedExclusion = false;
-        for (const rule of donationExclusions) {
-          const recipientMatch =
-            ev.donation.recipient.trim().toLowerCase() === rule.recipient.trim().toLowerCase();
-          const amountMatch = ev.donation.amountCents >= rule.minAmountCents;
-          const cutoffMs = subtractMonthsMs(evalMs, rule.lookbackMonths);
-          const dateMatch = eventMs !== null && eventMs >= cutoffMs;
-          const roleMatch = !rule.roles || rule.roles.includes(node.directRole);
-
-          if (recipientMatch && amountMatch && dateMatch && roleMatch) {
-            matchedExclusion = true;
-            avoidHits.push({
-              severity: 'avoid',
-              ruleId: `exclusion:donation:${rule.id}`,
-              actorId: node.actor.id,
-              actorName: node.actor.name,
-              directRole: node.directRole,
-              isDirect: node.isDirect,
-              eventId: ev.id,
-              eventDate: eventDateIso,
-              summary: `Dein Spenden-Ausschluss (${ev.donation.recipient}) trifft auf ${node.actor.name} zu.`,
-              remediationNote: null,
-              path: node.path,
-              evidenceIds: combinedEvidence,
-            });
-          }
-        }
-
-        if (!matchedExclusion) {
-          infoNotes.push({
-            severity: 'info',
-            ruleId: 'info:political_donation',
-            actorId: node.actor.id,
-            actorName: node.actor.name,
-            directRole: node.directRole,
-            isDirect: node.isDirect,
-            eventId: ev.id,
-            eventDate: eventDateIso,
-            summary: ev.summary,
-            remediationNote: null,
-            path: node.path,
-            evidenceIds: combinedEvidence,
-          });
-        }
-        continue;
-      }
-
-      // Neutral registry entries / lobbying / allegations never trigger orange/red (A15)
-      if (
-        ev.proceduralStatus === 'allegation' ||
-        ev.proceduralStatus === 'overturned' ||
-        ev.proceduralStatus === 'neutral_registry' ||
-        ev.proceduralStatus === 'official_disclosure'
-      ) {
-        if (ev.proceduralStatus !== 'overturned') {
-          infoNotes.push({
-            severity: 'info',
-            ruleId: `info:${ev.category}`,
-            actorId: node.actor.id,
-            actorName: node.actor.name,
-            directRole: node.directRole,
-            isDirect: node.isDirect,
-            eventId: ev.id,
-            eventDate: eventDateIso,
-            summary: ev.summary,
-            remediationNote: ev.remediationNote,
-            path: node.path,
-            evidenceIds: combinedEvidence,
-          });
-        }
-        continue;
-      }
-
-      // Confirmed / final environmental or labor violations within lookback window (A10)
-      if (
-        (ev.category === 'environment' || ev.category === 'labor') &&
-        profile.activeCriteria.includes(ev.category) &&
-        (ev.proceduralStatus === 'final_ruling' ||
-          ev.proceduralStatus === 'confirmed_violation' ||
-          ev.proceduralStatus === 'remediated') &&
-        eventMs !== null &&
-        eventMs >= lookbackCutoffMs
-      ) {
-        const catLabel = ev.category === 'environment' ? 'Umweltverstoß' : 'Arbeitsrechtsverstoß';
-        const roleLabel = node.isDirect
-          ? formatRoleDe(node.directRole)
-          : `${formatRoleDe(node.effectiveRole)} (${node.actor.name})`;
-        concernHits.push({
-          severity: 'concern',
-          ruleId: `concern:${ev.category}`,
-          actorId: node.actor.id,
-          actorName: node.actor.name,
-          directRole: node.directRole,
-          isDirect: node.isDirect,
-          eventId: ev.id,
-          eventDate: eventDateIso,
-          summary: `Bestätigter ${catLabel} beim ${roleLabel}.`,
-          remediationNote: ev.remediationNote,
-          path: node.path,
-          evidenceIds: combinedEvidence,
-        });
-      }
-    }
-  }
-
-  const sortedAvoid = sortHitsDeterministically(avoidHits);
-  const sortedConcern = sortHitsDeterministically(concernHits);
-  const allHits = [...sortedAvoid, ...sortedConcern];
+  const { allHits, infoNotes } = evaluateEvents({
+    data, evalMs, reachableNodes, profile, excludedActorIds, donationExclusions,
+    getEvidenceFor, allEvidenceIdsReferenced, gaps,
+  });
 
   // 5. Evaluate check records for active criteria completeness (A12, A13)
   const checksByActor = new Map<string, CheckRecord[]>();
@@ -972,8 +461,15 @@ function runEvaluationPass(
         continue;
       }
 
-      const checkExpired = isExpiredAt(latestCheck.recheckBy, evalMs);
-      trackExpiry(latestCheck.recheckBy, latestCheck.checkedAt);
+      const expiry = coverageExpiry(latestCheck, profile.violationLookbackMonths, evalMs);
+      if (evInfo.supports.length === 0 || evInfo.disputes.length > 0 || expiry === null) {
+        allCriteriaCovered = false;
+        hasMissingChecks = true;
+        gaps.push(`Prüfung für „${criterion}“ bei ${node.actor.name} ist nicht ausreichend belegt oder abgedeckt.`);
+        continue;
+      }
+      const checkExpired = expiry <= evalMs;
+      trackExpiry(new Date(expiry).toISOString(), latestCheck.checkedAt);
 
       if (checkExpired) {
         hadExpiredDependency = true;
@@ -1001,67 +497,18 @@ function runEvaluationPass(
   const dedupedGaps = dedupeStrings(gaps);
   const evidenceIds = Array.from(allEvidenceIdsReferenced).sort();
 
-  // 6. Determine status by strict Phase 0 precedence:
-  //    1. avoid (🔴)
-  //    2. concern (🟠)
-  //    3. stale (🕓) - resolved by caller comparing current vs ignoreExpiry pass
-  //    4. unknown (⚪)
-  //    5. clear (🟢)
-  if (sortedAvoid.length > 0) {
-    return {
-      status: 'avoid',
-      primaryReason: sortedAvoid[0]!.summary,
-      hits: allHits,
-      infoNotes,
-      gaps: dedupedGaps,
-      involvedActors,
-      evidenceIds,
-      checkedScope: profile.activeCriteria,
-      earliestExpiry: earliestExpiryIso,
-      latestCheckedAt: latestCheckedIso,
-      needsOvalHint,
-      hadExpiredDependency,
-    };
+  const details = {
+    hits: allHits, infoNotes, gaps: dedupedGaps, involvedActors, evidenceIds,
+    checkedScope: profile.activeCriteria, earliestExpiry: earliestExpiryIso,
+    latestCheckedAt: latestCheckedIso, needsOvalHint, hadExpiredDependency,
+  };
+  // Hits are already ordered by severity. Only a complete, gap-free check can be green.
+  const primary = allHits[0];
+  if (primary && primary.severity !== 'info') {
+    return { ...details, status: primary.severity, primaryReason: primary.summary };
   }
-
-  if (sortedConcern.length > 0) {
-    return {
-      status: 'concern',
-      primaryReason: sortedConcern[0]!.summary,
-      hits: allHits,
-      infoNotes,
-      gaps: dedupedGaps,
-      involvedActors,
-      evidenceIds,
-      checkedScope: profile.activeCriteria,
-      earliestExpiry: earliestExpiryIso,
-      latestCheckedAt: latestCheckedIso,
-      needsOvalHint,
-      hadExpiredDependency,
-    };
-  }
-
-  // Green requires: active criteria, confirmed actors, full check coverage, and ZERO blocking gaps
-  const hasBlockingGaps =
-    dedupedGaps.length > 0 ||
-    hasMissingChecks ||
-    !allCriteriaCovered;
-
-  if (!hasBlockingGaps) {
-    return {
-      status: 'clear',
-      primaryReason: 'Keine Treffer nach deinen Kriterien.',
-      hits: allHits,
-      infoNotes,
-      gaps: dedupedGaps,
-      involvedActors,
-      evidenceIds,
-      checkedScope: profile.activeCriteria,
-      earliestExpiry: earliestExpiryIso,
-      latestCheckedAt: latestCheckedIso,
-      needsOvalHint,
-      hadExpiredDependency,
-    };
+  if (allCriteriaCovered && !hasMissingChecks && dedupedGaps.length === 0) {
+    return { ...details, status: 'clear', primaryReason: 'Keine Treffer nach deinen Kriterien.' };
   }
 
   // Unknown (⚪) — pick honest, concise reason (including A06 small-company phrasing)
@@ -1088,20 +535,7 @@ function runEvaluationPass(
     primaryReason = dedupedGaps[0]!;
   }
 
-  return {
-    status: 'unknown',
-    primaryReason,
-    hits: allHits,
-    infoNotes,
-    gaps: dedupedGaps,
-    involvedActors,
-    evidenceIds,
-    checkedScope: profile.activeCriteria,
-    earliestExpiry: earliestExpiryIso,
-    latestCheckedAt: latestCheckedIso,
-    needsOvalHint,
-    hadExpiredDependency,
-  };
+  return { ...details, status: 'unknown', primaryReason };
 }
 
 /**
@@ -1141,6 +575,30 @@ export function evaluateProduct(input: EvaluateProductInput): EvaluationResult {
     }
   }
 
+  return {
+    gtin,
+    productName: product?.name ?? null,
+    automaticStatus,
+    ...personalStatus(gtin, automaticStatus, personalDecisions),
+    primaryReason,
+    hits: currentPass.hits,
+    infoNotes: currentPass.infoNotes,
+    gaps: currentPass.gaps,
+    involvedActors: currentPass.involvedActors,
+    evidenceIds: currentPass.evidenceIds,
+    checkedScope: currentPass.checkedScope,
+    earliestExpiry: currentPass.earliestExpiry,
+    stalePriorStatus,
+    staleLastCheckedAt,
+    needsOvalHint: currentPass.needsOvalHint,
+    ruleVersion,
+    evaluatedAt: evaluationDate,
+  };
+}
+
+export function personalStatus(
+  gtin: string, automaticStatus: EvaluationStatus, personalDecisions: PersonalDecision[]
+) {
   // Personal status override ("Deine Einschätzung", A17)
   const productOverrides = personalDecisions
     .filter(
@@ -1157,25 +615,5 @@ export function evaluateProduct(input: EvaluateProductInput): EvaluationResult {
   const effectiveStatus = activeOverride?.overrideStatus ?? automaticStatus;
   const personalOverrideNote = activeOverride?.note ?? null;
 
-  return {
-    gtin,
-    productName: product?.name ?? null,
-    effectiveStatus,
-    automaticStatus,
-    isPersonalOverride,
-    personalOverrideNote,
-    primaryReason,
-    hits: currentPass.hits,
-    infoNotes: currentPass.infoNotes,
-    gaps: currentPass.gaps,
-    involvedActors: currentPass.involvedActors,
-    evidenceIds: currentPass.evidenceIds,
-    checkedScope: currentPass.checkedScope,
-    earliestExpiry: currentPass.earliestExpiry,
-    stalePriorStatus,
-    staleLastCheckedAt,
-    needsOvalHint: currentPass.needsOvalHint,
-    ruleVersion,
-    evaluatedAt: evaluationDate,
-  };
+  return { effectiveStatus, isPersonalOverride, personalOverrideNote };
 }

@@ -26,41 +26,14 @@ export type OffLookupResult =
       retryAfterSeconds: number;
     };
 
-const MAX_REQUESTS_PER_MINUTE = 15;
-const WINDOW_MS = 60_000;
-
 export class OpenFoodFactsClient {
-  private readonly requestTimestamps: number[] = [];
-
   constructor(
     private readonly baseUrl: string,
     private readonly userAgent: string,
     private readonly fetchFn: typeof fetch = fetch,
-    private readonly now: () => Date = () => new Date()
   ) {}
 
-  private checkAndRecordRateLimit(): number | null {
-    const nowMs = this.now().getTime();
-    while (
-      this.requestTimestamps.length > 0 &&
-      nowMs - this.requestTimestamps[0]! >= WINDOW_MS
-    ) {
-      this.requestTimestamps.shift();
-    }
-    if (this.requestTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
-      const oldest = this.requestTimestamps[0]!;
-      return Math.max(1, Math.ceil((oldest + WINDOW_MS - nowMs) / 1000));
-    }
-    this.requestTimestamps.push(nowMs);
-    return null;
-  }
-
   async fetchProduct(gtin: string): Promise<OffLookupResult> {
-    const retryWait = this.checkAndRecordRateLimit();
-    if (retryWait !== null) {
-      return { status: 'rate_limited', retryAfterSeconds: retryWait };
-    }
-
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const sourceUrl = `${cleanBase}/api/v3/product/${encodeURIComponent(
       gtin
@@ -98,7 +71,7 @@ export class OpenFoodFactsClient {
       const retryHeader = Number(response.headers.get('Retry-After') ?? '60');
       return {
         status: 'rate_limited',
-        retryAfterSeconds: Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60,
+        retryAfterSeconds: Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(86400, Math.ceil(retryHeader)) : 60,
       };
     }
 
@@ -131,8 +104,8 @@ export class OpenFoodFactsClient {
       };
     }
 
-    if (body.status === 'failure' || !body.product) {
-      return { status: 'not_found', gtin, sourceUrl };
+    if (body?.status === 'failure' || !body?.product || typeof body.product !== 'object') {
+      return { status: 'transient_error', errorCode: 'off_invalid_data', retryAfterSeconds: 60 };
     }
 
     const rawName = body.product.product_name?.trim();

@@ -520,7 +520,7 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       id: 'chk-env',
       actorId: 'actor-klar',
       criterion: 'environment',
-      periodStart: '2024-01-01T00:00:00Z',
+      periodStart: '2023-12-01T00:00:00Z',
       periodEnd: '2026-12-01T00:00:00Z',
       sourceVersion: '2026-12',
       coverageScope: 'Umweltregister DE',
@@ -562,6 +562,31 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
       evaluationDate: EVAL_DATE,
     });
     expect(zeroCriteriaRes.effectiveStatus).toBe('unknown');
+
+    const evaluateCheck = (input: SnapshotData, evaluationDate = EVAL_DATE) =>
+      evaluateProduct({
+        gtin: '2000000000121', data: input, evaluationDate,
+        ruleProfile: { ...DEFAULT_RULE_PROFILE, activeCriteria: ['environment'] },
+      });
+    const noProof = structuredClone(data);
+    noProof.statementEvidence.pop();
+    expect(evaluateCheck(noProof).effectiveStatus).toBe('unknown');
+    const disputed = structuredClone(data);
+    disputed.statementEvidence.push({
+      statementType: 'check_record', statementId: 'chk-env', evidenceId: 'ev-pal', stance: 'disputes',
+    });
+    expect(evaluateCheck(disputed).effectiveStatus).toBe('unknown');
+    for (const change of [
+      { periodStart: '2026-12-01T00:00:00Z' }, { periodEnd: null },
+      { periodEnd: '2024-10-01T00:00:00Z', periodStart: '2021-10-01T00:00:00Z' },
+      { sourceVersion: null }, { coverageScope: ' ' }, { checkedAt: '2027-01-01T00:00:00Z' },
+    ]) {
+      const altered = structuredClone(data);
+      Object.assign(altered.checkRecords[0]!, change);
+      expect(evaluateCheck(altered).effectiveStatus, JSON.stringify(change)).toBe('unknown');
+    }
+    expect(evaluateCheck(data, '2026-12-31T23:59:59Z').effectiveStatus).toBe('clear');
+    expect(evaluateCheck(data, '2027-01-01T00:00:00Z').effectiveStatus).toBe('stale');
   });
 
   it('A13: expired check becomes stale with date; retracted evidence immediately re-evaluates without stale', () => {
@@ -973,6 +998,18 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     // Private donation excluded from company infoNotes; both corporate donations kept distinct
     const donationInfos = res.infoNotes.filter((n) => n.ruleId === 'info:political_donation');
     expect(donationInfos).toHaveLength(2);
+    const donation = data.events.find(e => e.id === 'evt-corp-don-a')!;
+    const donationResult = () => evaluateProduct({
+      gtin: '2000000000152', data, evaluationDate: EVAL_DATE,
+      ruleProfile: { ...DEFAULT_RULE_PROFILE, donationExclusions: [
+        { id: 'rule', recipient: 'Partei A', minAmountCents: 1, lookbackMonths: 60 },
+      ] },
+    });
+    expect(donationResult().effectiveStatus).toBe('avoid');
+    for (const status of ['allegation', 'overturned', 'neutral_registry'] as const) {
+      donation.proceduralStatus = status;
+      expect(donationResult().hits).toHaveLength(0);
+    }
     expect(donationInfos.map((d) => d.eventId).sort()).toEqual(['evt-corp-don-a', 'evt-corp-don-b']);
   });
 
@@ -1190,6 +1227,14 @@ describe('evaluateProduct – Phase 0 acceptance scenarios A06–A18', () => {
     expect(res.hits).toHaveLength(0); // Did not inherit warning from disputed parent!
     expect(res.involvedActors.some((a) => a.actorId === 'fac-a18' && a.evidenceStatus === 'confirmed')).toBe(true);
     expect(res.gaps.some((g) => g.includes('Kreis in der Kontrollkette'))).toBe(true);
+    data.events[0]!.actorId = 'hold-a';
+    const input = { gtin: '2000000000183', data, evaluationDate: EVAL_DATE };
+    expect(evaluateProduct(input).hits).toHaveLength(0);
+    expect(evaluateProduct({ ...input, ruleProfile: {
+      ...DEFAULT_RULE_PROFILE, excludedActorIds: ['hold-a'],
+    }}).hits).toHaveLength(0);
+    data.actorRelationships[1]!.evidenceStatus = 'revoked';
+    expect(evaluateProduct(input).effectiveStatus).toBe('concern');
     expect(res.gaps.some((g) => g.includes('Widersprüchliche'))).toBe(true);
   });
 });

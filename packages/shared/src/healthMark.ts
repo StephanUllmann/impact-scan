@@ -79,8 +79,9 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
   //   DE NI 10123 EV
   //   DE EZ 916 EG (old German category prefix EZ/EV/EF/EM/EP/EU/ES + digits)
   //   DE BY 12345 (without suffix when user enters shorthand)
+  // Prefer a separate suffix in DE-BY-103-EG over consuming -EG as part of the number.
   const deMatch = cleaned.match(
-    /^DE[\s-]+([A-Z]{2})[\s-]+([A-Z0-9]{1,8}(?:-[A-Z0-9]{1,4})?)(?:[\s-]+([A-Z]{2,3}))?$/
+    /^DE[\s-]+([A-Z]{2})[\s-]+([A-Z0-9]{1,8}(?:-[A-Z0-9]{1,4})??)(?:[\s-]+([A-Z]{2,3}))?$/
   );
 
   if (deMatch) {
@@ -127,7 +128,7 @@ export function parseHealthMark(rawInput: string): HealthMarkParseResult {
         normalized,
         countryCode: 'DE',
         regionCode: isState ? secondToken : null,
-        establishmentCode: isState ? `${secondToken}-${numberPart}` : `${secondToken}-${numberPart}`,
+        establishmentCode: `${secondToken}-${numberPart}`,
         suffix: suffixPart,
       },
     };

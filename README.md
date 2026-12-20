@@ -10,7 +10,15 @@ Private, offline-fähige PWA für den Supermarkt. Ein Scan zeigt eine kurze Eins
 - `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Cloudflare Access JWT-Prüfung + Open-Food-Facts-API-v3-Client)
 - `packages/pwa` – Installierbare Offline-PWA (React + Vite + Service Worker + IndexedDB + lokaler Barcode-Scanner mit nativem `BarcodeDetector` und lokal gebündeltem `zxing-wasm`)
 
+## Wie oft wird recherchiert?
+
+Ein Treffer bei Open Food Facts oder ein bestätigter HTTP 404 gilt pro GTIN für einen Monat. Nach einer Abfrage am 31. Januar ist die nächste Abfrage am letzten Februartag zur gleichen UTC-Uhrzeit möglich. Sie erfolgt erst beim nächsten Scan oder beim Nachholen eines offenen Auftrags. Netzfehler und Drosselung starten keine Monatsfrist.
+
+Eigene Regeln, Änderungen an Belegen und neue Packungskennzeichen wirken unabhängig davon. Die Prüfung auf Umwelt- und Arbeitsrechtsverstöße berücksichtigt weiterhin die letzten 36 Monate. Ein vollständiger Prüfnachweis gilt höchstens einen Monat, bei früherem Ablauf entsprechend kürzer.
+
 ## Lokal starten
+
+Für die Tests mit `node:sqlite` wird Node.js 22.13 oder neuer benötigt. Geprüft mit Node.js 26 und pnpm 12. Bei bestehenden Installationen genügt `pnpm db:migrate:local`. Das Seed-Skript ist für die Ersteinrichtung gedacht.
 
 ```bash
 pnpm install

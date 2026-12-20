@@ -2,7 +2,7 @@
 -- Real Phase 0 samples follow docs/phase-0-prueffaelle.md strictly without unverified claims.
 
 INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version)
-VALUES (1, 'phase1-seed-2026-12-20-v1', '2026-12-20T09:00:00Z', '2026-12-phase1-v1');
+VALUES (1, 'phase1-seed-2026-12-20-v1', '2026-12-20T09:00:00Z', '2026-12-phase1-v2');
 
 INSERT OR REPLACE INTO import_runs (id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes)
 VALUES (
@@ -106,8 +106,8 @@ INSERT OR REPLACE INTO events (id, actor_id, category, event_type, title, summar
 ('evt-test-a11', 'actor-test-suessmarke', 'labor', 'labor_ruling', 'Arbeitsrechtsverstoß (Testfall A11)', 'Rechtskräftiger Verstoß gegen Arbeitszeitvorschriften.', 'Frankfurt am Main', '2026-04-01T00:00:00Z', NULL, NULL, 'final_ruling', NULL, NULL, NULL, '2026-12-20T09:00:00Z');
 
 INSERT OR REPLACE INTO check_records (id, actor_id, criterion, period_start, period_end, source_version, coverage_scope, gaps_json, outcome, checked_at, recheck_by) VALUES
-('chk-test-a12-env', 'actor-test-obstgut', 'environment', '2024-01-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Umweltregister & Behördenbescheide DE (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
-('chk-test-a12-lab', 'actor-test-obstgut', 'labor', '2024-01-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Arbeitsrechtliche Einzelnachweise DE (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
+('chk-test-a12-env', 'actor-test-obstgut', 'environment', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Umweltregister & Behördenbescheide DE (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
+('chk-test-a12-lab', 'actor-test-obstgut', 'labor', '2023-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12', 'Arbeitsrechtliche Einzelnachweise DE (Test)', '[]', 'no_findings', '2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z'),
 ('chk-test-a13-env', 'actor-test-altmarke', 'environment', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Umweltregister DE (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z'),
 ('chk-test-a13-lab', 'actor-test-altmarke', 'labor', '2023-05-01T00:00:00Z', '2026-05-01T00:00:00Z', '2026-05', 'Arbeitsrecht DE (Test)', '[]', 'no_findings', '2026-05-10T00:00:00Z', '2026-08-10T00:00:00Z');
 
@@ -128,3 +128,7 @@ INSERT OR REPLACE INTO statement_evidence (statement_type, statement_id, evidenc
 ('product_actor_link', 'pal-test-a13-f', 'ev-test-a13-stale', 'supports'),
 ('check_record', 'chk-test-a13-env', 'ev-test-a13-stale', 'supports'),
 ('check_record', 'chk-test-a13-lab', 'ev-test-a13-stale', 'supports');
+
+INSERT OR IGNORE INTO catalog_checks (gtin, found, next_check_at)
+SELECT gtin, 1, '2027-01-20T08:00:00.000Z' FROM products
+WHERE gtin IN ('3017620422003','4335619081925','4008452027589','4008452044241');

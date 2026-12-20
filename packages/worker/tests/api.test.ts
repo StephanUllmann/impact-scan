@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   computeSnapshotDataHash,
+  computeGs1CheckDigit,
   evaluateProduct,
   SnapshotPayloadSchema,
   type LookupResponse,
@@ -14,6 +16,7 @@ import { createTestD1 } from './helpers/sqliteD1.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATION_PATH = path.resolve(__dirname, '../migrations/0001_init.sql');
+const CATALOG_PATH = path.resolve(__dirname, '../migrations/0002_catalog.sql');
 const SEED_PATH = path.resolve(__dirname, '../seeds/0001_phase1_seed.sql');
 const FIXED_NOW = new Date('2026-12-20T10:00:00Z');
 
@@ -38,7 +41,7 @@ function base64UrlEncode(data: Uint8Array | string): string {
 
 describe('Worker API & Cloudflare Access integration', () => {
   it('enforces Cloudflare Access JWT verification in production mode and verifies RS256 tokens', async () => {
-    const db = createTestD1([MIGRATION_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
 
     // Generate real ephemeral RSA keypair for Access JWKS test
     const keyPair = await crypto.subtle.generateKey(
@@ -101,7 +104,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('GET /api/lookup evaluates seeded Phase 0 & synthetic fixtures and matches offline snapshot evaluation identically', async () => {
-    const db = createTestD1([MIGRATION_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
     const app = createApp({ now: () => FIXED_NOW });
     const env = makeEnv(db);
 
@@ -155,7 +158,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('POST /api/scans is idempotent on scan ID, fetches unknown GTIN from OFF once, filters FSC codes, and handles 404 & 429 cleanly (A02, A03, A04)', async () => {
-    const db = createTestD1([MIGRATION_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
     let offCalls = 0;
 
     const mockFetch: typeof fetch = async (input) => {
@@ -262,7 +265,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('PUT & DELETE /api/decisions store personal exclusions separately and re-evaluate immediately (A11)', async () => {
-    const db = createTestD1([MIGRATION_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
     const app = createApp({ now: () => FIXED_NOW });
     const env = makeEnv(db);
 
@@ -297,4 +300,143 @@ describe('Worker API & Cloudflare Access integration', () => {
     ).json()) as LookupResponse;
     expect(afterRemove.evaluation.effectiveStatus).toBe('concern');
   });
+});
+
+function setupCatalog(status = 404) {
+  const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
+  const env = makeEnv(db);
+  let current = FIXED_NOW;
+  let calls = 0;
+  let responseStatus = status;
+  const app = createApp({
+    now: () => current,
+    fetchFn: async () => {
+      calls++;
+      if (responseStatus !== 200) return new Response('', { status: responseStatus });
+      return Response.json({ status: 'success', product: {
+        product_name: 'Version ' + calls, last_modified_t: 1700000000,
+        emb_codes: calls === 1 ? 'DE SN-008 EG' : 'DE BY-103 EG',
+      } });
+    },
+  });
+  const get = (path: string) => app.request(path, {}, env);
+  const post = (id: string, gtin = '4008452027596', rawMark: string | null = null) =>
+    app.request('/api/scans', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, gtin, rawMark, scannedAt: FIXED_NOW.toISOString() }),
+    }, env);
+  return {
+    db, get, post, calls: () => calls,
+    setTime: (iso: string) => { current = new Date(iso); },
+    setStatus: (value: number) => { responseStatus = value; },
+  };
+}
+
+describe('Catalog freshness and durable scan claims', () => {
+  it.each([200, 404])('reuses OFF %i for one month across jobs and manual observations', async status => {
+    const api = setupCatalog(status);
+    api.setTime('2027-01-31T12:00:00Z');
+    expect((await api.post('first-job')).status).toBe(200);
+    api.setTime('2027-02-28T11:59:59Z');
+    expect((await api.post('second-job', undefined, 'DE BY-103 EG')).status).toBe(200);
+    expect(api.calls()).toBe(1);
+    api.setTime('2027-02-28T12:00:00Z');
+    const fresh = await (await api.post('third-job')).json() as ScanJobResponse;
+    expect(api.calls()).toBe(2);
+    if (status === 200) {
+      expect(fresh.product?.name).toBe('Version 2');
+      const lookup = await (await api.get('/api/lookup?gtin=4008452027596')).json() as LookupResponse;
+      expect(lookup.observations.map(o => o.readMethod).sort()).toEqual(['manual_mark', 'off_candidate']);
+      expect(lookup.observations.every(o => o.normalizedMark === 'DE BY-103 EG')).toBe(true);
+    } else {
+      expect(fresh.catalogLookupStatus).toBe('off_not_found');
+    }
+  });
+
+  it('claims a new ID and a queued ID only once even under concurrent submission', async () => {
+    const api = setupCatalog(503);
+    const submitTwice = () => Promise.all([api.post('same-uuid'), api.post('same-uuid')]);
+    const first = await submitTwice();
+    expect(first.map(r => r.status)).toEqual([202, 202]);
+    expect(api.calls()).toBe(1);
+    api.setTime('2026-12-20T10:01:01Z');
+    api.setStatus(404);
+    const retried = await submitTwice();
+    expect(retried.some(r => r.status === 200)).toBe(true);
+    expect(api.calls()).toBe(2);
+    expect((await api.post('same-uuid', '2000000000107')).status).toBe(409);
+  });
+
+  it('deduplicates research across different simultaneous job IDs', async () => {
+    const api = setupCatalog();
+    await Promise.all([api.post('first-uuid'), api.post('second-uuid')]);
+    expect(api.calls()).toBe(1);
+  });
+
+  it('enforces 15 calls per rolling minute for different GTINs and resumes after the limit', async () => {
+    const api = setupCatalog();
+    for (let i = 0; i < 16; i++) {
+      const prefix = String(5000000 + i);
+      const response = await api.post('test-uuid-' + i, prefix + computeGs1CheckDigit(prefix));
+      expect(response.status).toBe(i < 15 ? 200 : 202);
+    }
+    expect(api.calls()).toBe(15);
+    api.setTime('2026-12-20T10:01:00Z');
+    expect((await api.post('resumed-job')).status).toBe(200);
+    expect(api.calls()).toBe(16);
+  });
+
+  it('respects OFF Retry-After across different GTINs without caching failure as a miss', async () => {
+    const api = setupCatalog(429);
+    await api.post('limited-one');
+    expect((await api.post('limited-two', '4006381333931')).status).toBe(202);
+    expect(api.calls()).toBe(1);
+    api.setStatus(200);
+    api.setTime('2026-12-20T10:01:00Z');
+    expect((await api.post('limited-one')).status).toBe(200);
+    expect(api.calls()).toBe(2);
+  });
+
+  it('returns the OFF evidence for every real sample including products without an oval', async () => {
+    const api = setupCatalog();
+    for (const gtin of ['3017620422003', '4335619081925', '4008452027589', '4008452044241']) {
+      const result = await (await api.get('/api/lookup?gtin=' + gtin)).json() as LookupResponse;
+      expect(result.evidence.some(e => e.datasetId === gtin)).toBe(true);
+    }
+  });
+
+  it('routes a successful Access login back to the app', async () => {
+    const res = await setupCatalog().get('/api/login');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/');
+  });
+
+  it('reuses the published digest without reading the whole catalog, invalidates on change', async () => {
+    const api = setupCatalog(200);
+    const meta = async () => (await api.get('/api/snapshot/meta')).json();
+    const before = await meta();
+    const prepare = vi.spyOn(api.db, 'prepare');
+    expect(await meta()).toEqual(before);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('FROM products'))).toBe(false);
+    await api.post('catalog-update');
+    const after = await meta();
+    expect(after).not.toEqual(before);
+    const full = SnapshotPayloadSchema.parse(await (await api.get('/api/snapshot')).json());
+    expect(after).toEqual(full.meta);
+    expect(await computeSnapshotDataHash(full.data)).toBe(full.meta.sha256);
+  });
+});
+
+it('migrates existing catalog products without using the upstream modification date for freshness', async () => {
+  const db = createTestD1([MIGRATION_PATH]);
+  await db.exec(`INSERT INTO products(id, gtin, name, source, source_updated_at, created_at, updated_at)
+    VALUES ('existing', '4008452027596', 'Test', 'open_food_facts', '2020-01-01T00:00:00Z',
+      '2026-01-01T00:00:00Z', '2028-01-31T12:00:00Z')`);
+  await db.exec(`INSERT INTO scan_jobs(id, gtin, scanned_at, status, catalog_lookup_status, created_at, updated_at)
+    VALUES ('old-miss', '4006381333931', '2026-03-31', 'completed', 'off_not_found', '2026-03-31', '2026-03-31')`);
+  await db.exec(readFileSync(CATALOG_PATH, 'utf8'));
+  expect(await db.prepare('SELECT next_check_at FROM catalog_checks WHERE found = 0').first('next_check_at'))
+    .toBe('2026-04-30T00:00:00.000Z');
+  expect(await db.prepare('SELECT next_check_at FROM catalog_checks WHERE found = 1').first('next_check_at'))
+    .toBe('2028-02-29T12:00:00.000Z');
 });

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const RULE_VERSION = '2026-12-phase1-v1';
+export const RULE_VERSION = '2026-12-phase1-v2';
 
 export const ActorKindSchema = z.enum(['brand', 'facility', 'legal_entity', 'group']);
 export type ActorKind = z.infer<typeof ActorKindSchema>;
@@ -201,7 +201,7 @@ export const DonationExclusionRuleSchema = z.object({
   recipient: z.string(),
   minAmountCents: z.number().int().nonnegative().default(1),
   lookbackMonths: z.number().int().positive().default(60),
-  roles: z.array(RelationshipRoleSchema).optional(),
+  roles: z.array(RelationshipRoleSchema).max(9).optional(),
 });
 export type DonationExclusionRule = z.infer<typeof DonationExclusionRuleSchema>;
 
@@ -329,6 +329,7 @@ export const SnapshotDataSchema = z.object({
   evidence: z.array(EvidenceRecordSchema),
   statementEvidence: z.array(StatementEvidenceLinkSchema),
   checkRecords: z.array(CheckRecordSchema),
+  catalogChecks: z.array(z.object({ gtin: z.string(), found: z.boolean(), nextCheckAt: z.iso.datetime() })).optional(),
 });
 export type SnapshotData = z.infer<typeof SnapshotDataSchema>;
 
