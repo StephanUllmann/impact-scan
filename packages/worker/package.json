@@ -6,12 +6,10 @@
   "scripts": {
     "dev": "wrangler dev",
     "build": "wrangler deploy --dry-run --outdir dist",
-    "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply impact-scan-db --local -y",
-    "db:migrate:remote": "wrangler d1 migrations apply impact-scan-db --remote",
-    "db:seed:local": "wrangler d1 execute impact-scan-db --local --file=./seeds/0001_phase1_seed.sql -y"
+    "db:seed:local": "wrangler d1 execute impact-scan-db --local --file=./seeds/0001_products.sql -y && wrangler d1 execute impact-scan-db --local --file=./seeds/0002_local_fixtures.sql -y"
   },
   "dependencies": {
     "@impact-scan/shared": "workspace:*",

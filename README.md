@@ -41,6 +41,18 @@ pnpm typecheck
 pnpm build
 ```
 
+## Auf Cloudflare veröffentlichen
+
+Nach dem Merge erfolgt das Deployment manuell. Die [Anleitung für Deployment und ersten Login](docs/deployment.md) führt durch die Anmeldung bei Wrangler, die D1-Einrichtung und den Schutz des gesamten Workers mit Cloudflare Access.
+
+| Befehl | Wirkung |
+| --- | --- |
+| `pnpm setup:production` | D1 anlegen oder wiederverwenden und lokale Produktionskonfiguration vorbereiten |
+| `pnpm run deploy --dry-run` | Tests, Typprüfung und Build mit Produktionskonfiguration ohne Veröffentlichung |
+| `pnpm run deploy` | Prüfen, Remote-Migrationen anwenden und Worker mit PWA veröffentlichen |
+| `pnpm db:seed:remote` | Optional vier echte Produkte in den leeren Katalog importieren |
+| `pnpm deploy:check` | Access-Weiterleitungen und D1 prüfen, URL für den ersten Login anzeigen |
+
 ## Dokumentation
 
 - [Aktueller Projektplan](docs/plan-revised.md) – Bedienung, Architektur und Umsetzung

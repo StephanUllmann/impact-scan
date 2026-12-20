@@ -22,3 +22,7 @@ data/raw/
 # OS & Editor
 .DS_Store
 Thumbs.db
+
+# Cloudflare account-specific settings and transient deployment config
+/packages/worker/production.local.json
+/packages/worker/wrangler.production-*.json

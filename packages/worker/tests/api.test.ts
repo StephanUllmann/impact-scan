@@ -17,7 +17,8 @@ import { createTestD1 } from './helpers/sqliteD1.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATION_PATH = path.resolve(__dirname, '../migrations/0001_init.sql');
 const CATALOG_PATH = path.resolve(__dirname, '../migrations/0002_catalog.sql');
-const SEED_PATH = path.resolve(__dirname, '../seeds/0001_phase1_seed.sql');
+const PRODUCTS_PATH = path.resolve(__dirname, '../seeds/0001_products.sql');
+const LOCAL_SEEDS = [PRODUCTS_PATH, path.resolve(__dirname, '../seeds/0002_local_fixtures.sql')];
 const FIXED_NOW = new Date('2026-12-20T10:00:00Z');
 
 function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
@@ -41,7 +42,7 @@ function base64UrlEncode(data: Uint8Array | string): string {
 
 describe('Worker API & Cloudflare Access integration', () => {
   it('enforces Cloudflare Access JWT verification in production mode and verifies RS256 tokens', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
 
     // Generate real ephemeral RSA keypair for Access JWKS test
     const keyPair = await crypto.subtle.generateKey(
@@ -103,8 +104,24 @@ describe('Worker API & Cloudflare Access integration', () => {
     expect(authed.status).toBe(200);
   });
 
+  it('publishes only the four real products in production and refuses to overwrite a live snapshot', async () => {
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, PRODUCTS_PATH]);
+    const app = createApp({ now: () => FIXED_NOW });
+    const res = await app.request('/api/snapshot', {}, makeEnv(db));
+    const { data } = SnapshotPayloadSchema.parse(await res.json());
+    expect(data.products.map(p => p.gtin).sort()).toEqual([
+      '3017620422003', '4008452027589', '4008452044241', '4335619081925',
+    ]);
+    expect(data.events).toHaveLength(0);
+    expect(data.evidence).toHaveLength(5);
+    expect(await db.prepare('SELECT COUNT(*) FROM catalog_checks').first('COUNT(*)')).toBe(4);
+    await db.exec("UPDATE snapshot_meta SET version = 'live'");
+    await expect(db.exec(readFileSync(PRODUCTS_PATH, 'utf8'))).rejects.toThrow(/UNIQUE/);
+    expect(await db.prepare('SELECT version FROM snapshot_meta').first('version')).toBe('live');
+  });
+
   it('GET /api/lookup evaluates seeded Phase 0 & synthetic fixtures and matches offline snapshot evaluation identically', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
     const app = createApp({ now: () => FIXED_NOW });
     const env = makeEnv(db);
 
@@ -158,7 +175,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('POST /api/scans is idempotent on scan ID, fetches unknown GTIN from OFF once, filters FSC codes, and handles 404 & 429 cleanly (A02, A03, A04)', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
     let offCalls = 0;
 
     const mockFetch: typeof fetch = async (input) => {
@@ -265,7 +282,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('PUT & DELETE /api/decisions store personal exclusions separately and re-evaluate immediately (A11)', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
+    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
     const app = createApp({ now: () => FIXED_NOW });
     const env = makeEnv(db);
 
@@ -303,7 +320,7 @@ describe('Worker API & Cloudflare Access integration', () => {
 });
 
 function setupCatalog(status = 404) {
-  const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, SEED_PATH]);
+  const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
   const env = makeEnv(db);
   let current = FIXED_NOW;
   let calls = 0;

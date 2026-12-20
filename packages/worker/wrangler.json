@@ -1,0 +1,28 @@
+{
+  "name": "impact-scan",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "../pwa/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "impact-scan-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ALLOW_DEV_AUTH": "false",
+    "CF_ACCESS_TEAM_DOMAIN": "",
+    "CF_ACCESS_AUD": "",
+    "OFF_USER_AGENT": "impact-scan/0.1 (private grocery lookup; +https://github.com/impact-scan)",
+    "OFF_API_BASE_URL": "https://world.openfoodfacts.org"
+  }
+}
