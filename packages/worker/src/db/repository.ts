@@ -23,6 +23,7 @@ import {
   type SnapshotData,
   type StatementEvidenceLink,
 } from '@impact-scan/shared';
+import { UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 
 export function publishVersion(db: D1Database, nowIso: string) {
   return db.prepare(
@@ -570,9 +571,10 @@ export class ImpactScanRepository {
         ),
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO evidence
+          `INSERT INTO evidence
            (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-           VALUES (?, 'Open Food Facts API v3', ?, ?, ?, ?, ?, ?, 'ODbL 1.0 (Open Food Facts Contributors); Nutzerbeitrag, kein amtlicher Nachweis', NULL, ?)`
+           VALUES (?, 'Open Food Facts API v3', ?, ?, ?, ?, ?, ?, 'ODbL 1.0 (Open Food Facts Contributors); Nutzerbeitrag, kein amtlicher Nachweis', NULL, ?)
+           ${UPDATE_EXISTING_EVIDENCE}`
         )
         .bind(
           evidenceId,

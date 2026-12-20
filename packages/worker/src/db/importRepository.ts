@@ -3,7 +3,7 @@ import {
   type DipImportBatchRequest, type ImportRun, type PrtrImportBatchRequest, type VerifiedIncidentBatchRequest,
 } from '@impact-scan/shared';
 import { planDipImport } from './dipVersions.js';
-import { slugId } from './researchUtils.js';
+import { slugId, UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 import { publishVersion } from './repository.js';
 
 export class ImportRepository {
@@ -155,9 +155,10 @@ export class ImportRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, 'Deutscher Bundestag/Bundesrat – DIP', ?, ?, ?, ?, ?, ?, 'DIP-Nutzungsbedingungen: Quelle Deutscher Bundestag/Bundesrat – DIP, Originaldokument unverändert, eigene Auswertung', ?, ?)`
+             VALUES (?, 'Deutscher Bundestag/Bundesrat – DIP', ?, ?, ?, ?, ?, ?, 'DIP-Nutzungsbedingungen: Quelle Deutscher Bundestag/Bundesrat – DIP, Originaldokument unverändert, eigene Auswertung', ?, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             evidenceId,
@@ -216,9 +217,10 @@ export class ImportRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, 'Deutscher Bundestag/Bundesrat – DIP', ?, 'https://www.bundestag.de/parlament/praesidium/parteienfinanzierung/fundstellen50000', ?, ?, NULL, ?, 'DIP-Nutzungsbedingungen; fehlender Treffer bedeutet nur keine veröffentlichte Meldung im geprüften Zeitraum', NULL, ?)`
+             VALUES (?, 'Deutscher Bundestag/Bundesrat – DIP', ?, 'https://www.bundestag.de/parlament/praesidium/parteienfinanzierung/fundstellen50000', ?, ?, NULL, ?, 'DIP-Nutzungsbedingungen; fehlender Treffer bedeutet nur keine veröffentlichte Meldung im geprüften Zeitraum', NULL, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             checkEvidenceId,
@@ -353,9 +355,10 @@ export class ImportRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, 'Umweltbundesamt PRTR (thru.de)', ?, ?, ?, ?, ?, ?, 'thru.de Nutzungsbedingungen; unveränderte standortbezogene Emissionsangabe ohne Verstoßwertung', NULL, ?)`
+             VALUES (?, 'Umweltbundesamt PRTR (thru.de)', ?, ?, ?, ?, ?, ?, 'thru.de Nutzungsbedingungen; unveränderte standortbezogene Emissionsangabe ohne Verstoßwertung', NULL, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             evidenceId,
@@ -459,9 +462,10 @@ export class ImportRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             evidenceId,
@@ -473,7 +477,7 @@ export class ImportRepository {
             rec.evidence.publishedAt ?? rec.occurredOn ?? null,
             rec.evidence.retrievedAt ?? nowIso,
             rec.evidence.usageRestriction ?? null,
-            rec.retracted ? nowIso : null,
+            null, // Only the event is retracted; the document may support other incidents.
             nowIso
           ),
         this.db

@@ -247,16 +247,46 @@ describe('Import integrity', () => {
     expect(active.map(e => e.actorId)).toEqual([actorId]);
   });
 
+  const incident = {
+    actorId, category: 'labor', eventType: 'ruling', title: 'Fall', summary: 'Test', occurredOn: '2026-05-12',
+    caseNumber: '1', authorityOrCourt: 'Gericht', proceduralStatus: 'final_ruling', evidence: primary,
+  };
+  const importIncidents = (records: object[]) => ({ importVersion: crypto.randomUUID(), checkedPeriod: '2026', records });
+
+  it.each([
+    ['occurredOn', '15.12.2025'], ['occurredOn', '2026-02-30'], ['occurredOn', null], ['periodStart', '2026'],
+  ])('rejects incidents with %s = %s instead of hiding them from the evaluation', async (field, value) => {
+    const { request, lookup } = setup();
+    await request('imports/incidents', importIncidents([{ ...incident, [field]: value }]), 400);
+    await request('imports/incidents', importIncidents([{ ...incident, occurredOn: null, periodEnd: '2026-05-12' }]));
+    expect((await lookup()).effectiveStatus).toBe('concern');
+  });
+
+  it.each(['27.07.2026', null])('rejects a donation dated %s before recording a clean check', async (donationDate) => {
+    const { dip, snapshot } = setup();
+    await dip([{ ...final, donationDate }], { checkedActorIds: [actorId] }, 400);
+    await dip([], { allowEmptyConfirmedZero: true, checkedActorIds: [actorId], periodStart: '01.12.2021' }, 400);
+    expect((await snapshot()).checkRecords.some(c => c.criterion.startsWith('political_donation'))).toBe(false);
+  });
+
+  it('keeps every incident that shares an evidence document supported', async () => {
+    const { request, lookup } = setup();
+    const evidence = { ...primary, id: 'ruling' };
+    const hits = async () => [...new Set((await lookup()).hits.map(h => h.eventId))].sort();
+    await request('imports/incidents', importIncidents([
+      { ...incident, id: 'a', evidence }, { ...incident, id: 'b', evidence },
+    ]));
+    expect(await hits()).toEqual(['a', 'b']);
+    await request('imports/incidents', importIncidents([{ ...incident, id: 'a', evidence, retracted: true }]));
+    expect(await hits()).toEqual(['b']);
+  });
+
   it('checks all actor IDs in one query per batch and rejects partial PRTR and incident imports', async () => {
     const { db, request, snapshot } = setup();
     const prepare = vi.spyOn(db, 'prepare');
     const prtr = {
       actorId, facilityId: 'F1', facilityName: 'Test', location: 'Ort', reportingYear: 2025,
       pollutant: 'CO2', quantity: 20, unit: 'kg', medium: 'air', sourceUrl: 'https://example.org',
-    };
-    const incident = {
-      actorId, category: 'labor', eventType: 'ruling', title: 'Fall', summary: 'Test',
-      caseNumber: '1', authorityOrCourt: 'Gericht', proceduralStatus: 'final_ruling', evidence: primary,
     };
     for (const [type, record] of [['prtr', prtr], ['incidents', incident], ['dip-donations', final]] as const) {
       prepare.mockClear();
@@ -283,4 +313,23 @@ it('keeps a failed GLEIF parent lookup retryable and publishes no partial result
     scopes: ['gleif'], lei: '254900RVLKQM46QQVA12',
   })).toMatchObject({ jobs: [{ job: { status: 'queued', errorCode: 'gleif_http_503' } }] });
   expect(await request('snapshot/meta')).toEqual(before);
+});
+
+it('stops supporting the former GLEIF parent when the parent changes', async () => {
+  let parent = 'KY37LUS27QQX7BB93L28';
+  const { request, snapshot } = setup(async input => String(input).includes('ultimate-parent')
+    ? new Response(null, { status: 404 })
+    : Response.json({ data: { id: parent, attributes: {
+        entity: { legalName: { name: 'Test' } }, relationship: { relationshipStatus: 'ACTIVE' },
+      } } }));
+  const supported = async () => {
+    await request('research/actors/' + actorId, {
+      scopes: ['gleif'], lei: '254900RVLKQM46QQVA12', forceRefresh: true,
+    });
+    return (await snapshot()).statementEvidence
+      .filter(s => s.evidenceId.startsWith('ev-gleif-')).map(s => s.statementId);
+  };
+  expect(await supported()).toEqual([expect.stringContaining('ky37lus27qqx7bb93l28')]);
+  parent = '529900T8BM49AURSDO55';
+  expect(await supported()).toEqual([expect.stringContaining('529900t8bm49aursdo55')]);
 });

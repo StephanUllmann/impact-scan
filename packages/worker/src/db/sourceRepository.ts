@@ -1,7 +1,7 @@
 import type {
   Actor, GleifConsolidation, LobbyregisterEntrySummary, WikidataEntityCandidate,
 } from '@impact-scan/shared';
-import { addDaysIso, slugId } from './researchUtils.js';
+import { addDaysIso, slugId, UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 import { publishVersion } from './repository.js';
 
 export class SourceRepository {
@@ -39,9 +39,10 @@ export class SourceRepository {
         .bind(JSON.stringify(nextExternalIds), JSON.stringify(nextAliases), nowIso, actor.id),
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO evidence
+          `INSERT INTO evidence
            (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-           VALUES (?, 'Wikidata', ?, ?, ?, ?, NULL, ?, 'CC0 1.0 (Wikidata strukturierte Daten); Kandidatenhinweis – Primärquelle separat prüfen', NULL, ?)`
+           VALUES (?, 'Wikidata', ?, ?, ?, ?, NULL, ?, 'CC0 1.0 (Wikidata strukturierte Daten); Kandidatenhinweis – Primärquelle separat prüfen', NULL, ?)
+           ${UPDATE_EXISTING_EVIDENCE}`
         )
         .bind(
           wdEvidenceId,
@@ -59,9 +60,10 @@ export class SourceRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, 'Wikipedia (de)', ?, ?, ?, ?, NULL, ?, 'Nur Verweis auf Seiten-ID und Revision; kein Artikeltext kopiert (CC BY-SA 4.0)', NULL, ?)`
+             VALUES (?, 'Wikipedia (de)', ?, ?, ?, ?, NULL, ?, 'Nur Verweis auf Seiten-ID und Revision; kein Artikeltext kopiert (CC BY-SA 4.0)', NULL, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             wpEvidenceId,
@@ -211,9 +213,10 @@ export class SourceRepository {
           ),
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, 'GLEIF Level 2', ?, ?, ?, ?, NULL, ?, 'CC0 1.0 (GLEIF LEI Data Terms of Use)', NULL, ?)`
+             VALUES (?, 'GLEIF Level 2', ?, ?, ?, ?, NULL, ?, 'CC0 1.0 (GLEIF LEI Data Terms of Use)', NULL, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             evId,
@@ -224,6 +227,8 @@ export class SourceRepository {
             nowIso,
             nowIso
           ),
+        // This evidence ID is reused when the parent changes and must not keep supporting the former one.
+        this.db.prepare('DELETE FROM statement_evidence WHERE evidence_id = ?').bind(evId),
         this.db
           .prepare(
             `INSERT OR REPLACE INTO actor_relationships
@@ -316,9 +321,10 @@ export class SourceRepository {
         .bind(JSON.stringify(nextExternalIds), nowIso, actor.id),
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO evidence
+          `INSERT INTO evidence
            (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-           VALUES (?, 'Lobbyregister beim Deutschen Bundestag', ?, ?, ?, ?, ?, ?, '§ 4 LobbyRG – nur gezielter Verweis auf Organisation, Version und Vorhaben; keine Personenlisten oder Anhänge', NULL, ?)`
+           VALUES (?, 'Lobbyregister beim Deutschen Bundestag', ?, ?, ?, ?, ?, ?, '§ 4 LobbyRG – nur gezielter Verweis auf Organisation, Version und Vorhaben; keine Personenlisten oder Anhänge', NULL, ?)
+           ${UPDATE_EXISTING_EVIDENCE}`
         )
         .bind(
           evidenceId,

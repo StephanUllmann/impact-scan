@@ -1,5 +1,5 @@
 import { isPrimaryLinkEvidence, type EvidenceInput, type PendingReviewItem, type StatementReviewRequest } from '@impact-scan/shared';
-import { addDaysIso } from './researchUtils.js';
+import { addDaysIso, UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 import { publishVersion } from './repository.js';
 
 const linkTables = {
@@ -177,9 +177,10 @@ export class ReviewRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO evidence
+            `INSERT INTO evidence
              (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+             ${UPDATE_EXISTING_EVIDENCE}`
           )
           .bind(
             evId,

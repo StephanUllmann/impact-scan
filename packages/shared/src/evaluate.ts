@@ -400,8 +400,9 @@ function runEvaluationPass(
           ? `Betrieb dieser Packung unklar (Kataloghinweis ${candMarks} ist kein amtlich bestätigter Betrieb für diese Packung).`
           : 'Betrieb dieser Packung unklar.'
       );
-    } else if (productObservations.length === 0) {
-      // Missing facility noted in detail view (A10), without forcing an oval prompt if none was ever observed
+    } else {
+      // An earlier pack's oval says nothing about this pack (A07); only prompt if an oval was ever observed (A10)
+      needsOvalHint = productObservations.length > 0;
       gaps.push('Kein konkreter Herstellungs- oder Abfüllbetrieb für diese Packung belegt.');
     }
   }
