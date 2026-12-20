@@ -316,6 +316,7 @@ describe('Phase 3 per-category coverage visibility', () => {
     expect(byCat.get('lobbying')?.infoCount).toBe(1);
 
     const snapCoverage = computeSnapshotCategoryCoverage(data, '2026-12-20T10:00:00Z');
-    expect(snapCoverage).toHaveLength(4);
+    // Three default topics plus the four fixed categories
+    expect(snapCoverage).toHaveLength(7);
   });
 });

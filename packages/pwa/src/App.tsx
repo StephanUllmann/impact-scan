@@ -1,12 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Database,
-  History,
-  ScanBarcode,
-  ShieldAlert,
-  Wifi,
-  WifiOff,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Database, History, ListChecks, ScanBarcode, WifiOff } from 'lucide-react';
 import {
   DEFAULT_RULE_PROFILE,
   type AiUsageSummary,
@@ -69,6 +62,10 @@ export function App() {
   const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
   const [pendingReviews, setPendingReviews] = useState<PendingReviewItem[]>([]);
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
+  const [checkingGtin, setCheckingGtin] = useState<string | null>(null);
+  const scanCounter = useRef(0);
+  const profileQueue = useRef(Promise.resolve());
+  const profileVersion = useRef(0);
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
 
   const refreshLocalState = useCallback(async () => {
@@ -141,6 +138,9 @@ export function App() {
 
   const handleScanGtin = useCallback(
     async (gtin: string, rawMark?: string | null) => {
+      // A slow lookup must not leave the previous answer standing, nor replace a newer scan.
+      const scanNo = ++scanCounter.current;
+      setCheckingGtin(gtin);
       try {
         setBannerError(null);
         const res = await performScan({
@@ -150,12 +150,15 @@ export function App() {
           isOnline,
         });
         setAuthRequired(res.authRequired);
-        setLatestScanId(res.entry.id);
         await refreshLocalState();
+        if (scanNo === scanCounter.current) setLatestScanId(res.entry.id);
       } catch (err) {
         setBannerError(
           err instanceof Error ? err.message : 'Speichern fehlgeschlagen.'
         );
+        if (scanNo === scanCounter.current) setLatestScanId(null);
+      } finally {
+        if (scanNo === scanCounter.current) setCheckingGtin(null);
       }
     },
     [apiClient, isOnline, refreshLocalState]
@@ -328,9 +331,16 @@ export function App() {
 
   const handleChangeRuleProfile = useCallback(
     async (next: RuleProfile) => {
-      await saveRuleProfile(next);
-      await reevaluateHistoryLocally();
-      await refreshLocalState();
+      const version = ++profileVersion.current;
+      setRuleProfile(next);
+      const task = profileQueue.current.then(async () => {
+        await saveRuleProfile(next);
+        if (version !== profileVersion.current) return;
+        await reevaluateHistoryLocally();
+        if (version === profileVersion.current) await refreshLocalState();
+      });
+      profileQueue.current = task.catch(() => {});
+      await task;
     },
     [refreshLocalState]
   );
@@ -346,8 +356,8 @@ export function App() {
 
   const pendingCount = history.filter(hasPendingWork).length;
 
-  const latestScan =
-    (latestScanId ? history.find((h) => h.id === latestScanId) : null) ?? history[0] ?? null;
+  // Only this session's scan: an old answer on start could be mistaken for the product in hand.
+  const latestScan = history.find((h) => h.id === latestScanId) ?? null;
 
   const detailEntry = detailEntryId ? history.find((h) => h.id === detailEntryId) ?? null : null;
   const detailOverride = detailEntry
@@ -360,28 +370,16 @@ export function App() {
     : null;
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="app-brand">
-          <ScanBarcode size={20} aria-hidden="true" />
-          <h1 className="app-title">impact-scan</h1>
-        </div>
-        <div className="header-pills">
-          <span className={`pill ${isOnline ? 'pill--online' : 'pill--offline'}`}>
-            {isOnline ? <Wifi size={13} aria-hidden="true" /> : <WifiOff size={13} aria-hidden="true" />}
-            {isOnline ? 'Online' : 'Offline'}
-          </span>
-          {snapshot && (
-            <span className="pill" title={`Stand: ${snapshot.meta.version}`}>
-              {snapshot.meta.counts.products} Prod.
-            </span>
-          )}
-        </div>
-      </header>
-
-      <main className="app-main">
+    <div className={`app-shell app-shell--${tab}`}>
+      <main className="app-main" inert={detailEntry !== null}>
+        {!isOnline && (
+          <p className="offline" role="status">
+            <WifiOff size={16} aria-hidden="true" />
+            Kein Netz. Gespeicherte Produkte werden trotzdem geprüft.
+          </p>
+        )}
         {authRequired && (
-          <div className="banner banner--warn" role="alert">
+          <div className="banner" role="alert">
             <div>
               <strong>Anmeldung abgelaufen.</strong> Offene Scans bleiben auf diesem Gerät
               gespeichert und werden nach erneuter Anmeldung fortgesetzt.
@@ -391,7 +389,7 @@ export function App() {
         )}
 
         {bannerError && !authRequired && (
-          <div className="banner banner--error" role="alert">
+          <div className="banner" role="alert">
             <span>{bannerError}</span>
             <button
               type="button"
@@ -406,6 +404,9 @@ export function App() {
         {tab === 'scan' && (
           <ScannerView
             latestScan={latestScan}
+            checkingGtin={checkingGtin}
+            topics={ruleProfile.topics}
+            activeCriteria={ruleProfile.activeCriteria}
             onScanGtin={handleScanGtin}
             onOpenDetail={(entry) => setDetailEntryId(entry.id)}
           />
@@ -414,6 +415,7 @@ export function App() {
         {tab === 'history' && (
           <HistoryView
             entries={history}
+            topics={ruleProfile.topics}
             isOnline={isOnline}
             isSyncing={isSyncing}
             onSyncNow={() => triggerSync(true)}
@@ -425,6 +427,7 @@ export function App() {
           <RulesView
             ruleProfile={ruleProfile}
             actors={snapshot?.data.actors ?? []}
+            events={snapshot?.data.events}
             decisions={decisions}
             onChangeRuleProfile={handleChangeRuleProfile}
             onAddActorExclusion={handleAddActorExclusion}
@@ -454,7 +457,9 @@ export function App() {
       {detailEntry && (
         <DetailSheet
           coverageOptions={coverageOptions}
+          key={detailEntry.id}
           entry={detailEntry}
+          topics={ruleProfile.topics}
           snapshotData={snapshot?.data ?? null}
           existingOverride={detailOverride}
           onClose={() => setDetailEntryId(null)}
@@ -466,7 +471,7 @@ export function App() {
         />
       )}
 
-      <nav className="bottom-nav" aria-label="Hauptnavigation">
+      <nav className="bottom-nav" aria-label="Hauptnavigation" inert={detailEntry !== null}>
         <div className="bottom-nav-inner">
           <button
             type="button"
@@ -474,7 +479,7 @@ export function App() {
             aria-current={tab === 'scan' ? 'page' : undefined}
             onClick={() => setTab('scan')}
           >
-            <ScanBarcode size={20} aria-hidden="true" />
+            <ScanBarcode size={24} aria-hidden="true" />
             <span>Scannen</span>
           </button>
           <button
@@ -483,7 +488,7 @@ export function App() {
             aria-current={tab === 'history' ? 'page' : undefined}
             onClick={() => setTab('history')}
           >
-            <History size={20} aria-hidden="true" />
+            <History size={24} aria-hidden="true" />
             <span>Verlauf</span>
             {pendingCount > 0 && (
               <span className="nav-badge" aria-label={`${pendingCount} offene Aufträge`}>
@@ -497,8 +502,8 @@ export function App() {
             aria-current={tab === 'rules' ? 'page' : undefined}
             onClick={() => setTab('rules')}
           >
-            <ShieldAlert size={20} aria-hidden="true" />
-            <span>Regeln</span>
+            <ListChecks size={24} aria-hidden="true" />
+            <span>Themen</span>
           </button>
           <button
             type="button"
@@ -506,7 +511,7 @@ export function App() {
             aria-current={tab === 'data' ? 'page' : undefined}
             onClick={() => setTab('data')}
           >
-            <Database size={20} aria-hidden="true" />
+            <Database size={24} aria-hidden="true" />
             <span>Daten</span>
           </button>
         </div>

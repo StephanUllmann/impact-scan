@@ -1,17 +1,25 @@
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import {
+  DEFAULT_TOPICS,
   formatRoleDe,
+  supportedTopicId,
+  topicCriterion,
+  topicReason,
   type Actor,
   type DonationExclusionRule,
+  type EventRecord,
   type PersonalDecision,
   type RelationshipRole,
   type RuleProfile,
+  type Topic,
 } from '@impact-scan/shared';
+import { TopicTile } from './Pictogram.js';
 
 interface RulesViewProps {
   ruleProfile: RuleProfile;
   actors: Actor[];
+  events?: EventRecord[];
   decisions: PersonalDecision[];
   onChangeRuleProfile: (next: RuleProfile) => Promise<void>;
   onAddActorExclusion: (actorId: string, note: string) => Promise<void>;
@@ -19,23 +27,18 @@ interface RulesViewProps {
   onRemoveDecision: (decisionId: string) => Promise<void>;
 }
 
-const AVAILABLE_CRITERIA: Array<{ id: string; label: string; description: string }> = [
-  {
-    id: 'environment',
-    label: 'Umweltverstöße',
-    description: 'Bestands- oder rechtskräftig festgestellte Umweltverstöße (🟠 Bedenken).',
-  },
-  {
-    id: 'labor',
-    label: 'Arbeitsrechtsverstöße',
-    description: 'Bestands- oder rechtskräftig festgestellte Arbeitsrechtsverstöße (🟠 Bedenken).',
-  },
-  {
-    id: 'political_donation:major_35k',
-    label: 'Großspenden-Prüfumfang (> 35.000 €)',
-    description: 'Verlangt dokumentierte DIP-Prüfung auf veröffentlichte Unternehmens-Großspenden für Grün.',
-  },
+const MAJOR_DONATIONS = 'political_donation:major_35k';
+
+const EXTRA_CRITERIA = [
+  { id: 'environment', label: 'Umweltverstöße', description: 'Rechtskräftig festgestellte Verstöße.' },
+  { id: 'labor', label: 'Arbeitsrechtsverstöße', description: 'Rechtskräftig festgestellte Verstöße.' },
 ];
+
+const TOPIC_DESCRIPTIONS: Record<string, string> = {
+  far_right: 'Belegte Spenden und öffentliche Unterstützung durch Firma, Konzern oder Eigentümer.',
+  russia_war: 'Belegte Unterstützung durch Firma, Konzern oder Eigentümer.',
+  petro: 'Firma, Konzern oder Eigentümer im Öl- und Gasgeschäft.',
+};
 
 const SELECTABLE_ROLES: RelationshipRole[] = [
   'brand_owned_by',
@@ -49,6 +52,7 @@ const SELECTABLE_ROLES: RelationshipRole[] = [
 export function RulesView({
   ruleProfile,
   actors,
+  events = [],
   decisions,
   onChangeRuleProfile,
   onAddActorExclusion,
@@ -57,6 +61,8 @@ export function RulesView({
 }: RulesViewProps) {
   const [selectedActorId, setSelectedActorId] = useState(actors[0]?.id ?? '');
   const [note, setNote] = useState('');
+  const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
+  const [newTopic, setNewTopic] = useState('');
 
   // Donation exclusion rule form state
   const [recipient, setRecipient] = useState('');
@@ -82,6 +88,35 @@ export function RulesView({
       ...ruleProfile,
       activeCriteria: nextCriteria,
     });
+  }
+
+  function changeTopic(topic: Topic, change: Partial<Topic>) {
+    void onChangeRuleProfile({
+      ...ruleProfile,
+      topics: ruleProfile.topics.map((t) => (t.id === topic.id ? { ...t, ...change } : t)),
+    });
+  }
+
+  function removeTopic(topic: Topic) {
+    void onChangeRuleProfile({
+      ...ruleProfile,
+      topics: ruleProfile.topics.filter((t) => t.id !== topic.id),
+      activeCriteria: ruleProfile.activeCriteria.filter((c) => c !== topicCriterion(topic.id)),
+    });
+  }
+
+  function handleAddTopic(e: React.FormEvent) {
+    e.preventDefault();
+    const label = newTopic.trim();
+    if (!label) return;
+    const id = `eigenes-${crypto.randomUUID().slice(0, 8)}`;
+    void onChangeRuleProfile({
+      ...ruleProfile,
+      topics: [...ruleProfile.topics, { id, label, donationRecipients: [], actorIds: [] }],
+      activeCriteria: [...ruleProfile.activeCriteria, topicCriterion(id)],
+    });
+    setNewTopic('');
+    setEditingTopicId(id);
   }
 
   function handleLookbackChange(months: number) {
@@ -140,73 +175,118 @@ export function RulesView({
     setSelectedRoles([]);
   }
 
-  return (
-    <div className="stack">
-      <section className="card" aria-label="Aktive Prüfkriterien">
-        <h2 className="card-title">Prüfumfang & Startprofil</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Änderungen wirken sofort lokal. Ohne mindestens ein aktives Kriterium gibt es kein Grün.
-        </p>
+  const topicSwitch = (criterion: string, label: string, description: string) => (
+    <label className="topic-switch">
+      <TopicTile criterion={criterion} />
+      <span>
+        <strong>{label}</strong>
+        <span className="muted">{description}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={ruleProfile.activeCriteria.includes(criterion)}
+        onChange={() => toggleCriterion(criterion)}
+      />
+    </label>
+  );
 
-        <div className="stack">
-          {AVAILABLE_CRITERIA.map((crit) => {
-            const checked = ruleProfile.activeCriteria.includes(crit.id);
-            return (
-              <label
-                key={crit.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '0.625rem',
-                  cursor: 'pointer',
+  return (
+    <div className="page">
+      <div>
+        <h1>Themen</h1>
+        <p>Was möchtest du mit deinem Einkauf nicht unterstützen?</p>
+      </div>
+
+      <ul className="topics">
+        {ruleProfile.topics.map((topic) => {
+          const factCount = topic.actorIds.length +
+            events.filter((ev) => supportedTopicId(ev) === topic.id || topicReason(ev, topic)).length;
+          return (
+            <li key={topic.id}>
+              {topicSwitch(
+                topicCriterion(topic.id), topic.label,
+                TOPIC_DESCRIPTIONS[topic.id] ?? 'Dein eigenes Thema.'
+              )}
+              <details
+                className="topic-edit"
+                open={editingTopicId === topic.id}
+                onToggle={(e) => {
+                  const { open } = e.currentTarget;
+                  setEditingTopicId((id) => (open ? topic.id : id === topic.id ? null : id));
                 }}
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggleCriterion(crit.id)}
-                  style={{ marginTop: '0.2rem', width: '1.125rem', height: '1.125rem' }}
+                <summary>
+                  <span>{factCount ? `${factCount} ${factCount === 1 ? 'Eintrag' : 'Einträge'} im Bestand` : 'Noch keine Daten im Bestand'}</span>
+                  <span className="topic-edit-label">
+                    Anpassen<span className="sr-only">: {topic.label}</span>
+                  </span>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </summary>
+                <TopicEditor
+                  topic={topic}
+                  actors={actors}
+                  onChange={(change) => changeTopic(topic, change)}
+                  onRemove={DEFAULT_TOPICS.some((t) => t.id === topic.id) ? undefined : () => removeTopic(topic)}
                 />
-                <span>
-                  <strong>{crit.label}</strong>
-                  <br />
-                  <span className="muted">{crit.description}</span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
+              </details>
+            </li>
+          );
+        })}
+        {EXTRA_CRITERIA.map((c) => <li key={c.id}>{topicSwitch(c.id, c.label, c.description)}</li>)}
+      </ul>
 
-        <div className="input-row" style={{ marginTop: '0.75rem', alignItems: 'center' }}>
-          <label htmlFor="lookback-months-select" className="muted">
-            Rückschaufrist für Verstöße:
-          </label>
-          <select
-            id="lookback-months-select"
+      {ruleProfile.activeCriteria.length === 0 && (
+        <p className="banner" role="status">
+          Kein Thema aktiv. Ohne Thema lautet die Antwort immer „Unklar“.
+        </p>
+      )}
+
+      <form onSubmit={handleAddTopic}>
+        <label htmlFor="new-topic" className="field-label">Eigenes Thema</label>
+        <div className="input-row">
+          <input
+            id="new-topic"
             className="text-input"
-            style={{ maxWidth: '12rem' }}
-            value={String(ruleProfile.violationLookbackMonths)}
-            onChange={(e) => handleLookbackChange(Number.parseInt(e.target.value, 10))}
-          >
-            <option value="12">12 Monate</option>
-            <option value="24">24 Monate</option>
-            <option value="36">36 Monate (Standard)</option>
-            <option value="60">60 Monate</option>
-          </select>
+            value={newTopic}
+            maxLength={80}
+            placeholder="z. B. Massentierhaltung"
+            onChange={(e) => setNewTopic(e.target.value)}
+          />
+          <button type="submit" className="btn btn--primary" disabled={!newTopic.trim()}>
+            <Plus size={18} aria-hidden="true" />
+            Anlegen
+          </button>
         </div>
+      </form>
 
-        {ruleProfile.activeCriteria.length === 0 && (
-          <div className="banner banner--warn" style={{ marginTop: '0.75rem' }} role="status">
-            Kein Prüfkriterium aktiv – alle Produkte ohne persönlichen Ausschluss bleiben „Unbekannt“.
-          </div>
-        )}
-      </section>
+      <div>
+        <label htmlFor="lookback-months-select" className="field-label">
+          Rückschaufrist für Verstöße, Spenden und Unterstützung
+        </label>
+        <select
+          id="lookback-months-select"
+          className="text-input"
+          value={String(ruleProfile.violationLookbackMonths)}
+          onChange={(e) => handleLookbackChange(Number.parseInt(e.target.value, 10))}
+        >
+          <option value="12">1 Jahr</option>
+          <option value="24">2 Jahre</option>
+          <option value="36">3 Jahre</option>
+          <option value="60">5 Jahre</option>
+        </select>
+      </div>
 
-      <section className="card" aria-label="Persönliche Konzern- und Unternehmensausschlüsse">
-        <h2 className="card-title">Persönliche Ausschlüsse (🔴 Meiden)</h2>
+      <details className="fold">
+        <summary>
+          <span>Feinere Regeln</span>
+          <ChevronDown size={20} aria-hidden="true" />
+        </summary>
+        <div className="fold-body">
+      <section className="rule-group" aria-label="Persönliche Konzern- und Unternehmensausschlüsse">
+        <h2>Einzelne Firmen meiden</h2>
         <p className="muted" style={{ marginTop: 0 }}>
-          Ausgewählte Unternehmen oder Konzerne lösen bei nachweislich kontrollierten Marken sofort
-          „Meiden“ aus. Ausschlüsse bleiben bei Datenaktualisierungen erhalten.
+          Produkte dieser Firmen und ihrer belegten Töchter ergeben immer „Ja“.
         </p>
 
         {actors.length > 0 ? (
@@ -222,7 +302,7 @@ export function RulesView({
             >
               {actors.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.name} ({a.kind})
+                  {a.name}
                 </option>
               ))}
             </select>
@@ -247,7 +327,7 @@ export function RulesView({
         )}
 
         {actorExclusions.length > 0 && (
-          <ul className="detail-list" style={{ marginTop: '0.75rem' }}>
+          <ul className="plain-list" style={{ marginTop: '0.75rem' }}>
             {actorExclusions.map((dec) => (
               <li key={dec.id} className="row-between">
                 <div>
@@ -256,7 +336,7 @@ export function RulesView({
                 </div>
                 <button
                   type="button"
-                  className="btn btn--danger btn--sm"
+                  className="btn btn--sm"
                   aria-label="Ausschluss entfernen"
                   onClick={() => void onRemoveDecision(dec.id)}
                 >
@@ -269,13 +349,21 @@ export function RulesView({
         )}
       </section>
 
-      <section className="card" aria-label="Persönliche Spenden-Ausschlussregeln">
-        <h2 className="card-title">Unternehmensspenden-Regeln (🔴 Meiden)</h2>
+      <section className="rule-group" aria-label="Persönliche Spenden-Ausschlussregeln">
+        <h2>Spendenregeln</h2>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={ruleProfile.activeCriteria.includes(MAJOR_DONATIONS)}
+            onChange={() => toggleCriterion(MAJOR_DONATIONS)}
+          />
+          Für „Nein“ auch eine Prüfung auf Großspenden über 35.000 € verlangen
+        </label>
         <p className="muted" style={{ marginTop: 0 }}>
           Veröffentlichte Unternehmensspenden (Bundestag DIP) sind zunächst sachliche Hinweise.
-          Hier kannst du eigene Ausschlussregeln nach Empfänger, Mindestbetrag, Zeitraum und Rolle festlegen.
-          Privatspenden werden niemals Unternehmen zugerechnet. Ein reiner Großspenden-Check
-          deckt nur Mindestbeträge über 35.000 € und den jeweils geprüften Zeitraum ab.
+          Hier legst du Empfänger, Mindestbetrag, Zeitraum und Rolle genauer fest als im Thema.
+          Private Spenden zählen hier nicht. Ein reiner Großspenden-Check deckt nur Mindestbeträge
+          über 35.000 € und den jeweils geprüften Zeitraum ab.
         </p>
 
         {onAddDonationExclusion && (
@@ -335,7 +423,7 @@ export function RulesView({
                     <button
                       key={role}
                       type="button"
-                      className={`chip ${active ? 'chip--active' : ''}`}
+                      className={`chip`}
                       aria-pressed={active}
                       onClick={() => toggleDonationRole(role)}
                     >
@@ -368,7 +456,7 @@ export function RulesView({
         )}
 
         {donationExclusions.length > 0 && (
-          <ul className="detail-list" style={{ marginTop: '0.75rem' }}>
+          <ul className="plain-list" style={{ marginTop: '0.75rem' }}>
             {donationExclusions.map((dec) => {
               const rule = dec.donationRule!;
               const eur = (rule.minAmountCents / 100).toLocaleString('de-DE', {
@@ -387,7 +475,7 @@ export function RulesView({
                   </div>
                   <button
                     type="button"
-                    className="btn btn--danger btn--sm"
+                    className="btn btn--sm"
                     aria-label={`Spendenregel ${rule.recipient} entfernen`}
                     onClick={() => void onRemoveDecision(dec.id)}
                   >
@@ -402,19 +490,19 @@ export function RulesView({
       </section>
 
       {productOverrides.length > 0 && (
-        <section className="card" aria-label="Eigene Produkteinschätzungen">
-          <h2 className="card-title">Eigene Produkteinschätzungen ({productOverrides.length})</h2>
-          <ul className="detail-list">
+        <section className="rule-group" aria-label="Eigene Produkteinschätzungen">
+          <h2>Eigene Produkteinschätzungen ({productOverrides.length})</h2>
+          <ul className="plain-list">
             {productOverrides.map((dec) => (
               <li key={dec.id} className="row-between">
                 <div>
-                  <strong className="mono">GTIN {dec.targetId}</strong> · Status:{' '}
-                  <strong>{dec.overrideStatus}</strong>
+                  <strong className="mono">GTIN {dec.targetId}</strong> ·{' '}
+                  <strong>{dec.overrideStatus === 'clear' ? 'Nein' : dec.overrideStatus === 'unknown' || dec.overrideStatus === 'stale' ? 'Unklar' : 'Ja'}</strong>
                   {dec.note && <div className="muted">{dec.note}</div>}
                 </div>
                 <button
                   type="button"
-                  className="btn btn--danger btn--sm"
+                  className="btn btn--sm"
                   onClick={() => void onRemoveDecision(dec.id)}
                 >
                   Aufheben
@@ -423,6 +511,90 @@ export function RulesView({
             ))}
           </ul>
         </section>
+      )}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function TopicEditor({ topic, actors, onChange, onRemove }: {
+  topic: Topic;
+  actors: Actor[];
+  onChange: (change: Partial<Topic>) => void;
+  onRemove?: () => void;
+}) {
+  const [recipient, setRecipient] = useState('');
+  const actorMap = new Map(actors.map((a) => [a.id, a.name]));
+
+  function addRecipient(e: React.FormEvent) {
+    e.preventDefault();
+    const name = recipient.trim();
+    if (!name) return;
+    const known = topic.donationRecipients.some((r) => r.toLowerCase() === name.toLowerCase());
+    if (!known) onChange({ donationRecipients: [...topic.donationRecipients, name] });
+    setRecipient('');
+  }
+
+  const chip = (key: string, label: string, remove: () => void) => (
+    <li key={key}>
+      {label}
+      <button type="button" aria-label={`${label} entfernen`} onClick={remove}>
+        <X size={16} aria-hidden="true" />
+      </button>
+    </li>
+  );
+
+  return (
+    <div className="topic-editor">
+      <form onSubmit={addRecipient}>
+        <label htmlFor={`recipient-${topic.id}`} className="field-label">Spenden an diese Empfänger zählen</label>
+        <ul className="chips">
+          {topic.donationRecipients.map((name) =>
+            chip(name, name, () => onChange({ donationRecipients: topic.donationRecipients.filter((r) => r !== name) }))
+          )}
+        </ul>
+        <div className="input-row">
+          <input
+            id={`recipient-${topic.id}`}
+            className="text-input"
+            value={recipient}
+            maxLength={120}
+            placeholder="Partei oder Organisation"
+            onChange={(e) => setRecipient(e.target.value)}
+          />
+          <button type="submit" className="btn">Hinzufügen</button>
+        </div>
+      </form>
+
+      <div>
+        <label htmlFor={`actor-${topic.id}`} className="field-label">Diese Firmen zählen immer</label>
+        <ul className="chips">
+          {topic.actorIds.map((id) =>
+            chip(id, actorMap.get(id) ?? id, () => onChange({ actorIds: topic.actorIds.filter((a) => a !== id) }))
+          )}
+        </ul>
+        <select
+          id={`actor-${topic.id}`}
+          className="text-input"
+          value=""
+          disabled={!actors.length}
+          onChange={(e) => {
+            if (e.target.value) onChange({ actorIds: [...topic.actorIds, e.target.value] });
+          }}
+        >
+          <option value="">{actors.length ? 'Firma auswählen' : 'Erst Daten laden'}</option>
+          {actors.filter((a) => !topic.actorIds.includes(a.id)).map((a) => (
+            <option key={a.id} value={a.id}>{a.name}</option>
+          ))}
+        </select>
+      </div>
+
+      {onRemove && (
+        <button type="button" className="btn" onClick={onRemove}>
+          <Trash2 size={18} aria-hidden="true" />
+          Thema löschen
+        </button>
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import { indexEvidence } from './evidence.js';
 import { evaluateEvents } from './events.js';
 import { findActorsForHealthMark, parseHealthMark } from './healthMark.js';
 import { formatRoleDe } from './roles.js';
+import { formatCriterionDe } from './topics.js';
 import { resolveControlPaths, type ReachableActorNode } from './relationships.js';
 import { formatMonthYearDe, isExpiredAt, isHistoricalOnly, isValidAt, parseIsoMs } from './validity.js';
 import {
@@ -62,6 +63,7 @@ function buildEffectiveProfile(
     ...DEFAULT_RULE_PROFILE,
     ...(baseProfile ?? {}),
     activeCriteria: baseProfile?.activeCriteria ?? DEFAULT_RULE_PROFILE.activeCriteria,
+    topics: baseProfile?.topics ?? DEFAULT_RULE_PROFILE.topics,
     excludedActorIds: [...(baseProfile?.excludedActorIds ?? [])],
     donationExclusions: [...(baseProfile?.donationExclusions ?? [])],
   };
@@ -440,6 +442,8 @@ function runEvaluationPass(
         hasMissingChecks = true;
         if (criterion.startsWith('political_donation')) {
           gaps.push(`Für ${node.actor.name} fehlt eine passende Spendenprüfung über ${months} Monate.`);
+        } else if (criterion.startsWith('topic:')) {
+          gaps.push(`Für ${node.actor.name} fehlt eine Prüfung für „${formatCriterionDe(criterion, profile.topics)}“.`);
         }
         continue;
       }
@@ -452,7 +456,7 @@ function runEvaluationPass(
       if (evInfo.allRetracted) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
-        gaps.push(`Prüfungsbeleg für „${criterion}“ bei ${node.actor.name} wurde widerrufen.`);
+        gaps.push(`Prüfungsbeleg für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} wurde widerrufen.`);
         continue;
       }
 
@@ -460,7 +464,7 @@ function runEvaluationPass(
       if (expiry === null) {
         allCriteriaCovered = false;
         hasMissingChecks = true;
-        gaps.push(`Prüfung für „${criterion}“ bei ${node.actor.name} ist nicht ausreichend belegt oder abgedeckt.`);
+        gaps.push(`Prüfung für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} ist nicht ausreichend belegt oder abgedeckt.`);
         continue;
       }
       const checkExpired = expiry <= evalMs;
@@ -471,7 +475,7 @@ function runEvaluationPass(
         if (!ignoreExpiry) {
           allCriteriaCovered = false;
           gaps.push(
-            `Prüfung für „${criterion}“ bei ${node.actor.name} ist abgelaufen (zuletzt ${formatMonthYearDe(latestCheck.checkedAt)}).`
+            `Prüfung für „${formatCriterionDe(criterion, profile.topics)}“ bei ${node.actor.name} ist abgelaufen (zuletzt ${formatMonthYearDe(latestCheck.checkedAt)}).`
           );
           continue;
         }

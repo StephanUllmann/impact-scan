@@ -6,6 +6,7 @@ import type { EvidenceIndex } from './evidence.js';
 import type { ReachableActorNode } from './relationships.js';
 import { parseIsoMs } from './validity.js';
 import { shiftMonths } from './research.js';
+import { activeTopics, supportedTopicId, topicReason } from './topics.js';
 
 import { formatRoleDe, ROLE_PRIORITY } from './roles.js';
 
@@ -50,6 +51,7 @@ export function evaluateEvents({
   const avoidHits: EvaluationHit[] = [];
   const concernHits: EvaluationHit[] = [];
   const infoNotes: EvaluationHit[] = [];
+  const topics = activeTopics(profile);
   const lookbackCutoffMs = shiftMonths(evalMs, -profile.violationLookbackMonths);
 
   function canInheritEvent(node: ReachableActorNode, eventDateIso: string | null): boolean {
@@ -85,6 +87,24 @@ export function evaluateEvents({
       });
     }
 
+    for (const topic of topics) {
+      if (!topic.actorIds.includes(node.actor.id)) continue;
+      avoidHits.push({
+        severity: 'avoid',
+        ruleId: `topic:${topic.id}`,
+        actorId: node.actor.id,
+        actorName: node.actor.name,
+        directRole: node.directRole,
+        isDirect: node.isDirect,
+        eventId: null,
+        eventDate: null,
+        summary: `${node.actor.name} steht auf deiner Liste`,
+        remediationNote: null,
+        path: node.path,
+        evidenceIds: node.evidenceIds,
+      });
+    }
+
     // 4b. Events on this actor
     const actorEvents = eventsByActor.get(node.actor.id) ?? [];
     for (const ev of actorEvents) {
@@ -101,7 +121,12 @@ export function evaluateEvents({
         continue;
       }
 
-      const eventDateIso = ev.occurredOn ?? ev.periodEnd ?? ev.periodStart;
+      // A topic fact with only a start date is still going on, e.g. a running business in a country.
+      const ongoing = supportedTopicId(ev) !== null && !ev.occurredOn && !ev.periodEnd &&
+        (parseIsoMs(ev.periodStart) ?? Infinity) <= evalMs;
+      const eventDateIso = ongoing
+        ? new Date(evalMs).toISOString()
+        : ev.occurredOn ?? ev.periodEnd ?? ev.periodStart;
       const eventMs = parseIsoMs(eventDateIso);
 
       // Verify inheritance validity for indirect/controlling actors
@@ -111,13 +136,34 @@ export function evaluateEvents({
 
       const combinedEvidence = Array.from(new Set([...node.evidenceIds, ...evEvidence.supports]));
 
-      // Political donations: never attribute private individuals to companies (A15)
+      let matchedTopic = false;
+      for (const topic of topics) {
+        const reason = topicReason(ev, topic);
+        if (!reason || eventMs === null || eventMs < lookbackCutoffMs) continue;
+        matchedTopic = true;
+        avoidHits.push({
+          severity: 'avoid',
+          ruleId: `topic:${topic.id}`,
+          actorId: node.actor.id,
+          actorName: node.actor.name,
+          directRole: node.directRole,
+          isDirect: node.isDirect,
+          eventId: ev.id,
+          eventDate: ongoing ? ev.periodStart : eventDateIso,
+          summary: reason,
+          remediationNote: ev.remediationNote,
+          path: node.path,
+          evidenceIds: combinedEvidence,
+        });
+      }
+
+      // Political donations: private individuals never count as the company (A15), only as its owner above
       if (ev.category === 'political_donation' && ev.donation) {
         if (ev.donation.donorKind !== 'legal_entity' || ev.proceduralStatus !== 'official_disclosure') {
           continue;
         }
 
-        let matchedExclusion = false;
+        let matchedExclusion = matchedTopic;
         for (const rule of donationExclusions) {
           const recipientMatch =
             ev.donation.recipient.trim().toLowerCase() === rule.recipient.trim().toLowerCase();
@@ -163,6 +209,8 @@ export function evaluateEvents({
         }
         continue;
       }
+
+      if (matchedTopic) continue;
 
       // Neutral registry entries / lobbying / allegations never trigger orange/red (A15)
       if (

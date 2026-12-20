@@ -105,11 +105,12 @@ export function DataSyncView({
   }
 
   return (
-    <div className="stack">
-      <section className="card" aria-label="Offline-Datenstand">
+    <div className="page">
+      <h1>Daten</h1>
+      <section aria-label="Offline-Datenstand">
         <div className="row-between" style={{ marginBottom: '0.5rem' }}>
-          <h2 className="card-title" style={{ margin: 0 }}>
-            Offline-Stand & Abgleich
+          <h2>
+            Stand auf diesem Gerät
           </h2>
           <button
             type="button"
@@ -123,13 +124,13 @@ export function DataSyncView({
         </div>
 
         {lastError && (
-          <div className="banner banner--error" style={{ marginBottom: '0.75rem' }} role="alert">
+          <div className="banner" style={{ marginBottom: '0.75rem' }} role="alert">
             {lastError}
           </div>
         )}
 
         {snapshot ? (
-          <ul className="detail-list">
+          <ul className="plain-list">
             <li>
               <strong>Snapshot-Version:</strong>{' '}
               <span className="mono">{snapshot.meta.version}</span>
@@ -149,7 +150,7 @@ export function DataSyncView({
             </li>
             <li>
               <strong>Letzter Abgleich:</strong>{' '}
-              {lastSyncAt ? lastSyncAt.slice(0, 19).replace('T', ' ') : 'unbekannt'}
+              {lastSyncAt ? new Date(lastSyncAt).toLocaleString('de-DE') : 'unbekannt'}
             </li>
             <li>
               <strong>Offene Aufträge:</strong> {pendingCount}
@@ -164,19 +165,19 @@ export function DataSyncView({
       </section>
 
       {snapshot && (
-        <section className="card" aria-label="Quellenabdeckung je Kategorie">
-          <h2 className="card-title">Quellenabdeckung je Kategorie</h2>
+        <section aria-label="Quellenabdeckung je Kategorie">
+          <h2>Quellenabdeckung je Kategorie</h2>
           <p className="muted" style={{ marginTop: 0 }}>
             Zeigt für alle gespeicherten Akteure, welche Prüfbereiche aktuell belegt sind und wo
             noch Lücken bestehen.
           </p>
-          <ul className="detail-list">
+          <ul className="plain-list">
             {categoryCoverage.map((cat) => (
               <li key={cat.category}>
                 <div className="row-between">
                   <strong>{cat.label}</strong>
                   <span
-                    className={`pill ${cat.status === 'covered' ? 'pill--online' : 'pill--offline'}`}
+                    className="pill"
                   >
                     {formatCoverageStatusDe(cat.status)}
                   </span>
@@ -199,15 +200,15 @@ export function DataSyncView({
       )}
 
       {importRuns.length > 0 && (
-        <section className="card" aria-label="Letzte Importläufe und Quellenstände">
-          <h2 className="card-title">Quellen-Importläufe ({importRuns.length})</h2>
-          <ul className="detail-list">
+        <section aria-label="Letzte Importläufe und Quellenstände">
+          <h2>Quellen-Importläufe ({importRuns.length})</h2>
+          <ul className="plain-list">
             {importRuns.slice(0, 10).map((run) => (
               <li key={run.id}>
                 <div className="row-between">
                   <strong>{run.sourceName}</strong>
                   <span
-                    className={`pill ${run.outcome === 'success' ? 'pill--online' : 'pill--offline'}`}
+                    className="pill"
                   >
                     {formatImportOutcomeDe(run.outcome)}
                   </span>
@@ -229,20 +230,20 @@ export function DataSyncView({
       )}
 
       {pendingReviews.length > 0 && onReviewStatement && (
-        <section className="card" aria-label="Offene Kandidaten und Konflikte prüfen">
-          <h2 className="card-title">
+        <section aria-label="Offene Kandidaten und Konflikte prüfen">
+          <h2>
             Offene Kandidaten & Konflikte ({pendingReviews.length})
           </h2>
           <p className="muted" style={{ marginTop: 0 }}>
             Wikidata-/Katalog-Kandidaten und strittige Aussagen werden erst nach Prüfung mit
             Primärbeleg in die automatische Bewertung übernommen.
           </p>
-          <ul className="detail-list">
+          <ul className="plain-list">
             {pendingReviews.map((item) => (
               <li key={`${item.statementType}-${item.statementId}`} className="stack">
                 <div className="row-between">
                   <strong>{item.summary}</strong>
-                  <span className="pill pill--offline">
+                  <span className="pill">
                     {item.status === 'disputed' ? 'Strittig' : 'Kandidat'}
                   </span>
                 </div>
@@ -279,7 +280,7 @@ export function DataSyncView({
                   </button>
                   <button
                     type="button"
-                    className="btn btn--danger btn--sm"
+                    className="btn btn--sm"
                     disabled={!isOnline || reviewingId === item.statementId}
                     onClick={() => void handleReviewAction(item, 'revoke')}
                   >
@@ -293,15 +294,15 @@ export function DataSyncView({
       )}
 
       {aiUsage && (
-        <section className="card" aria-label="KI-Kontingente und Verbrauch">
-          <h2 className="card-title">KI-Nutzung & Tageskontingente</h2>
+        <section aria-label="KI-Kontingente und Verbrauch">
+          <h2>KI-Nutzung & Tageskontingente</h2>
           {!aiUsage.configured ? (
             <p className="muted" style={{ margin: 0 }}>
               Vertex AI ist auf dem Server nicht konfiguriert. Barcode-Scan, manuelle
               Kennzeicheneingabe und strukturierte Importe funktionieren vollständig ohne KI.
             </p>
           ) : (
-            <ul className="detail-list">
+            <ul className="plain-list">
               <li>
                 <strong>Modell / Region:</strong>{' '}
                 <span className="mono">
@@ -333,8 +334,8 @@ export function DataSyncView({
         </section>
       )}
 
-      <section className="card" aria-label="Datenschutz und lokaler Speicher">
-        <h2 className="card-title">Lokale Daten & Datenschutz</h2>
+      <section aria-label="Datenschutz und lokaler Speicher">
+        <h2>Lokale Daten & Datenschutz</h2>
         <p className="muted" style={{ marginTop: 0 }}>
           Auf diesem Gerät liegen nur der geprüfte Offline-Stand, deine persönlichen Regeln sowie
           ID, Zeit, GTIN und optional eingegebene Kennzeichen deiner Scans. Kein Standort, kein
@@ -345,14 +346,14 @@ export function DataSyncView({
         {!confirmClear ? (
           <button
             type="button"
-            className="btn btn--danger"
+            className="btn"
             onClick={() => setConfirmClear(true)}
           >
             <Trash2 size={16} aria-hidden="true" />
             Gerät leeren
           </button>
         ) : (
-          <div className="banner banner--error" role="alertdialog" aria-label="Gerät leeren bestätigen">
+          <div className="banner" role="alertdialog" aria-label="Gerät leeren bestätigen">
             <div>
               <strong>Alle lokalen Daten löschen?</strong>
               <div style={{ marginTop: '0.25rem' }}>
@@ -362,7 +363,7 @@ export function DataSyncView({
               <div className="input-row" style={{ marginTop: '0.625rem' }}>
                 <button
                   type="button"
-                  className="btn btn--danger btn--sm"
+                  className="btn btn--sm"
                   onClick={() => {
                     setConfirmClear(false);
                     void onClearDevice();

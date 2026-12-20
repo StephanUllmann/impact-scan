@@ -1,11 +1,8 @@
 import { donationRules, indexChecks, matchesCriterion, requiredChecks, verifiedExpiry } from './checks.js';
 import { indexEvidence, type EvidenceIndex } from './evidence.js';
-import { DEFAULT_RULE_PROFILE, type PersonalDecision, type RelationshipRole, type RuleProfile } from './schemas.js';
-import {
-  COVERAGE_CATEGORIES,
-  formatCategoryDe,
-  type CoverageCategory,
-} from './phase3.js';
+import { DEFAULT_RULE_PROFILE, type PersonalDecision, type RelationshipRole, type RuleProfile, type Topic } from './schemas.js';
+import { COVERAGE_CATEGORIES } from './phase3.js';
+import { activeTopics, formatCriterionDe, supportedTopicId, topicCriterion, topicReason } from './topics.js';
 import type {
   CheckRecord,
   EvaluationResult,
@@ -17,7 +14,7 @@ import { parseIsoMs } from './validity.js';
 export type CategoryCoverageStatus = 'covered' | 'partial' | 'expired' | 'uncovered';
 
 export interface CategoryCoverageSummary {
-  category: CoverageCategory;
+  category: string;
   label: string;
   status: CategoryCoverageStatus;
   checkedActors: number;
@@ -35,8 +32,12 @@ export interface CoverageOptions {
   personalDecisions?: PersonalDecision[];
 }
 
+const categoryOf = (criterion: string) =>
+  criterion.startsWith('topic:') ? criterion : criterion.split(':')[0];
+
 function buildCategorySummary(
-  category: CoverageCategory,
+  category: string,
+  topics: Topic[],
   requirements: Map<string, Map<string, number>>,
   checks: Map<string, CheckRecord[]>,
   events: EventRecord[],
@@ -56,10 +57,10 @@ function buildCategorySummary(
 
   for (const [actorId, required] of requirements) {
     const actorChecks = checks.get(actorId) ?? [];
-    const scope = [...required].filter(([key]) => key.split(':')[0] === category);
+    const scope = [...required].filter(([key]) => categoryOf(key) === category);
     const latest = actorChecks.find(check =>
       scope.length ? scope.every(([key]) => matchesCriterion(check, key))
-        : check.criterion.split(':')[0] === category
+        : categoryOf(check.criterion) === category
     );
     const months = scope.length ? Math.max(...scope.map(([, months]) => months)) : defaultMonths;
     if (!latest) {
@@ -92,20 +93,24 @@ function buildCategorySummary(
     }
   }
 
+  const label = formatCriterionDe(category, topics);
+  const topic = topics.find(t => topicCriterion(t.id) === category);
   let findingsCount = 0;
   let infoCount = 0;
   for (const ev of events) {
     if (!requirements.has(ev.actorId)) continue;
-    if (ev.category !== category) continue;
+    const matchedTopic = topic ? topicReason(ev, topic) : null;
+    if (topic ? !matchedTopic && supportedTopicId(ev) !== topic.id : ev.category !== category) continue;
     const proof = getEvidenceFor('event', ev.id);
     if (!proof.supports.length || proof.disputes.length) continue;
     const retractedMs = parseIsoMs(ev.retractedAt);
     if (retractedMs !== null && retractedMs <= evalMs) continue;
-    if (
-      ev.proceduralStatus === 'final_ruling' ||
-      ev.proceduralStatus === 'confirmed_violation' ||
-      ev.proceduralStatus === 'remediated'
-    ) {
+    const isFinding = topic
+      ? Boolean(matchedTopic)
+      : ev.proceduralStatus === 'final_ruling' ||
+        ev.proceduralStatus === 'confirmed_violation' ||
+        ev.proceduralStatus === 'remediated';
+    if (isFinding) {
       findingsCount++;
     } else if (ev.proceduralStatus !== 'overturned') {
       infoCount++;
@@ -119,7 +124,7 @@ function buildCategorySummary(
   if (totalActors === 0 || checkedActors === 0) {
     status = 'uncovered';
     if (totalActors > 0 && gaps.size === 0) {
-      gaps.add(`Noch keine geprüfte Quellenabdeckung für ${formatCategoryDe(category)}.`);
+      gaps.add(`Noch keine geprüfte Quellenabdeckung für ${label}.`);
     }
   } else if (coveredCount === totalActors) {
     status = 'covered';
@@ -129,14 +134,14 @@ function buildCategorySummary(
     status = 'partial';
     if (checkedActors < totalActors) {
       gaps.add(
-        `${totalActors - checkedActors} von ${totalActors} beteiligten Akteuren noch ohne Prüfung für ${formatCategoryDe(category)}.`
+        `${totalActors - checkedActors} von ${totalActors} beteiligten Akteuren noch ohne Prüfung für ${label}.`
       );
     }
   }
 
   return {
     category,
-    label: formatCategoryDe(category),
+    label,
     status,
     checkedActors,
     totalActors,
@@ -159,8 +164,9 @@ function computeCoverage(
   const rules = donationRules(ruleProfile, personalDecisions);
   const requirements = new Map<string, Map<string, number>>();
   for (const [id, roles] of actors) requirements.set(id, requiredChecks(ruleProfile, rules, roles));
-  return COVERAGE_CATEGORIES.map(category =>
-    buildCategorySummary(category, requirements, checks, data.events, getEvidenceFor, evalMs,
+  const categories = [...activeTopics(ruleProfile).map(t => topicCriterion(t.id)), ...COVERAGE_CATEGORIES];
+  return categories.map(category =>
+    buildCategorySummary(category, ruleProfile.topics, requirements, checks, data.events, getEvidenceFor, evalMs,
       ruleProfile.violationLookbackMonths)
   );
 }

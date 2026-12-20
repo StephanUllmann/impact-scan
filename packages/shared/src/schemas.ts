@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const RULE_VERSION = '2026-12-phase3-v2';
+export const RULE_VERSION = '2026-12-topics-v1';
 
 export const ActorKindSchema = z.enum(['brand', 'facility', 'legal_entity', 'group']);
 export type ActorKind = z.infer<typeof ActorKindSchema>;
@@ -205,9 +205,36 @@ export const DonationExclusionRuleSchema = z.object({
 });
 export type DonationExclusionRule = z.infer<typeof DonationExclusionRuleSchema>;
 
+/** A cause the user does not want to fund. Active while `topic:<id>` is in `activeCriteria`. */
+export const TopicSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  /** Documented donations to these recipients are a hit. */
+  donationRecipients: z.array(z.string()).default([]),
+  /** Companies the user assigned to this topic. */
+  actorIds: z.array(z.string()).default([]),
+});
+export type Topic = z.infer<typeof TopicSchema>;
+
+export const DEFAULT_TOPICS: Topic[] = [
+  {
+    id: 'far_right',
+    label: 'Rechte und rechtsextreme Parteien',
+    donationRecipients: [
+      'AfD', 'Alternative für Deutschland', 'Die Heimat', 'NPD', 'Der III. Weg', 'Die Rechte',
+      'Freie Sachsen', 'WerteUnion', 'Bündnis Deutschland',
+    ],
+    actorIds: [],
+  },
+  { id: 'russia_war', label: 'Russische Kriegsanstrengungen', donationRecipients: [], actorIds: [] },
+  { id: 'petro', label: 'Petrokonzerne', donationRecipients: [], actorIds: [] },
+];
+const DEFAULT_CRITERIA = [...DEFAULT_TOPICS.map(t => `topic:${t.id}`), 'environment', 'labor'];
+
 export const RuleProfileSchema = z.object({
   ruleVersion: z.string().default(RULE_VERSION),
-  activeCriteria: z.array(z.string()).default(['environment', 'labor']),
+  activeCriteria: z.array(z.string()).default(DEFAULT_CRITERIA),
+  topics: z.array(TopicSchema).default(DEFAULT_TOPICS),
   violationLookbackMonths: z.number().int().positive().default(36),
   excludedActorIds: z.array(z.string()).default([]),
   donationExclusions: z.array(DonationExclusionRuleSchema).default([]),
@@ -216,7 +243,8 @@ export type RuleProfile = z.infer<typeof RuleProfileSchema>;
 
 export const DEFAULT_RULE_PROFILE: RuleProfile = {
   ruleVersion: RULE_VERSION,
-  activeCriteria: ['environment', 'labor'],
+  activeCriteria: DEFAULT_CRITERIA,
+  topics: DEFAULT_TOPICS,
   violationLookbackMonths: 36,
   excludedActorIds: [],
   donationExclusions: [],

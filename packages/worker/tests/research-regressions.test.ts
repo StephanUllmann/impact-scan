@@ -184,7 +184,7 @@ it('applies the same proof, period and one-month expiry to category coverage and
   expect(evaluate().effectiveStatus).toBe('unknown');
   expect(coverage().status).toBe('partial');
   data.actors = data.actors.filter(a => a.id === actorId);
-  expect(computeSnapshotCategoryCoverage(data, evaluationDate)[0]?.status).toBe('partial');
+  expect(computeSnapshotCategoryCoverage(data, evaluationDate).find(c => c.category === 'environment')?.status).toBe('partial');
 });
 
 it.each(['direct-parent-relationship', 'direct-parent', 'direct-parent-reporting-exception'])(

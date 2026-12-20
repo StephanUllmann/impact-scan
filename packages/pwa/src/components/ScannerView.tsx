@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, ChevronRight, Keyboard } from 'lucide-react';
-import { validateGtin } from '@impact-scan/shared';
-import {
-  createBarcodeDecoder,
-  ScannerDeduplicator,
-  type BarcodeEngineKind,
-} from '../services/barcodeScanner.js';
+import { CameraOff, Keyboard, X } from 'lucide-react';
+import { formatCriterionDe, validateGtin, type Topic } from '@impact-scan/shared';
+import { createBarcodeDecoder, ScannerDeduplicator } from '../services/barcodeScanner.js';
 import type { LocalScanEntry } from '../storage/db.js';
-import { getEvaluationDisplay, getSyncDisplay, StatusBadge } from './StatusBadge.js';
+import { getAnswer, pendingAnswer } from './answer.js';
+import { AnswerMark, TopicTile } from './Pictogram.js';
+import { ReasonList } from './ReasonList.js';
 
 interface ScannerViewProps {
   latestScan: LocalScanEntry | null;
+  /** GTIN whose lookup is still running; hides the previous product's answer. */
+  checkingGtin?: string | null;
+  topics: Topic[];
+  activeCriteria: string[];
   onScanGtin: (gtin: string) => Promise<void>;
   onOpenDetail: (entry: LocalScanEntry) => void;
 }
@@ -26,20 +28,22 @@ const TEST_SHORTCUTS: Array<{ gtin: string; label: string }> = [
   { gtin: '2000000000114', label: 'A11 Konzern' },
   { gtin: '2000000000121', label: 'A12 Unauffällig' },
   { gtin: '2000000000138', label: 'A13 Veraltet' },
+  { gtin: '2000000000206', label: 'T1 Eigentümer + Petro' },
+  { gtin: '2000000000213', label: 'T2 Russland' },
 ];
 
-export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerViewProps) {
+export function ScannerView({
+  latestScan, checkingGtin = null, topics, activeCriteria, onScanGtin, onOpenDetail,
+}: ScannerViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const manualInputRef = useRef<HTMLInputElement | null>(null);
   const dedupRef = useRef(new ScannerDeduplicator(3500));
 
   const [cameraState, setCameraState] = useState<'idle' | 'active' | 'denied' | 'unavailable'>('idle');
-  const [engineKind, setEngineKind] = useState<BarcodeEngineKind | null>(null);
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
   const [manualInput, setManualInput] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
-  const [showTestBar, setShowTestBar] = useState(false);
+  const [showManual, setShowManual] = useState(false);
 
   const onScanRef = useRef(onScanGtin);
   onScanRef.current = onScanGtin;
@@ -56,7 +60,7 @@ export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerVie
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
         setCameraState('unavailable');
-        setCameraMessage('Keine Kamera verfügbar – manuelle Barcode-Eingabe unten nutzen.');
+        setCameraMessage('Keine Kamera verfügbar. Gib die Nummer unter dem Barcode ein.');
         return;
       }
 
@@ -83,7 +87,6 @@ export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerVie
         const decoder = await createBarcodeDecoder();
         if (cancelled) return;
 
-        setEngineKind(decoder.engine);
         setCameraState('active');
         setCameraMessage(null);
 
@@ -113,8 +116,8 @@ export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerVie
         setCameraState(isDenied ? 'denied' : 'unavailable');
         setCameraMessage(
           isDenied
-            ? 'Kamera-Zugriff verweigert. Du kannst die GTIN direkt manuell eingeben.'
-            : 'Kamera konnte nicht gestartet werden. Manuelle Eingabe bleibt verfügbar.'
+            ? 'Die Kamera ist gesperrt. Erlaube den Zugriff im Browser oder gib die Nummer unter dem Barcode ein.'
+            : 'Die Kamera startet nicht. Gib die Nummer unter dem Barcode ein.'
         );
       }
     }
@@ -141,188 +144,143 @@ export function ScannerView({ latestScan, onScanGtin, onOpenDetail }: ScannerVie
     setManualError(null);
     await onScanGtin(check.gtin);
     setManualInput('');
+    setShowManual(false);
   }
 
-  const resultVariant = latestScan?.evaluation
-    ? getEvaluationDisplay(latestScan.evaluation.effectiveStatus).cssVariant
-    : latestScan
-      ? getSyncDisplay(latestScan.syncState).cssVariant
-      : 'unknown';
-
-  const resultReason = latestScan?.evaluation
-    ? latestScan.evaluation.primaryReason
-    : latestScan?.syncState === 'syncing'
-      ? 'Wird geprüft – du kannst direkt weiterscannen.'
-      : latestScan?.syncState === 'auth_required'
-        ? 'Anmeldung abgelaufen – Auftrag bleibt lokal gesichert.'
-        : 'Für später gespeichert – wird beim nächsten Abgleich nachgeholt.';
+  const noCamera = cameraState === 'denied' || cameraState === 'unavailable';
+  const manualOpen = showManual || noCamera;
+  const answer = checkingGtin ? pendingAnswer() : latestScan && getAnswer(latestScan, topics);
+  const scan = checkingGtin ? null : latestScan;
+  const ocr = scan?.ocr;
 
   return (
-    <div className="stack">
-      <section aria-label="Barcode-Scanner">
-        <div className="scanner-box">
-          <video
-            ref={videoRef}
-            className="scanner-video"
-            playsInline
-            muted
-            aria-label="Kamera-Vorschau zum Barcode-Scannen"
-            style={{ display: cameraState === 'active' ? 'block' : 'none' }}
-          />
-          <canvas ref={canvasRef} style={{ display: 'none' }} aria-hidden="true" />
-          {cameraState === 'active' ? (
-            <div className="scanner-reticle" aria-hidden="true" />
-          ) : (
-            <div className="scanner-fallback" role="status">
-              {cameraState === 'denied' || cameraState === 'unavailable' ? (
-                <CameraOff size={28} aria-hidden="true" />
-              ) : (
-                <Camera size={28} aria-hidden="true" />
-              )}
-              <p style={{ margin: 0, maxWidth: '32ch', fontSize: '0.9rem' }}>
-                {cameraMessage ?? 'Kamera wird gestartet …'}
-              </p>
-              {(cameraState === 'denied' || cameraState === 'unavailable') && (
+    <div className="scan">
+      <section className="camera" aria-label="Barcode-Scanner">
+        <video
+          ref={videoRef}
+          className="camera-video"
+          playsInline
+          muted
+          aria-label="Kamera-Vorschau zum Barcode-Scannen"
+          hidden={cameraState !== 'active'}
+        />
+        <canvas ref={canvasRef} hidden aria-hidden="true" />
+        {cameraState === 'active' && <div className="camera-frame" aria-hidden="true" />}
+        {cameraState !== 'active' && (
+          <p className="camera-message" role="status">
+            {noCamera && <CameraOff size={24} aria-hidden="true" />}
+            {cameraMessage ?? 'Kamera wird gestartet …'}
+          </p>
+        )}
+
+        {manualOpen ? (
+          <form className="manual" onSubmit={handleManualSubmit} noValidate aria-label="Manuelle Barcode-Eingabe">
+            <div className="row-between" style={{ marginBottom: '0.375rem' }}>
+              <label htmlFor="manual-gtin-input" style={{ marginBottom: 0 }}>Barcode manuell eingeben</label>
+              {!noCamera && (
                 <button
                   type="button"
-                  className="btn btn--sm"
-                  onClick={() => manualInputRef.current?.focus()}
+                  className="icon-btn"
+                  aria-label="Manuelle Eingabe schließen"
+                  onClick={() => {
+                    setShowManual(false);
+                    setManualError(null);
+                  }}
                 >
-                  <Keyboard size={16} aria-hidden="true" />
-                  Manuell eingeben
+                  <X size={20} aria-hidden="true" />
                 </button>
               )}
             </div>
-          )}
-        </div>
-        {engineKind && (
-          <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.75rem' }}>
-            Scanner aktiv ({engineKind === 'native' ? 'Native Erkennung' : 'Lokales WASM'}) · Direkt weiterscannen möglich
-          </p>
+            <div className="input-row">
+              <input
+                id="manual-gtin-input"
+                className="text-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                autoFocus={showManual}
+                placeholder="z. B. 4008452027589"
+                value={manualInput}
+                onChange={(e) => {
+                  setManualInput(e.target.value);
+                  if (manualError) setManualError(null);
+                }}
+                aria-invalid={manualError ? 'true' : 'false'}
+                aria-describedby={manualError ? 'manual-gtin-error' : undefined}
+              />
+              <button type="submit" className="btn btn--primary">
+                Prüfen
+              </button>
+            </div>
+            {manualError && (
+              <p id="manual-gtin-error" className="field-error" role="alert">
+                {manualError}
+              </p>
+            )}
+          </form>
+        ) : (
+          <button type="button" className="camera-btn" onClick={() => setShowManual(true)}>
+            <Keyboard size={20} aria-hidden="true" />
+            Nummer eingeben
+          </button>
+        )}
+        {import.meta.env.DEV && (
+          <select
+            className="dev-scan"
+            aria-label="Testprodukt scannen (nur Entwicklung)"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) void onScanGtin(e.target.value);
+            }}
+          >
+            <option value="">Test</option>
+            {TEST_SHORTCUTS.map((item) => (
+              <option key={item.gtin} value={item.gtin}>{item.label}</option>
+            ))}
+          </select>
         )}
       </section>
 
-      {latestScan && (
-        <article
-          className={`card result-card result-card--${resultVariant}`}
-          role="region"
-          aria-live="polite"
-          aria-label="Letztes Scan-Ergebnis"
-          onClick={() => onOpenDetail(latestScan)}
-        >
-          <div className="row-between" style={{ marginBottom: '0.375rem' }}>
-            <StatusBadge
-              evaluationStatus={latestScan.evaluation?.effectiveStatus ?? null}
-              syncState={latestScan.syncState}
-              isPersonalOverride={latestScan.evaluation?.isPersonalOverride}
-            />
-            <span className="muted mono" style={{ fontSize: '0.75rem' }}>
-              {latestScan.gtin}
-            </span>
-          </div>
-
-          <div className="row-between">
-            <div>
-              <h2 className="card-title" style={{ marginBottom: '0.25rem' }}>
-                {latestScan.productName ?? `Produkt ${latestScan.gtin}`}
-              </h2>
-              <p style={{ margin: 0, fontSize: '0.9375rem' }}>{resultReason}</p>
-              {latestScan.ocr?.state === 'proposal_ready' && latestScan.ocr.analysis && (
-                <p className="ocr-inline-note" style={{ margin: '0.375rem 0 0 0' }}>
-                  {latestScan.ocr.analysis.summaryMessage}
-                </p>
-              )}
-              {latestScan.ocr &&
-                (latestScan.ocr.state === 'uploading' ||
-                  latestScan.ocr.state === 'pending_upload' ||
-                  latestScan.ocr.state === 'retry_scheduled') && (
-                  <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
-                    {latestScan.ocr.message ?? 'Etikettenfoto wird im Hintergrund ausgewertet.'}
-                  </p>
-                )}
+      <section className="answer-slot" aria-live="polite" aria-atomic="true" aria-label="Letztes Scan-Ergebnis">
+        {answer ? (
+          <div key={`${checkingGtin ?? scan?.id}-${answer.word}`} className={`answer answer--${answer.kind}`}>
+            <div className="answer-head">
+              <p className="answer-word">{answer.word}</p>
+              <AnswerMark kind={answer.kind} size={64} />
             </div>
-            <button
-              type="button"
-              className="btn btn--sm"
-              aria-label="Details und Quellen öffnen"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenDetail(latestScan);
-              }}
-            >
-              <span>
-                {latestScan.ocr?.state === 'proposal_ready'
-                  ? 'Vorschlag prüfen'
-                  : latestScan.evaluation?.needsOvalHint
-                    ? 'Oval scannen'
-                    : 'Details'}
-              </span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
+            <p className="answer-meaning">{answer.meaning}</p>
+            <h2 className="answer-product">{scan?.productName ?? `Produkt ${checkingGtin ?? scan?.gtin}`}</h2>
+            <ReasonList answer={answer} />
+            {ocr?.state === 'proposal_ready' && ocr.analysis && (
+              <p className="answer-note">{ocr.analysis.summaryMessage}</p>
+            )}
+            {ocr && ['uploading', 'pending_upload', 'retry_scheduled'].includes(ocr.state) && (
+              <p className="answer-note">{ocr.message ?? 'Etikettenfoto wird im Hintergrund ausgewertet.'}</p>
+            )}
+            {scan && (
+              <button type="button" className="btn answer-more" onClick={() => onOpenDetail(scan)}>
+                {ocr?.state === 'proposal_ready' ? 'Vorschlag prüfen' : answer.kind === 'yes' ? 'Warum?' : 'Details'}
+              </button>
+            )}
           </div>
-        </article>
-      )}
-
-      <section className="card" aria-label="Manuelle Barcode-Eingabe">
-        <form onSubmit={handleManualSubmit} noValidate>
-          <label htmlFor="manual-gtin-input" className="section-heading" style={{ display: 'block' }}>
-            Barcode manuell eingeben (GTIN / EAN)
-          </label>
-          <div className="input-row">
-            <input
-              ref={manualInputRef}
-              id="manual-gtin-input"
-              className="text-input mono"
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="z. B. 4008452027589"
-              value={manualInput}
-              onChange={(e) => {
-                setManualInput(e.target.value);
-                if (manualError) setManualError(null);
-              }}
-              aria-invalid={manualError ? 'true' : 'false'}
-              aria-describedby={manualError ? 'manual-gtin-error' : undefined}
-            />
-            <button type="submit" className="btn btn--primary">
-              Prüfen
-            </button>
-          </div>
-          {manualError && (
-            <p id="manual-gtin-error" className="field-error" role="alert">
-              {manualError}
+        ) : (
+          <div className="answer answer--idle">
+            <h2 className="idle-question">Unterstützt dieser Kauf etwas, das du nicht willst?</h2>
+            <p>
+              {activeCriteria.length
+                ? 'Halte den Barcode vor die Kamera. Geprüft werden deine Themen:'
+                : 'Noch ist kein Thema aktiv. Wähle unter „Themen“, worauf geachtet werden soll.'}
             </p>
-          )}
-        </form>
-
-        <div style={{ marginTop: '0.75rem' }}>
-          <button
-            type="button"
-            className="btn btn--sm"
-            aria-expanded={showTestBar}
-            onClick={() => setShowTestBar((v) => !v)}
-          >
-            {showTestBar ? 'Testbestand ausblenden' : 'Testbestand & Phase-0-Beispiele testen'}
-          </button>
-          {showTestBar && (
-            <div className="chip-grid" style={{ marginTop: '0.625rem' }}>
-              {TEST_SHORTCUTS.map((item) => (
-                <button
-                  key={item.gtin}
-                  type="button"
-                  className="chip"
-                  onClick={() => {
-                    setManualError(null);
-                    void onScanGtin(item.gtin);
-                  }}
-                >
-                  {item.label}
-                </button>
+            <ul className="idle-topics">
+              {activeCriteria.map((criterion) => (
+                <li key={criterion}>
+                  <TopicTile criterion={criterion} />
+                  <span className="sr-only">{formatCriterionDe(criterion, topics)}</span>
+                </li>
               ))}
-            </div>
-          )}
-        </div>
+            </ul>
+          </div>
+        )}
       </section>
     </div>
   );

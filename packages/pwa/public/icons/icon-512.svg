@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="96" fill="#18222f"/>
-  <rect x="90" y="122" width="32" height="268" rx="8" fill="#f6f5f0"/>
-  <rect x="144" y="122" width="16" height="268" rx="6" fill="#f6f5f0"/>
-  <rect x="182" y="122" width="42" height="268" rx="8" fill="#f6f5f0"/>
-  <rect x="246" y="122" width="22" height="268" rx="6" fill="#f6f5f0"/>
-  <rect x="290" y="122" width="36" height="268" rx="8" fill="#f6f5f0"/>
-  <rect x="348" y="122" width="16" height="268" rx="6" fill="#f6f5f0"/>
-  <rect x="386" y="122" width="36" height="268" rx="8" fill="#f6f5f0"/>
-  <line x1="64" y1="256" x2="448" y2="256" stroke="#d97706" stroke-width="16" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="96" fill="#14324c"/>
+  <rect x="90" y="122" width="32" height="268" rx="8" fill="#b4d9ef"/>
+  <rect x="144" y="122" width="16" height="268" rx="6" fill="#b4d9ef"/>
+  <rect x="182" y="122" width="42" height="268" rx="8" fill="#b4d9ef"/>
+  <rect x="246" y="122" width="22" height="268" rx="6" fill="#b4d9ef"/>
+  <rect x="290" y="122" width="36" height="268" rx="8" fill="#b4d9ef"/>
+  <rect x="348" y="122" width="16" height="268" rx="6" fill="#b4d9ef"/>
+  <rect x="386" y="122" width="36" height="268" rx="8" fill="#b4d9ef"/>
+  <line x1="64" y1="256" x2="448" y2="256" stroke="#f4b06a" stroke-width="16" stroke-linecap="round"/>
 </svg>
