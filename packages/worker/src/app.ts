@@ -2,8 +2,9 @@ import { bodyLimit } from 'hono/body-limit';
 import { Hono } from 'hono';
 import {
   CreateScanRequestSchema,
+  ManualProductSchema,
+  needsModel,
   DecisionUpsertRequestSchema,
-  catalogState,
   evaluateProduct,
   findActorsForHealthMark,
   parseHealthMark,
@@ -15,11 +16,12 @@ import {
   type ScanJobResponse,
 } from '@impact-scan/shared';
 import { createAccessAuthMiddleware } from './auth/access.js';
-import { ImpactScanRepository } from './db/repository.js';
+import { publishVersion, ImpactScanRepository } from './db/repository.js';
 import { registerObservationRoutes } from './routes/observations.js';
+import { registerOwnershipRoutes } from './routes/ownership.js';
 import { registerOcrRoutes } from './routes/ocr.js';
 import { registerResearchRoutes } from './routes/research.js';
-import { OpenFoodFactsClient } from './services/openFoodFacts.js';
+import { lookupCatalog } from './services/catalog.js';
 import { ProductResearchService } from './services/productResearch.js';
 import type { Env, WorkerDeps } from './types.js';
 
@@ -32,7 +34,7 @@ export function createApp(deps: WorkerDeps = {}) {
   // Health endpoint (lightweight, checks D1)
   app.get('/api/health', async (c) => {
     try {
-      const repo = new ImpactScanRepository(c.env.DB);
+      const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
       const meta = await repo.getSnapshotMetaRow();
       return c.json({ ok: true, snapshotVersion: meta.version, ruleVersion: meta.ruleVersion });
     } catch {
@@ -57,6 +59,55 @@ export function createApp(deps: WorkerDeps = {}) {
   registerOcrRoutes(app, deps);
   registerObservationRoutes(app, now);
   registerResearchRoutes(app, deps);
+  registerOwnershipRoutes(app, now);
+
+  app.put('/api/products/:gtin', async (c) => {
+    const code = validateGtin(c.req.param('gtin'));
+    const input = ManualProductSchema.safeParse(await c.req.json().catch(() => null));
+    if (!code.ok || !input.success)
+      return c.json({ error: 'invalid_product', message: 'Produktangaben prüfen.' }, 400);
+    const { name, brandText, productType } = input.data;
+    const time = now().toISOString();
+    const db = c.env.DB;
+    const [saved] = await db.batch([
+      db
+        .prepare(`INSERT INTO products(id,gtin,name,brand_text,product_type,source,created_at,updated_at)
+       VALUES (?,?,?,?,?,'manual',?,?)
+       ON CONFLICT(gtin) DO UPDATE SET name=excluded.name,brand_text=excluded.brand_text,
+       product_type=excluded.product_type,updated_at=excluded.updated_at,source='manual',source_url=NULL,source_updated_at=NULL
+       WHERE (products.source='manual' OR (products.source='open_products_facts' AND
+         (products.name='Produkt '||products.gtin OR products.name=products.brand_text||' ('||products.gtin||')')))
+       AND NOT EXISTS(SELECT 1 FROM product_actor_links WHERE product_id=products.id AND evidence_status<>'revoked')`)
+        .bind('prod-' + code.gtin, code.gtin, name, brandText || null, productType, time, time),
+      publishVersion(db, time),
+    ]);
+    if (!saved?.meta.changes)
+      return c.json(
+        {
+          error: 'product_exists',
+          message:
+            'Das Produkt ist bereits im Katalog oder einer Firma zugeordnet. Bitte neu abgleichen.',
+        },
+        409
+      );
+    return c.json({ saved: true });
+  });
+
+  // Retry legacy food-only misses without creating new scan jobs or spending AI quota.
+  app.post('/api/catalog/retry', async (c) => {
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const data = await repo.loadFullSnapshotData();
+    const pending = data.catalogChecks?.filter((row) => row.scope === 'food').slice(0, 3) ?? [];
+    for (const { gtin } of pending) {
+      const result = await lookupCatalog(repo, data, gtin, now(), c.env, fetchFn);
+      if (result.status !== 'deferred')
+        await c.env.DB.batch([
+          c.env.DB.prepare("DELETE FROM catalog_checks WHERE gtin=? AND scope='food'").bind(gtin),
+          publishVersion(c.env.DB, now().toISOString()),
+        ]);
+    }
+    return c.json({ processed: pending.length });
+  });
 
   // Read-only fast lookup (zero cost-triggering writes!)
   app.get('/api/lookup', async (c) => {
@@ -79,7 +130,7 @@ export function createApp(deps: WorkerDeps = {}) {
       };
     }
 
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const [data, decisions, meta] = await Promise.all([
       repo.loadFullSnapshotData(),
       repo.listPersonalDecisions(),
@@ -147,7 +198,7 @@ export function createApp(deps: WorkerDeps = {}) {
       }
     }
 
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const nowDate = now();
     const nowIso = nowDate.toISOString();
     const lockExpiresAt = new Date(nowDate.getTime() + 30_000).toISOString();
@@ -204,87 +255,45 @@ export function createApp(deps: WorkerDeps = {}) {
       ? 'local_hit'
       : 'skipped';
 
-    let offBrandOwner: string | null = null;
-    let offStores: string | null = null;
-
-    const state = catalogState(data, gtinCheck.gtin, product, nowDate.getTime());
-    if (state === 'miss') catalogLookupStatus = 'off_not_found';
-    if (state === 'due') {
-      const gtin = gtinCheck.gtin;
-      const claimed = await repo.claimCatalogLookup(gtin, nowDate);
-      const wait = claimed ? await repo.reserveOffRequest(nowDate.getTime()) : 5;
-      const offRes =
-        wait === null
-          ? await new OpenFoodFactsClient(
-              c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
-              c.env.OFF_USER_AGENT || 'impact-scan/0.1 (private grocery lookup)',
-              fetchFn
-            ).fetchProduct(gtin)
-          : {
-              status: 'transient_error' as const,
-              errorCode: claimed ? 'off_rate_limited' : 'off_pending',
-              retryAfterSeconds: wait,
-            };
-
-      if (offRes.status === 'found') {
-        catalogLookupStatus = 'off_hit';
-        offBrandOwner = offRes.brandOwner;
-        offStores = offRes.stores;
-        await repo.saveOpenFoodFactsProduct({
-          gtin: offRes.gtin,
-          name: offRes.name,
-          brandText: offRes.brandText,
-          validMarks: offRes.validMarks,
-          ignoredCodes: offRes.ignoredCodes,
-          lastModifiedAt: offRes.lastModifiedAt,
-          sourceUrl: offRes.sourceUrl,
-          nowIso,
-        });
-        data = await repo.loadFullSnapshotData();
-        product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
-      } else if (offRes.status === 'not_found') {
-        // Definitive catalog miss: complete immediately without retry loop (A04)
-        await repo.saveCatalogMiss(gtin, nowIso);
-        catalogLookupStatus = 'off_not_found';
-      } else {
-        // Rate limited or transient error: keep job queued for later retry (A04)
-        if (claimed) {
-          await repo.deferCatalogLookup(
-            gtin,
-            new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
-            offRes.status === 'rate_limited'
-          );
-        }
-        const deferredResponse: ScanJobResponse = {
-          id: req.id,
-          gtin: gtinCheck.gtin,
-          rawMark: parsedMark?.ok ? parsedMark.mark.raw : null,
-          scannedAt: req.scannedAt,
-          status: 'queued',
-          catalogLookupStatus: 'off_deferred',
-          evaluation: null,
-          product: null,
-          evidence: [],
-          errorCode: offRes.status === 'rate_limited' ? 'off_rate_limited' : offRes.errorCode,
-          retryAfterSeconds: offRes.retryAfterSeconds,
-          updatedAt: nowIso,
-        };
-        await repo.finishScanJob({
-          attempt: lockResult.row.attempts,
-          id: req.id,
-          status: 'queued',
-          catalogLookupStatus: 'off_deferred',
-          result: deferredResponse,
-          errorCode: deferredResponse.errorCode,
-          retryAfterSeconds: offRes.retryAfterSeconds,
-          nowIso,
-        });
-        return c.json(deferredResponse, 202);
-      }
+    const lookup = await lookupCatalog(repo, data, gtinCheck.gtin, nowDate, c.env, fetchFn);
+    const offBrandOwner = lookup.status === 'found' ? lookup.brandOwner : null;
+    const offStores = lookup.status === 'found' ? lookup.stores : null;
+    if (lookup.status === 'found') {
+      data = await repo.loadFullSnapshotData();
+      product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
+    }
+    if (lookup.status === 'miss') catalogLookupStatus = 'off_not_found';
+    if (lookup.status === 'found') catalogLookupStatus = 'off_hit';
+    if (lookup.status === 'deferred') {
+      const deferredResponse: ScanJobResponse = {
+        id: req.id,
+        gtin: gtinCheck.gtin,
+        rawMark: parsedMark?.ok ? parsedMark.mark.raw : null,
+        scannedAt: req.scannedAt,
+        status: 'queued',
+        catalogLookupStatus: 'off_deferred',
+        evaluation: null,
+        product: null,
+        evidence: [],
+        errorCode: lookup.errorCode,
+        retryAfterSeconds: lookup.retryAfterSeconds,
+        updatedAt: nowIso,
+      };
+      await repo.finishScanJob({
+        attempt: lockResult.row.attempts,
+        id: req.id,
+        status: 'queued',
+        catalogLookupStatus: 'off_deferred',
+        result: deferredResponse,
+        errorCode: deferredResponse.errorCode,
+        retryAfterSeconds: lookup.retryAfterSeconds,
+        nowIso,
+      });
+      return c.json(deferredResponse, 202);
     }
 
     // Automatic Way A + Way B company research when product has brand/owner data and no linked actor yet
-    if (product && (product.brandText || offBrandOwner)) {
+    if (product && !needsModel(product) && (product.brandText || offBrandOwner)) {
       const hasLinkedActor = data.productActorLinks.some(
         (l) => l.productId === product!.id && l.evidenceStatus !== 'revoked'
       );
@@ -349,15 +358,9 @@ export function createApp(deps: WorkerDeps = {}) {
       currentPack,
     });
 
-    if (catalogLookupStatus === 'off_not_found' && !product) {
-      evaluation.primaryReason = 'Produkt weder im Bestand noch bei Open Food Facts gefunden.';
-      if (!evaluation.gaps.includes('Kein Eintrag bei Open Food Facts (HTTP 404).')) {
-        evaluation.gaps.push('Kein Eintrag bei Open Food Facts (HTTP 404).');
-      }
-    }
-
     const evidence = collectEvidence(data.evidence, evaluation.evidenceIds);
 
+    const completedAt = now().toISOString();
     const response: ScanJobResponse = {
       id: req.id,
       gtin: gtinCheck.gtin,
@@ -370,7 +373,7 @@ export function createApp(deps: WorkerDeps = {}) {
       evidence,
       errorCode: null,
       retryAfterSeconds: null,
-      updatedAt: nowIso,
+      updatedAt: completedAt,
     };
 
     await repo.finishScanJob({
@@ -381,7 +384,7 @@ export function createApp(deps: WorkerDeps = {}) {
       result: response,
       errorCode: null,
       retryAfterSeconds: null,
-      nowIso,
+      nowIso: completedAt,
     });
 
     return c.json(response, 200);
@@ -390,7 +393,7 @@ export function createApp(deps: WorkerDeps = {}) {
   // Retrieve scan status/result by client Auftrags-ID (for recovery after lost response / A03)
   app.get('/api/scans/:id', async (c) => {
     const id = c.req.param('id');
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const job = await repo.getScanJob(id);
     if (!job) {
       return c.json({ error: 'scan_not_found', message: 'Scan-Auftrag nicht gefunden.' }, 404);
@@ -423,12 +426,12 @@ export function createApp(deps: WorkerDeps = {}) {
 
   // Versioned snapshot metadata
   app.get('/api/snapshot/meta', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     return c.json(await repo.getSnapshotMeta());
   });
 
   app.get('/api/snapshot', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const payload = await repo.getPublishedSnapshot();
     const etag = `"${payload.meta.version}-${payload.meta.sha256.slice(0, 16)}"`;
     if (c.req.header('If-None-Match') === etag) {
@@ -439,7 +442,7 @@ export function createApp(deps: WorkerDeps = {}) {
 
   // Personal decisions (stored separately from source data!)
   app.get('/api/decisions', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const decisions = await repo.listPersonalDecisions();
     return c.json({ decisions });
   });
@@ -482,14 +485,14 @@ export function createApp(deps: WorkerDeps = {}) {
       updatedAt: nowIso,
     };
 
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const saved = await repo.upsertPersonalDecision(decision);
     return c.json({ decision: saved }, 200);
   });
 
   app.delete('/api/decisions/:id', async (c) => {
     const id = c.req.param('id').trim();
-    const repo = new ImpactScanRepository(c.env.DB);
+    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
     const deleted = await repo.deletePersonalDecision(id);
     if (!deleted) {
       return c.json({ error: 'not_found', message: 'Eintrag nicht gefunden.' }, 404);

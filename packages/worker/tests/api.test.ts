@@ -12,6 +12,7 @@ import {
 } from '@impact-scan/shared';
 import { createApp } from '../src/app.js';
 import type { Env } from '../src/types.js';
+import { MIGRATIONS } from './helpers/research.js';
 import { createTestD1 } from './helpers/sqliteD1.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,7 @@ function base64UrlEncode(data: Uint8Array | string): string {
 
 describe('Worker API & Cloudflare Access integration', () => {
   it('enforces Cloudflare Access JWT verification in production mode and verifies RS256 tokens', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
+    const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
 
     // Generate real ephemeral RSA keypair for Access JWKS test
     const keyPair = await crypto.subtle.generateKey(
@@ -134,7 +135,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('publishes only the four real products in production and refuses to overwrite a live snapshot', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, PRODUCTS_PATH]);
+    const db = createTestD1([...MIGRATIONS, PRODUCTS_PATH]);
     const app = createApp({ now: () => FIXED_NOW });
     const res = await app.request('/api/snapshot', {}, makeEnv(db));
     const { data } = SnapshotPayloadSchema.parse(await res.json());
@@ -153,7 +154,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('GET /api/lookup evaluates seeded Phase 0 & synthetic fixtures and matches offline snapshot evaluation identically', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
+    const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
     const app = createApp({ now: () => FIXED_NOW });
     const env = makeEnv(db);
 
@@ -207,7 +208,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('POST /api/scans is idempotent on scan ID, fetches unknown GTIN from OFF once, filters FSC codes, and handles 404 & 429 cleanly (A02, A03, A04)', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
+    const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
     let offCalls = 0;
 
     const mockFetch: typeof fetch = async (input) => {
@@ -322,7 +323,7 @@ describe('Worker API & Cloudflare Access integration', () => {
   });
 
   it('PUT & DELETE /api/decisions store personal exclusions separately and re-evaluate immediately (A11)', async () => {
-    const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
+    const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
     const app = createApp({ now: () => FIXED_NOW });
     const env = makeEnv(db);
 
@@ -360,7 +361,7 @@ describe('Worker API & Cloudflare Access integration', () => {
 });
 
 function setupCatalog(status = 404) {
-  const db = createTestD1([MIGRATION_PATH, CATALOG_PATH, ...LOCAL_SEEDS]);
+  const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
   const env = makeEnv(db);
   let current = FIXED_NOW;
   let calls = 0;
@@ -551,7 +552,7 @@ it('migrates existing catalog products without using the upstream modification d
 });
 
 it('invokes Open Food Facts fetch without binding this to the client instance (Cloudflare Workers compatibility)', async () => {
-  const db = createTestD1([MIGRATION_PATH, CATALOG_PATH]);
+  const db = createTestD1(MIGRATIONS);
   const strictFetch = async function (this: unknown, input: RequestInfo | URL) {
     if (this !== undefined && this !== globalThis) {
       throw new TypeError('Illegal invocation: function called with incorrect this reference');

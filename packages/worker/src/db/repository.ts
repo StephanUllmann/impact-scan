@@ -3,6 +3,7 @@ import {
   nextResearchAt,
   computeSnapshotDataHash,
   SnapshotMetaSchema,
+  SnapshotDataSchema,
   type SnapshotMeta,
   type SnapshotPayload,
   type Actor,
@@ -18,6 +19,8 @@ import {
   type ParsedHealthMark,
   type PersonalDecision,
   type Product,
+  type ProductType,
+  type CatalogScope,
   type ProductActorLink,
   type ScanJobResponse,
   type SnapshotData,
@@ -75,7 +78,10 @@ export interface OcrJobRow {
 }
 
 export class ImpactScanRepository {
-  constructor(private readonly db: D1Database) {}
+  constructor(
+    private readonly db: D1Database,
+    private readonly icecatEnabled = false
+  ) {}
 
   async getSnapshotMetaRow(): Promise<{
     version: string;
@@ -104,7 +110,10 @@ export class ImpactScanRepository {
     const row = await this.db
       .prepare('SELECT cached_json FROM snapshot_meta WHERE id = 1')
       .first<{ cached_json: string | null }>();
-    if (row?.cached_json) return SnapshotMetaSchema.parse(JSON.parse(row.cached_json));
+    if (row?.cached_json) {
+      const meta = SnapshotMetaSchema.parse(JSON.parse(row.cached_json));
+      if (meta.version.endsWith('-icecat') === this.icecatEnabled) return meta;
+    }
     return (await this.getPublishedSnapshot()).meta;
   }
 
@@ -113,9 +122,11 @@ export class ImpactScanRepository {
     // Retry if a publication raced with the individual table reads.
     for (let attempt = 0; attempt < 3; attempt++) {
       const row = await this.getSnapshotMetaRow();
-      const data = await this.loadFullSnapshotData();
+      // Match the exact field order used by the PWA before it verifies the digest.
+      const data = SnapshotDataSchema.parse(await this.loadFullSnapshotData());
       const meta: SnapshotMeta = {
         ...row,
+        version: this.icecatEnabled ? row.version + '-icecat' : row.version,
         sha256: await computeSnapshotDataHash(data),
         counts: {
           products: data.products.length,
@@ -151,7 +162,7 @@ export class ImpactScanRepository {
     ] = await Promise.all([
       this.db
         .prepare(
-          'SELECT id, gtin, name, brand_text, source, source_updated_at FROM products ORDER BY id'
+          'SELECT id, gtin, name, brand_text, product_type, source_url, source, source_updated_at FROM products ORDER BY id'
         )
         .all<Record<string, unknown>>(),
       this.db
@@ -161,7 +172,7 @@ export class ImpactScanRepository {
         .all<Record<string, unknown>>(),
       this.db
         .prepare(
-          'SELECT id, kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors ORDER BY id'
+          "SELECT id, CASE WHEN is_person THEN 'person' ELSE kind END AS kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors ORDER BY id"
         )
         .all<Record<string, unknown>>(),
       this.db
@@ -171,12 +182,12 @@ export class ImpactScanRepository {
         .all<Record<string, unknown>>(),
       this.db
         .prepare(
-          'SELECT id, source_actor_id, role, target_actor_id, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM actor_relationships ORDER BY id'
+          'SELECT id, source_actor_id, control_basis,role, target_actor_id, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM actor_relationships ORDER BY id'
         )
         .all<Record<string, unknown>>(),
       this.db
         .prepare(
-          'SELECT id, actor_id, category, event_type, title, summary, location, occurred_on, period_start, period_end, procedural_status, remediation_note, donation_json, retracted_at FROM events ORDER BY id'
+          'SELECT id, actor_id, category, support_proof_json,event_type, title, summary, location, occurred_on, period_start, period_end, procedural_status, remediation_note, donation_json, retracted_at FROM events ORDER BY id'
         )
         .all<Record<string, unknown>>(),
       this.db
@@ -196,9 +207,9 @@ export class ImpactScanRepository {
         .all<Record<string, unknown>>(),
       this.db
         .prepare(
-          'SELECT gtin, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin'
+          'SELECT gtin, scope, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin, scope'
         )
-        .all<{ gtin: string; found: number; next_check_at: string }>(),
+        .all<{ gtin: string; scope: string; found: number; next_check_at: string }>(),
       this.db
         .prepare(
           'SELECT id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes FROM import_runs ORDER BY fetched_at DESC, id DESC LIMIT 50'
@@ -211,6 +222,8 @@ export class ImpactScanRepository {
       gtin: String(r.gtin),
       name: String(r.name),
       brandText: (r.brand_text as string | null) ?? null,
+      productType: r.product_type as Product['productType'],
+      sourceUrl: (r.source_url as string | null) ?? null,
       source: String(r.source),
       sourceUpdatedAt: (r.source_updated_at as string | null) ?? null,
     }));
@@ -262,6 +275,7 @@ export class ImpactScanRepository {
       (r) => ({
         id: String(r.id),
         sourceActorId: String(r.source_actor_id),
+        controlBasis: (r.control_basis as string | null) ?? null,
         role: r.role as ActorRelationship['role'],
         targetActorId: String(r.target_actor_id),
         validFrom: (r.valid_from as string | null) ?? null,
@@ -277,6 +291,10 @@ export class ImpactScanRepository {
       actorId: String(r.actor_id),
       category: r.category as EventRecord['category'],
       eventType: String(r.event_type),
+      supportProof: parseJsonSafe<EventRecord['supportProof']>(
+        r.support_proof_json as string | null,
+        null
+      ),
       title: String(r.title),
       summary: String(r.summary),
       location: (r.location as string | null) ?? null,
@@ -349,9 +367,11 @@ export class ImpactScanRepository {
       checkRecords,
       catalogChecks: checks.results.map((r) => ({
         gtin: r.gtin,
+        scope: r.scope,
         found: Boolean(r.found),
         nextCheckAt: r.next_check_at,
       })),
+      icecatEnabled: this.icecatEnabled,
       ...(importRuns.length > 0 ? { importRuns } : {}),
     };
   }
@@ -498,21 +518,37 @@ export class ImpactScanRepository {
       .run();
   }
 
-  async claimCatalogLookup(gtin: string, now: Date): Promise<boolean> {
+  async claimCatalogLookup(gtin: string, now: Date, scope: string): Promise<boolean> {
     const result = await this.db
       .prepare(
-        `INSERT INTO catalog_checks (gtin, busy_until) VALUES (?, ?)
-       ON CONFLICT(gtin) DO UPDATE SET busy_until = excluded.busy_until
+        `INSERT INTO catalog_checks (gtin, scope, busy_until) VALUES (?, ?, ?)
+       ON CONFLICT(gtin,scope) DO UPDATE SET busy_until = excluded.busy_until
        WHERE (next_check_at IS NULL OR next_check_at <= ?) AND (busy_until IS NULL OR busy_until <= ?)`
       )
       .bind(
         gtin,
+        scope,
         new Date(now.getTime() + 30000).toISOString(),
         now.toISOString(),
         now.toISOString()
       )
       .run();
     return result.meta.changes === 1;
+  }
+
+  async reserveCatalogRequest(scope: string, now: number): Promise<number | null> {
+    if (scope === 'facts') return this.reserveOffRequest(now);
+    const slot = await this.db
+      .prepare(`INSERT INTO catalog_limits(scope,available_at) VALUES (?,?)
+      ON CONFLICT(scope) DO UPDATE SET available_at=excluded.available_at WHERE available_at<=?`)
+      .bind(scope, now + 1000, now)
+      .run();
+    if (slot.meta.changes) return null;
+    const available = await this.db
+      .prepare('SELECT available_at FROM catalog_limits WHERE scope=?')
+      .bind(scope)
+      .first<number>('available_at');
+    return Math.max(1, Math.ceil(((available ?? now) - now) / 1000));
   }
 
   async reserveOffRequest(now: number): Promise<number | null> {
@@ -541,35 +577,49 @@ export class ImpactScanRepository {
     return Math.max(1, Math.ceil((until - now) / 1000));
   }
 
-  async deferCatalogLookup(gtin: string, until: Date, blockAll: boolean): Promise<void> {
-    if (blockAll) {
+  async deferCatalogLookup(
+    gtin: string,
+    until: Date,
+    blockAll: boolean,
+    scope: string
+  ): Promise<void> {
+    if (blockAll && scope !== 'facts') {
+      await this.db
+        .prepare('UPDATE catalog_limits SET available_at=MAX(available_at,?) WHERE scope=?')
+        .bind(until.getTime(), scope)
+        .run();
+    } else if (blockAll) {
       await this.db
         .prepare('UPDATE off_requests SET blocked_until = MAX(COALESCE(blocked_until, 0), ?)')
         .bind(until.getTime())
         .run();
     }
     await this.db
-      .prepare('UPDATE catalog_checks SET busy_until = ? WHERE gtin = ?')
-      .bind(until.toISOString(), gtin)
+      .prepare('UPDATE catalog_checks SET busy_until = ? WHERE gtin = ? AND scope=?')
+      .bind(until.toISOString(), gtin, scope)
       .run();
   }
 
-  private publishCheck(gtin: string, found: boolean, nowIso: string) {
+  private publishCheck(gtin: string, found: boolean, nowIso: string, scope: string) {
     return [
       this.db
         .prepare(
-          'UPDATE catalog_checks SET found = ?, next_check_at = ?, busy_until = NULL WHERE gtin = ?'
+          'UPDATE catalog_checks SET found = ?, next_check_at = ?, busy_until = NULL WHERE gtin = ? AND scope=?'
         )
-        .bind(found ? 1 : 0, nextResearchAt(nowIso), gtin),
+        .bind(found ? 1 : 0, nextResearchAt(nowIso), gtin, scope),
       publishVersion(this.db, nowIso),
     ];
   }
 
-  async saveCatalogMiss(gtin: string, nowIso: string) {
-    await this.db.batch(this.publishCheck(gtin, false, nowIso));
+  async saveCatalogMiss(gtin: string, nowIso: string, scope: string) {
+    await this.db.batch(this.publishCheck(gtin, false, nowIso, scope));
   }
 
-  async saveOpenFoodFactsProduct(params: {
+  async saveCatalogProduct(params: {
+    scope: CatalogScope;
+    source: string;
+    productType: ProductType;
+    sourceName: string;
     gtin: string;
     name: string;
     brandText: string | null;
@@ -580,7 +630,7 @@ export class ImpactScanRepository {
     nowIso: string;
   }): Promise<string> {
     const productId = `prod-${params.gtin}`;
-    const evidenceId = `ev-off-${params.gtin}`;
+    const evidenceId = `ev-${params.scope === 'facts' ? 'off' : params.scope}-${params.gtin}`;
 
     const ignoredNote =
       params.ignoredCodes.length > 0
@@ -603,19 +653,22 @@ export class ImpactScanRepository {
         .bind(params.nowIso, params.gtin, evidenceId),
       this.db
         .prepare(
-          `INSERT INTO products (id, gtin, name, brand_text, source, source_updated_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'open_food_facts', ?, ?, ?)
+          `INSERT INTO products (id, gtin, name, brand_text, product_type, source_url, source, source_updated_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(gtin) DO UPDATE SET
              name = excluded.name,
-             brand_text = excluded.brand_text,
+             brand_text = excluded.brand_text, product_type=excluded.product_type, source_url=excluded.source_url, source=excluded.source,
              source_updated_at = excluded.source_updated_at,
-             updated_at = excluded.updated_at`
+             updated_at = excluded.updated_at WHERE products.source<>'manual'`
         )
         .bind(
           productId,
           params.gtin,
           params.name,
           params.brandText,
+          params.productType,
+          params.sourceUrl,
+          params.source,
           params.lastModifiedAt ?? params.nowIso,
           params.nowIso,
           params.nowIso
@@ -624,17 +677,23 @@ export class ImpactScanRepository {
         .prepare(
           `INSERT INTO evidence
            (id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at, created_at)
-           VALUES (?, 'Open Food Facts API v3', ?, ?, ?, ?, ?, ?, 'ODbL 1.0 (Open Food Facts Contributors); Nutzerbeitrag, kein amtlicher Nachweis', NULL, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
            ${UPDATE_EXISTING_EVIDENCE}`
         )
         .bind(
           evidenceId,
+          params.sourceName,
           params.gtin,
           params.sourceUrl,
           params.lastModifiedAt ?? params.nowIso,
-          `Felder: code, product_name, brands, emb_codes.${ignoredNote}`,
+          params.scope === 'facts'
+            ? `Felder: code, product_name, brands, emb_codes.${ignoredNote}`
+            : `Katalogeintrag ${params.gtin}`,
           params.lastModifiedAt,
           params.nowIso,
+          params.scope === 'facts'
+            ? 'ODbL 1.0 (Open Facts Contributors)'
+            : 'Katalogangabe, kein Eigentumsnachweis',
           params.nowIso
         ),
     ];
@@ -669,7 +728,7 @@ export class ImpactScanRepository {
       );
     }
 
-    statements.push(...this.publishCheck(params.gtin, true, params.nowIso));
+    statements.push(...this.publishCheck(params.gtin, true, params.nowIso, params.scope));
     await this.db.batch(statements);
     return productId;
   }

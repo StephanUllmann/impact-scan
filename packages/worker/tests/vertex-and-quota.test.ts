@@ -1,19 +1,11 @@
 import { createApp } from '../src/app.js';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { MIGRATIONS } from './helpers/research.js';
 import { describe, expect, it } from 'vitest';
 import { createTestD1 } from './helpers/sqliteD1.js';
 import { parseVertexConfig, VertexTokenProvider } from '../src/ai/vertexAuth.js';
 import { VertexOcrClient } from '../src/ai/vertexClient.js';
 import { AiUsageRepository } from '../src/db/aiUsage.js';
 import type { Env } from '../src/types.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATIONS = [
-  path.resolve(__dirname, '../migrations/0001_init.sql'),
-  path.resolve(__dirname, '../migrations/0002_catalog.sql'),
-  path.resolve(__dirname, '../migrations/0003_phase2_ocr.sql'),
-];
 
 async function generateTestPemPrivateKey(): Promise<string> {
   const pair = await crypto.subtle.generateKey(

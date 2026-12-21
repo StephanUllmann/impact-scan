@@ -125,13 +125,13 @@ function runEvaluationPass(input: EvaluateProductInput, ignoreExpiry: boolean): 
     return {
       status: 'unknown',
       primaryReason: miss
-        ? 'Produkt weder im Bestand noch bei Open Food Facts gefunden.'
+        ? 'Produkt weder im Bestand noch in den abgefragten Katalogen gefunden.'
         : 'Produkt noch nicht im Datenbestand.',
       hits: [],
       infoNotes: [],
       gaps: [
         miss
-          ? 'Kein Eintrag bei Open Food Facts (HTTP 404).'
+          ? 'Kein passender Eintrag in den geprüften Katalogen.'
           : 'Für diese GTIN liegen noch keine Produktdaten vor.',
       ],
       involvedActors: [],
@@ -270,6 +270,10 @@ function runEvaluationPass(input: EvaluateProductInput, ignoreExpiry: boolean): 
   for (const link of productLinks) {
     const actor = actorMap.get(link.actorId);
     if (!actor) continue;
+    if (actor.kind === 'person') {
+      gaps.push('Persönliche Kontrolle muss über ein Unternehmen belegt sein.');
+      continue;
+    }
 
     // Pack-specific observation overrides earlier facility links
     if (FACILITY_ROLES.has(link.role) && facilityResolutionMode.kind !== 'default') {
@@ -397,14 +401,18 @@ function runEvaluationPass(input: EvaluateProductInput, ignoreExpiry: boolean): 
       effectiveRole: link.role,
       isDirect: true,
       path: [],
-      chainValidFromMs: null,
-      chainHasKnownStart: true,
+      chainValidFromMs: parseIsoMs(link.validFrom),
+      chainHasKnownStart: link.role !== 'published_by' || parseIsoMs(link.validFrom) !== null,
       evidenceIds: evInfo.supports,
     });
   }
 
   // Flag missing facility gap if there were unconfirmed facility candidates or no confirmed facility when relevant
-  if (!hasConfirmedFacility && facilityResolutionMode.kind === 'default') {
+  if (
+    (!product.productType || product.productType === 'food') &&
+    !hasConfirmedFacility &&
+    facilityResolutionMode.kind === 'default'
+  ) {
     if (hasUnconfirmedFacilityCandidate) {
       needsOvalHint = true;
       const candMarks = distinctObservedMarks.join(', ');

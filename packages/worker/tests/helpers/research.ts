@@ -9,6 +9,8 @@ export const MIGRATIONS = [
   path.resolve(__dirname, '../../migrations/0003_phase2_ocr.sql'),
   path.resolve(__dirname, '../../migrations/0004_phase3_research.sql'),
   path.resolve(__dirname, '../../migrations/0005_dip_identity.sql'),
+  path.resolve(__dirname, '../../migrations/0006_catalog.sql'),
+  path.resolve(__dirname, '../../migrations/0007_ownership.sql'),
 ];
 export const LOCAL_SEEDS = [
   path.resolve(__dirname, '../../seeds/0001_products.sql'),

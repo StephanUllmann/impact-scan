@@ -62,7 +62,7 @@ export async function findCachedActorForBrand(
        JOIN product_actor_links pal ON pal.actor_id = a.id
        JOIN statement_evidence se ON se.statement_type = 'product_actor_link' AND se.statement_id = pal.id AND se.stance = 'supports'
        JOIN evidence ev ON ev.id = se.evidence_id
-       WHERE rj.status = 'completed'
+       WHERE a.is_person=0 AND rj.status = 'completed'
          AND rj.updated_at >= ?
          AND pal.role = 'brand_owned_by'
          AND pal.evidence_status = 'confirmed'
@@ -148,13 +148,21 @@ export async function linkProductToExistingActor(
       .prepare(
         `INSERT INTO product_actor_links
          (id, product_id, observation_id, actor_id, role, valid_from, valid_to, checked_at, recheck_by, evidence_status, created_at)
-         VALUES (?, ?, NULL, ?, 'brand_owned_by', NULL, NULL, ?, ?, 'candidate', ?)
+         VALUES (?, ?, NULL, ?, ?, NULL, NULL, ?, ?, 'candidate', ?)
          ON CONFLICT(id) DO UPDATE SET
            checked_at = excluded.checked_at,
            recheck_by = excluded.recheck_by
          WHERE product_actor_links.evidence_status = 'candidate'`
       )
-      .bind(linkId, product.id, actor.id, nowIso, recheckBy, nowIso),
+      .bind(
+        linkId,
+        product.id,
+        actor.id,
+        product.productType === 'book' ? 'published_by' : 'brand_owned_by',
+        nowIso,
+        recheckBy,
+        nowIso
+      ),
     db
       .prepare(
         `INSERT OR IGNORE INTO statement_evidence (statement_type, statement_id, evidence_id, stance)
@@ -169,6 +177,7 @@ export async function persistResearchAnalysis(
   db: D1Database,
   params: {
     product: Product;
+    entities?: import('../wikidataClient.js').WikidataRichEntity[];
     allSources: OpenDataSourceItem[];
     analysis: CompanyAnalysisOutput;
     localFindings: AnalyzedFinding[];
@@ -222,7 +231,7 @@ export async function persistResearchAnalysis(
            company_size = CASE WHEN excluded.company_size <> 'unknown' THEN excluded.company_size ELSE actors.company_size END,
            external_ids_json = json_patch(actors.external_ids_json, excluded.external_ids_json),
            aliases_json = excluded.aliases_json,
-           updated_at = excluded.updated_at`
+           updated_at = excluded.updated_at WHERE actors.is_person=0`
       )
       .bind(
         actorId,
@@ -316,13 +325,21 @@ export async function persistResearchAnalysis(
       .prepare(
         `INSERT INTO product_actor_links
          (id, product_id, observation_id, actor_id, role, valid_from, valid_to, checked_at, recheck_by, evidence_status, created_at)
-         VALUES (?, ?, NULL, ?, 'brand_owned_by', NULL, NULL, ?, ?, 'candidate', ?)
+         VALUES (?, ?, NULL, ?, ?, NULL, NULL, ?, ?, 'candidate', ?)
          ON CONFLICT(id) DO UPDATE SET
            checked_at = excluded.checked_at,
            recheck_by = excluded.recheck_by
          WHERE product_actor_links.evidence_status = 'candidate'`
       )
-      .bind(linkId, product.id, brandActorId, nowIso, recheckBy, nowIso),
+      .bind(
+        linkId,
+        product.id,
+        brandActorId,
+        product.productType === 'book' ? 'published_by' : 'brand_owned_by',
+        nowIso,
+        recheckBy,
+        nowIso
+      ),
     db
       .prepare(
         `INSERT OR IGNORE INTO statement_evidence (statement_type, statement_id, evidence_id, stance)
@@ -390,6 +407,48 @@ export async function persistResearchAnalysis(
         )
         .bind(activeRelId, linkEvId)
     );
+  }
+
+  // P127 is an ownership hint. Voting rights and effective control require independent proof.
+  for (const entry of params.entities ?? []) {
+    const company = 'actor-wd-' + entry.qid.toLowerCase();
+    const citation = evidenceIdByUrl.get(entry.entity.sourceUrl);
+    if (!citation || (company !== brandActorId && company !== parentActorId)) continue;
+    for (const claim of entry.entity.claims) {
+      if (!claim.targetIsPerson || claim.property !== 'P127' || claim.isHistorical) continue;
+      const person = 'actor-wd-' + claim.targetQid.toLowerCase();
+      const relation = `person-${company}-${person}`;
+      statements.push(
+        db
+          .prepare(`INSERT OR IGNORE INTO actors(id,kind,is_person,name,external_ids_json,created_at,updated_at)
+          VALUES (?,'legal_entity',1,?,?,?,?)`)
+          .bind(
+            person,
+            claim.targetLabel,
+            JSON.stringify({ wikidata_qid: claim.targetQid }),
+            nowIso,
+            nowIso
+          ),
+        db
+          .prepare(`INSERT OR IGNORE INTO actor_relationships(id,source_actor_id,role,target_actor_id,valid_from,valid_to,checked_at,recheck_by,evidence_status,created_at)
+          VALUES (?,?,'owned_by',?,?,?,?,?,'candidate',?)`)
+          .bind(
+            relation,
+            company,
+            person,
+            claim.validFrom,
+            claim.validTo,
+            nowIso,
+            recheckBy,
+            nowIso
+          ),
+        db
+          .prepare(
+            "INSERT OR IGNORE INTO statement_evidence VALUES ('actor_relationship',?,?,'supports')"
+          )
+          .bind(relation, citation)
+      );
+    }
   }
 
   // Revoke stale candidate auto-relationships from brandActorId

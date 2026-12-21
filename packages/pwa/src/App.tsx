@@ -491,6 +491,10 @@ export function App() {
             aiUsage={aiUsage}
             pendingReviews={pendingReviews}
             onSyncNow={() => triggerSync(true)}
+            onImportOwnership={async (report) => {
+              await apiClient.importOwnership(report);
+              await triggerSync(false);
+            }}
             onReviewStatement={handleReviewStatement}
             onClearDevice={handleClearDevice}
           />
@@ -512,6 +516,12 @@ export function App() {
           onDismissOcr={handleDismissOcr}
           onSaveOverride={handleSaveOverride}
           onRemoveOverride={handleRemoveDecision}
+          onSaveProduct={async (gtin, product) => {
+            await apiClient.saveProduct(gtin, product);
+            await syncSnapshotFromServer(apiClient);
+            await reevaluateHistoryLocally();
+            await refreshLocalState();
+          }}
           onResearchProduct={handleResearchProduct}
         />
       )}

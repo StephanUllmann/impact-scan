@@ -47,14 +47,14 @@ export class ResearchRepository {
   async getActor(actorId: string): Promise<Actor | null> {
     const r = await this.db
       .prepare(
-        'SELECT id, kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors WHERE id = ?'
+        'SELECT id,is_person, kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors WHERE id = ?'
       )
       .bind(actorId)
       .first<Record<string, unknown>>();
     if (!r) return null;
     return {
       id: String(r.id),
-      kind: r.kind as Actor['kind'],
+      kind: r.is_person ? 'person' : (r.kind as Actor['kind']),
       name: String(r.name),
       legalForm: (r.legal_form as string | null) ?? null,
       seat: (r.seat as string | null) ?? null,

@@ -292,6 +292,15 @@ export async function runFullSync(params: {
     });
 
     let needRefreshAfterScans = false;
+    if ((await getActiveSnapshot())?.data.catalogChecks?.some((c) => c.scope === 'food')) {
+      try {
+        await params.apiClient.retryCatalog();
+        needRefreshAfterScans = true;
+      } catch (err) {
+        authRequired = err instanceof AccessExpiredError;
+        errorMessage ??= 'Frühere Kataloganfragen werden beim nächsten Abgleich nachgeholt.';
+      }
+    }
     for (const item of uploadable) {
       const res = await uploadSingleScan(item, params.apiClient, now);
       if (res.authRequired) {

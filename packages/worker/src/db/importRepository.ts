@@ -19,7 +19,9 @@ export class ImportRepository {
     const unique = [...new Set(ids)];
     if (!unique.length) return;
     const count = await this.db
-      .prepare('SELECT COUNT(*) AS count FROM actors WHERE id IN (SELECT value FROM json_each(?))')
+      .prepare(
+        'SELECT COUNT(*) AS count FROM actors WHERE is_person=0 AND id IN (SELECT value FROM json_each(?))'
+      )
       .bind(JSON.stringify(unique))
       .first<number>('count');
     if (count !== unique.length) errors.push('Fehlende oder unbekannte Akteurs-ID im Import.');

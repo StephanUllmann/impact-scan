@@ -9,6 +9,8 @@ import {
   SnapshotMetaSchema,
 } from '@impact-scan/shared';
 import type {
+  OwnershipReport,
+  ManualProduct,
   AiUsageSummary,
   ConfirmScanObservationRequest,
   ConfirmScanObservationResponse,
@@ -225,6 +227,24 @@ export class ImpactScanApiClient {
   async listImportRuns(): Promise<ImportRun[]> {
     const res = await this.requestJson<{ runs: ImportRun[] }>('/api/imports');
     return ImportRunSchema.array().parse(res.data.runs);
+  }
+
+  async importOwnership(report: OwnershipReport) {
+    await this.requestJson('/api/imports/ownership', {
+      method: 'POST',
+      body: JSON.stringify(report),
+    });
+  }
+
+  async saveProduct(gtin: string, product: ManualProduct) {
+    await this.requestJson('/api/products/' + encodeURIComponent(gtin), {
+      method: 'PUT',
+      body: JSON.stringify(product),
+    });
+  }
+
+  async retryCatalog() {
+    await this.requestJson('/api/catalog/retry', { method: 'POST' });
   }
 
   async researchProduct(

@@ -14,6 +14,8 @@ interface HistoryViewProps {
 }
 
 function formatScanErrorDe(errorCode: string): string {
+  if (/^(dnb|open_library|icecat|facts)_/.test(errorCode))
+    return 'Katalog vorübergehend nicht erreichbar. Die Suche wird fortgesetzt.';
   switch (errorCode) {
     case 'off_network_or_timeout':
       return 'Open Food Facts vorübergehend nicht erreichbar – wird automatisch erneut versucht.';
@@ -68,7 +70,7 @@ export function HistoryView({
               <span className="muted">{formatScanErrorDe(entry.lastError)}</span>
             )}
             {entry.ocr?.state === 'proposal_ready' && (
-              <span className="muted">Vorschlag zum Kennzeichen prüfen</span>
+              <span className="muted">Angaben vom Foto prüfen</span>
             )}
             {ocrOpen && (
               <span className="muted">

@@ -281,11 +281,12 @@ export class WikidataClient {
 
     // Batch-resolve target labels if any claims exist
     const labelMap = new Map<string, string>();
+    const people = new Set<string>();
     const targetQids = Array.from(new Set(rawClaims.map((c) => c.targetQid))).slice(0, 50);
     if (targetQids.length > 0) {
       const labelsUrl = `${this.wikidataApiBase}?action=wbgetentities&ids=${encodeURIComponent(
         targetQids.join('|')
-      )}&languages=de|en&props=labels&format=json`;
+      )}&languages=de|en&props=labels|claims&format=json`;
       const labelsRes = await this.fetchJson(labelsUrl);
       if (labelsRes.ok) {
         const entities =
@@ -293,6 +294,14 @@ export class WikidataClient {
         for (const [id, ent] of Object.entries(entities)) {
           const l = ent.labels?.de?.value || ent.labels?.en?.value;
           if (l) labelMap.set(id, l);
+          if (
+            ent.claims?.P31?.some(
+              (row) =>
+                row.rank !== 'deprecated' &&
+                (row.mainsnak?.datavalue?.value as { id?: string })?.id === 'Q5'
+            )
+          )
+            people.add(id);
         }
       }
     }
@@ -301,6 +310,7 @@ export class WikidataClient {
       rawClaims.map((c) => ({
         ...c,
         targetLabel: labelMap.get(c.targetQid) ?? c.targetQid,
+        targetIsPerson: people.has(c.targetQid),
       })),
       nowIso
     );
@@ -479,10 +489,11 @@ export class WikidataClient {
     ).slice(0, 50);
 
     const labelMap = new Map<string, string>();
+    const people = new Set<string>();
     if (qidsToResolve.length > 0) {
       const labelsUrl = `${this.wikidataApiBase}?action=wbgetentities&ids=${encodeURIComponent(
         qidsToResolve.join('|')
-      )}&languages=de|en&props=labels&format=json`;
+      )}&languages=de|en&props=labels|claims&format=json`;
       const labelsRes = await this.fetchJson(labelsUrl);
       if (labelsRes.ok) {
         const entities =
@@ -490,6 +501,14 @@ export class WikidataClient {
         for (const [id, ent] of Object.entries(entities)) {
           const l = ent.labels?.de?.value || ent.labels?.en?.value;
           if (l) labelMap.set(id, l);
+          if (
+            ent.claims?.P31?.some(
+              (row) =>
+                row.rank !== 'deprecated' &&
+                (row.mainsnak?.datavalue?.value as { id?: string })?.id === 'Q5'
+            )
+          )
+            people.add(id);
         }
       }
     }
@@ -498,6 +517,7 @@ export class WikidataClient {
       rawClaims.map((c) => ({
         ...c,
         targetLabel: labelMap.get(c.targetQid) ?? c.targetQid,
+        targetIsPerson: people.has(c.targetQid),
       })),
       nowIso
     );

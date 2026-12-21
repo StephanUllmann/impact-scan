@@ -9,22 +9,25 @@ import {
 } from '../services/imageCrop.js';
 
 interface LabelPhotoCaptureProps {
+  productPhoto?: boolean;
   disabled?: boolean;
   onSubmitPhoto: (blob: Blob) => Promise<void>;
   onCancel?: () => void;
 }
 
 export function LabelPhotoCapture({
+  productPhoto = false,
   disabled = false,
   onSubmitPhoto,
   onCancel,
 }: LabelPhotoCaptureProps) {
+  const initialCrop = productPhoto ? { x: 0, y: 0, width: 1, height: 1 } : DEFAULT_OVAL_CROP;
   const inputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
 
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
-  const [cropBox, setCropBox] = useState<CropBox>(DEFAULT_OVAL_CROP);
+  const [cropBox, setCropBox] = useState<CropBox>(initialCrop);
   const [cropped, setCropped] = useState<CroppedImageResult | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +76,7 @@ export function LabelPhotoCapture({
       const img = await loadImageFile(file);
       loadedImageRef.current = img;
       setSourceUrl(URL.createObjectURL(file));
-      setCropBox(DEFAULT_OVAL_CROP);
+      setCropBox(initialCrop);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Foto konnte nicht geladen werden.');
     } finally {
@@ -135,7 +138,9 @@ export function LabelPhotoCapture({
           <div className="row-between">
             <label htmlFor={inputId} className="btn btn--sm">
               <Camera size={16} aria-hidden="true" />
-              Etikett fotografieren / auswählen
+              {productPhoto
+                ? 'Produkt fotografieren / auswählen'
+                : 'Etikett fotografieren / auswählen'}
             </label>
             {onCancel && (
               <button type="button" className="btn btn--sm" onClick={handleDiscard}>
@@ -150,12 +155,8 @@ export function LabelPhotoCapture({
         </div>
       ) : (
         <div className="stack">
-          <div className="crop-stage" aria-label="Ausschnitt für das Kennzeichen wählen">
-            <img
-              src={sourceUrl}
-              alt="Aufgenommenes Etikett zur Auswahl des Ovals"
-              className="crop-source-img"
-            />
+          <div className="crop-stage" aria-label="Bildausschnitt wählen">
+            <img src={sourceUrl} alt="Aufgenommenes Produkt" className="crop-source-img" />
             <div
               className="crop-frame"
               aria-hidden="true"
@@ -229,12 +230,13 @@ export function LabelPhotoCapture({
               </div>
               <img
                 src={previewUrl}
-                alt="Lesbare Vorschau des zugeschnittenen Kennzeichens"
+                alt="Vorschau des gewählten Ausschnitts"
                 className="crop-preview-img"
               />
               <p className="muted" style={{ margin: '0.375rem 0 0 0', fontSize: '0.8125rem' }}>
-                Falls das Oval hier schon gut lesbar ist, kannst du die Nummer direkt unten
-                eintippen – OCR nur bei Bedarf starten.
+                {productPhoto
+                  ? 'Name und Marke oder Verlag sollten gut lesbar sein.'
+                  : 'Falls das Oval hier schon gut lesbar ist, kannst du die Nummer direkt unten eintippen – OCR nur bei Bedarf starten.'}
               </p>
             </div>
           )}

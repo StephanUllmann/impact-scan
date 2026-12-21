@@ -1,7 +1,9 @@
+import { OwnershipImport } from './OwnershipImport.js';
 import { useMemo, useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import {
   computeSnapshotCategoryCoverage,
+  type OwnershipReport,
   type AiUsageSummary,
   type CategoryCoverageStatus,
   type CoverageOptions,
@@ -21,6 +23,7 @@ interface DataSyncViewProps {
   aiUsage?: AiUsageSummary | null;
   pendingReviews?: PendingReviewItem[];
   onSyncNow: () => Promise<void>;
+  onImportOwnership?: (report: OwnershipReport) => Promise<void>;
   onReviewStatement?: (req: StatementReviewRequest) => Promise<void>;
   onClearDevice: () => Promise<void>;
 }
@@ -65,6 +68,7 @@ export function DataSyncView({
   aiUsage = null,
   pendingReviews = [],
   onSyncNow,
+  onImportOwnership,
   onReviewStatement,
   onClearDevice,
 }: DataSyncViewProps) {
@@ -225,6 +229,13 @@ export function DataSyncView({
         </section>
       )}
 
+      {onImportOwnership && (
+        <OwnershipImport
+          products={snapshot?.data.products ?? []}
+          submit={onImportOwnership}
+          online={isOnline}
+        />
+      )}
       {pendingReviews.length > 0 && onReviewStatement && (
         <section aria-label="Offene Kandidaten und Konflikte prüfen">
           <h2>Offene Kandidaten & Konflikte ({pendingReviews.length})</h2>
@@ -242,8 +253,10 @@ export function DataSyncView({
                   </span>
                 </div>
                 <div className="muted" style={{ fontSize: '0.8125rem' }}>
-                  {item.roleOrCategory} · Belege: {item.evidenceCount} · Widersprüche:{' '}
-                  {item.disputeCount}
+                  {item.roleOrCategory === 'legacy_owner'
+                    ? 'Frühere Eigentümerangabe. Mit geprüftem Eigentumsnachweis neu erfassen und den alten Eintrag widerrufen.'
+                    : item.roleOrCategory}{' '}
+                  · Belege: {item.evidenceCount} · Widersprüche: {item.disputeCount}
                 </div>
                 <input
                   type="text"
@@ -259,7 +272,11 @@ export function DataSyncView({
                   <button
                     type="button"
                     className="btn btn--primary btn--sm"
-                    disabled={!isOnline || reviewingId === item.statementId}
+                    disabled={
+                      item.roleOrCategory === 'legacy_owner' ||
+                      !isOnline ||
+                      reviewingId === item.statementId
+                    }
                     onClick={() => void handleReviewAction(item, 'confirm')}
                   >
                     Mit Beleg bestätigen

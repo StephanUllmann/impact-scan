@@ -63,7 +63,20 @@ export function resolveControlPaths({
   }
 
   function traverseFrom(node: ReachableActorNode, visitedIds: Set<string>) {
+    if (node.actor.kind === 'person') return;
     const outgoing = relsBySource.get(node.actor.id) ?? [];
+    const controllers = new Set(
+      outgoing
+        .filter(
+          (r) =>
+            r.role === 'controlled_by' &&
+            r.evidenceStatus === 'confirmed' &&
+            isValidAt(r.validFrom, r.validTo, evalMs) &&
+            !isExpiredAt(r.recheckBy, evalMs) &&
+            getEvidenceFor('actor_relationship', r.id).hasPrimarySupport
+        )
+        .map((r) => r.targetActorId)
+    );
     for (const rel of outgoing) {
       const targetActor = actorMap.get(rel.targetActorId);
       if (!targetActor) continue;
@@ -108,7 +121,11 @@ export function resolveControlPaths({
       }
 
       // Disputed relationship (A18)
-      if (rel.evidenceStatus === 'disputed' || evInfo.disputes.length > 0) {
+      if (
+        rel.evidenceStatus === 'disputed' ||
+        evInfo.disputes.length > 0 ||
+        (rel.role === 'controlled_by' && controllers.size > 1)
+      ) {
         involvedActors.push({
           actorId: targetActor.id,
           actorName: targetActor.name,
@@ -150,7 +167,16 @@ export function resolveControlPaths({
         continue;
       }
 
-      if (rel.evidenceStatus === 'candidate' || !evInfo.hasPrimarySupport) {
+      const unverifiedPerson =
+        targetActor.kind === 'person' &&
+        (node.path.some((step) => step.role !== 'controlled_by') ||
+          rel.role !== 'controlled_by' ||
+          !['voting_majority', 'control_agreement', 'sole_owner'].includes(
+            rel.controlBasis ?? ''
+          ) ||
+          !rel.validFrom ||
+          !node.chainHasKnownStart);
+      if (unverifiedPerson || rel.evidenceStatus === 'candidate' || !evInfo.hasPrimarySupport) {
         involvedActors.push({
           actorId: targetActor.id,
           actorName: targetActor.name,
