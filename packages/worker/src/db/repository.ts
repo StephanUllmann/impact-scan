@@ -510,17 +510,23 @@ export class ImpactScanRepository {
       .run();
   }
 
-  async claimCatalogLookup(gtin: string, now: Date, scope: string): Promise<boolean> {
+  async claimCatalogLookup(
+    gtin: string,
+    now: Date,
+    scope: string,
+    forceRefresh = false
+  ): Promise<boolean> {
     const result = await this.db
       .prepare(
         `INSERT INTO catalog_checks (gtin, scope, busy_until) VALUES (?, ?, ?)
        ON CONFLICT(gtin,scope) DO UPDATE SET busy_until = excluded.busy_until
-       WHERE (next_check_at IS NULL OR next_check_at <= ?) AND (busy_until IS NULL OR busy_until <= ?)`
+       WHERE (? = 1 OR next_check_at IS NULL OR next_check_at <= ?) AND (busy_until IS NULL OR busy_until <= ?)`
       )
       .bind(
         gtin,
         scope,
         new Date(now.getTime() + 30000).toISOString(),
+        forceRefresh ? 1 : 0,
         now.toISOString(),
         now.toISOString()
       )

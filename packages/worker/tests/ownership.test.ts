@@ -230,6 +230,66 @@ it('accepts the documented synthetic example and withdraws its warning on revoca
   expect((await lookup()).evaluation.hits).toHaveLength(0);
   expect((await submit(data)).status).toBe(409);
 });
+it('rejects re-import with 409 after revoking a control relationship or personal event', async () => {
+  const { app, env, submit, lookup } = await setup();
+  expect((await submit(report)).status).toBe(200);
+  const revokeRel = await app.request(
+    '/api/review/statements',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        statementType: 'actor_relationship',
+        statementId: 'verified-person',
+        action: 'revoke',
+      }),
+    },
+    env
+  );
+  expect(revokeRel.status).toBe(200);
+  expect((await lookup()).evaluation.hits).toHaveLength(0);
+  expect((await submit(report)).status).toBe(409);
+
+  const second = await setup();
+  expect((await second.submit(report)).status).toBe(200);
+  const revokeEvent = await second.app.request(
+    '/api/review/statements',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        statementType: 'event',
+        statementId: 'verified-test-payment',
+        action: 'revoke',
+      }),
+    },
+    second.env
+  );
+  expect(revokeEvent.status).toBe(200);
+  expect((await second.lookup()).evaluation.hits).toHaveLength(0);
+  expect((await second.submit(report)).status).toBe(409);
+});
+it('rejects identical action and classification proof IDs during offline evaluation', async () => {
+  const { app, env, submit } = await setup();
+  expect((await submit(report)).status).toBe(200);
+  const snap = SnapshotPayloadSchema.parse(
+    await (await app.request('/api/snapshot', {}, env)).json()
+  );
+  snap.data.events[0]!.supportProof = {
+    action: 'payment',
+    classification: 'payment',
+    recipient: 'Fiktiver Verein',
+  };
+  const evaluated = evaluateProduct({
+    data: snap.data,
+    gtin,
+    evaluationDate: FIXED_NOW.toISOString(),
+  });
+  expect(evaluated.hits).toHaveLength(0);
+  expect(evaluated.gaps).toContain(
+    'Getrennte Belege für Handlung und Einordnung der Organisation fehlen.'
+  );
+});
 it('sends legacy owner records to review without making a company accusation', async () => {
   const { submit, db, lookup, app, env } = await setup();
   await submit({ ...report, action: undefined });

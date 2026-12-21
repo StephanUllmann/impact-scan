@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import {
   CreateScanRequestSchema,
   ManualProductSchema,
+  catalogPlan,
   needsModel,
   DecisionUpsertRequestSchema,
   evaluateProduct,
@@ -69,19 +70,17 @@ export function createApp(deps: WorkerDeps = {}) {
     const { name, brandText, productType } = input.data;
     const time = now().toISOString();
     const db = c.env.DB;
-    const [saved] = await db.batch([
-      db
-        .prepare(`INSERT INTO products(id,gtin,name,brand_text,product_type,source,created_at,updated_at)
+    const saved = await db
+      .prepare(`INSERT INTO products(id,gtin,name,brand_text,product_type,source,created_at,updated_at)
        VALUES (?,?,?,?,?,'manual',?,?)
        ON CONFLICT(gtin) DO UPDATE SET name=excluded.name,brand_text=excluded.brand_text,
        product_type=excluded.product_type,updated_at=excluded.updated_at,source='manual',source_url=NULL,source_updated_at=NULL
        WHERE (products.source='manual' OR (products.source='open_products_facts' AND
          (products.name='Produkt '||products.gtin OR products.name=products.brand_text||' ('||products.gtin||')')))
        AND NOT EXISTS(SELECT 1 FROM product_actor_links WHERE product_id=products.id AND evidence_status<>'revoked')`)
-        .bind('prod-' + code.gtin, code.gtin, name, brandText || null, productType, time, time),
-      publishVersion(db, time),
-    ]);
-    if (!saved?.meta.changes)
+      .bind('prod-' + code.gtin, code.gtin, name, brandText || null, productType, time, time)
+      .run();
+    if (!saved.meta.changes)
       return c.json(
         {
           error: 'product_exists',
@@ -90,6 +89,7 @@ export function createApp(deps: WorkerDeps = {}) {
         },
         409
       );
+    await publishVersion(db, time).run();
     return c.json({ saved: true });
   });
 
@@ -98,15 +98,25 @@ export function createApp(deps: WorkerDeps = {}) {
     const repo = new ImpactScanRepository(c.env.DB);
     const data = await repo.loadFullSnapshotData();
     const pending = data.catalogChecks?.filter((row) => row.scope === 'food').slice(0, 3) ?? [];
+    let processed = 0;
+    const blockedScopes = new Set<string>();
     for (const { gtin } of pending) {
+      const product = data.products.find((p) => p.gtin === gtin) ?? null;
+      const plan = catalogPlan(data, gtin, product, now().getTime());
+      if (Array.isArray(plan) && plan[0] && blockedScopes.has(plan[0])) continue;
       const result = await lookupCatalog(repo, data, gtin, now(), c.env, fetchFn);
-      if (result.status !== 'deferred')
+      if (result.status !== 'deferred') {
+        processed++;
         await c.env.DB.batch([
           c.env.DB.prepare("DELETE FROM catalog_checks WHERE gtin=? AND scope='food'").bind(gtin),
           publishVersion(c.env.DB, now().toISOString()),
         ]);
+      } else if (result.errorCode.endsWith('_rate_limited')) {
+        const limited = result.errorCode.replace(/_rate_limited$/, '');
+        blockedScopes.add(limited === 'off' ? 'facts' : limited);
+      }
     }
-    return c.json({ processed: pending.length });
+    return c.json({ processed });
   });
 
   // Read-only fast lookup (zero cost-triggering writes!)

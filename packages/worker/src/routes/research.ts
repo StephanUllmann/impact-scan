@@ -89,7 +89,15 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     const nowDate = now();
     let data = await repo.loadFullSnapshotData();
     let product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
-    const lookup = await lookupCatalog(repo, data, gtinCheck.gtin, nowDate, c.env, fetchFn);
+    const lookup = await lookupCatalog(
+      repo,
+      data,
+      gtinCheck.gtin,
+      nowDate,
+      c.env,
+      fetchFn,
+      forceRefresh
+    );
     const offBrandOwner = lookup.status === 'found' ? lookup.brandOwner : null;
     const offStores = lookup.status === 'found' ? lookup.stores : null;
     if (lookup.status === 'found') {

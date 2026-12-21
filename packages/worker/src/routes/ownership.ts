@@ -75,7 +75,7 @@ export function registerOwnershipRoutes(app: Hono<{ Bindings: Env }>, now: () =>
         batch.push(
           db
             .prepare(`INSERT INTO product_actor_links(id,product_id,actor_id,role,valid_from,valid_to,checked_at,recheck_by,evidence_status,created_at)
- SELECT ?,?,?,?,?,?,?,?,'confirmed',? WHERE NOT EXISTS(SELECT 1 FROM product_actor_links WHERE id=? AND product_id=? AND actor_id=? AND role=? AND valid_from=? AND valid_to IS ?)`)
+ SELECT ?,?,?,?,?,?,?,?,'confirmed',? WHERE NOT EXISTS(SELECT 1 FROM product_actor_links WHERE id=? AND product_id=? AND actor_id=? AND role=? AND valid_from=? AND valid_to IS ? AND evidence_status='confirmed')`)
             .bind(
               id,
               product.id,
@@ -100,7 +100,7 @@ export function registerOwnershipRoutes(app: Hono<{ Bindings: Env }>, now: () =>
         batch.push(
           db
             .prepare(`INSERT INTO actor_relationships(id,source_actor_id,target_actor_id,role,valid_from,valid_to,checked_at,recheck_by,evidence_status,created_at,control_basis)
- SELECT ?,?,?,'controlled_by',?,?,?,?,'confirmed',?,? WHERE NOT EXISTS(SELECT 1 FROM actor_relationships WHERE id=? AND source_actor_id=? AND target_actor_id=? AND valid_from=? AND valid_to IS ? AND control_basis=?)`)
+ SELECT ?,?,?,'controlled_by',?,?,?,?,'confirmed',?,? WHERE NOT EXISTS(SELECT 1 FROM actor_relationships WHERE id=? AND source_actor_id=? AND target_actor_id=? AND role='controlled_by' AND valid_from=? AND valid_to IS ? AND control_basis=? AND evidence_status='confirmed')`)
             .bind(
               id,
               parent.id,
@@ -138,7 +138,7 @@ export function registerOwnershipRoutes(app: Hono<{ Bindings: Env }>, now: () =>
       batch.push(
         db
           .prepare(`INSERT INTO events(id,actor_id,category,event_type,title,summary,location,occurred_on,procedural_status,created_at,support_proof_json)
- SELECT ?,?,'other','support:far_right',?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM events WHERE id=? AND actor_id=? AND occurred_on=? AND title=? AND support_proof_json=? AND procedural_status=?)`)
+ SELECT ?,?,'other','support:far_right',?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM events WHERE id=? AND actor_id=? AND category='other' AND event_type='support:far_right' AND occurred_on=? AND title=? AND support_proof_json=? AND procedural_status=? AND retracted_at IS NULL)`)
           .bind(
             id,
             person.id,

@@ -194,3 +194,190 @@ it('migrates a populated catalog without losing decisions, leading zeros, links 
       .first()
   ).toEqual({ gtin: '012345678905', note: 'bleibt', status: 'queued' });
 });
+it('reports only completed retries when per-scope throttling defers a second ISBN and preserves snapshot version on 409', async () => {
+  const db = createTestD1(MIGRATIONS);
+  const isbn2 = '9780140328721';
+  const foodGtin = '4008452027596';
+  for (const code of [isbn, isbn2, foodGtin]) {
+    await db
+      .prepare(
+        "INSERT INTO catalog_checks(gtin,scope,found,next_check_at) VALUES (?,'food',0,'2027-01-20T00:00:00Z')"
+      )
+      .bind(code)
+      .run();
+  }
+  const app = createApp({
+    now: () => FIXED_NOW,
+    fetchFn: async (input) => {
+      const url = String(input);
+      if (url.includes(isbn)) return marc(isbn);
+      if (url.includes(isbn2)) return marc(isbn2);
+      return Response.json({ product: { product_name: 'Keks', product_type: 'food' } });
+    },
+  });
+  const env = makeEnv(db);
+  const retryRes = await app.request('/api/catalog/retry', { method: 'POST' }, env);
+  expect(retryRes.status).toBe(200);
+  expect(await retryRes.json()).toEqual({ processed: 2 });
+  const remainingFood = await db
+    .prepare("SELECT gtin FROM catalog_checks WHERE scope='food'")
+    .all<{ gtin: string }>();
+  expect(remainingFood.results.map((r) => r.gtin)).toEqual([isbn]);
+
+  const versionBefore = await db
+    .prepare('SELECT version FROM snapshot_meta WHERE id=1')
+    .first<string>('version');
+  const conflictRes = await app.request(
+    '/api/products/' + isbn2,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Überschrieben', brandText: 'Verlag', productType: 'book' }),
+    },
+    env
+  );
+  expect(conflictRes.status).toBe(409);
+  const versionAfter = await db
+    .prepare('SELECT version FROM snapshot_meta WHERE id=1')
+    .first<string>('version');
+  expect(versionAfter).toBe(versionBefore);
+});
+it('skips automatic company research for brand-only Open Products Facts entries until a model is supplied', async () => {
+  const db = createTestD1(MIGRATIONS);
+  const calls: string[] = [];
+  const app = createApp({
+    now: () => FIXED_NOW,
+    fetchFn: async (input) => {
+      calls.push(String(input));
+      return Response.json({ product: { product_type: 'product', brands: 'Muster' } });
+    },
+    vertexCompanyAnalyzer: {
+      config: { model: 'test', location: 'global' },
+      analyzeCompany: async () => {
+        throw Error('should not be called');
+      },
+    } as never,
+  });
+  const env = makeEnv(db);
+  const gtin = '4008452027596';
+  const res = await app.request(
+    '/api/scans',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: crypto.randomUUID(), gtin, scannedAt: FIXED_NOW.toISOString() }),
+    },
+    env
+  );
+  expect(res.status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toContain('off.example.test');
+});
+it('honors forceRefresh in POST /api/research/products/:gtin for catalog refresh without overwriting manual products', async () => {
+  const db = createTestD1(MIGRATIONS);
+  const gtin = '4008452027596';
+  let offCalls = 0;
+  const searchUrls: string[] = [];
+  const app = createApp({
+    now: () => FIXED_NOW,
+    fetchFn: async (input) => {
+      const url = String(input);
+      if (url.includes('off.example.test')) {
+        offCalls++;
+        return Response.json({
+          product: {
+            code: gtin,
+            product_type: 'food',
+            product_name: 'Keks',
+            brands: 'Hausmarke',
+            brand_owner: offCalls >= 2 ? 'Muster Konzern GmbH' : undefined,
+          },
+        });
+      }
+      searchUrls.push(url);
+      return Response.json({ search: [], entities: {}, results: [] });
+    },
+    vertexCompanyAnalyzer: {
+      config: { model: 'test', location: 'global' },
+      analyzeCompany: async () => ({
+        ok: false as const,
+        errorCode: 'test_stop',
+        message: 'stop',
+        retryable: false,
+        usage: {
+          model: 'test',
+          promptTokens: 0,
+          outputTokens: 0,
+          thoughtsTokens: 0,
+          estimatedCostMicroUsd: 0,
+          latencyMs: 0,
+        },
+      }),
+    } as never,
+  });
+  const env = makeEnv(db);
+  // First scan caches product in Open Facts without brand_owner
+  const scanRes = await app.request(
+    '/api/scans',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: crypto.randomUUID(), gtin, scannedAt: FIXED_NOW.toISOString() }),
+    },
+    env
+  );
+  expect(scanRes.status).toBe(200);
+  expect(offCalls).toBe(1);
+  searchUrls.length = 0;
+
+  // Manual forceRefresh re-queries Open Facts and forwards fresh brandOwnerHint into open-data research
+  const researchRes = await app.request(
+    `/api/research/products/${gtin}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRefresh: true }),
+    },
+    env
+  );
+  expect(researchRes.status).toBe(200);
+  expect(offCalls).toBe(2);
+  expect(searchUrls.some((url) => decodeURIComponent(url).includes('Muster Konzern GmbH'))).toBe(
+    true
+  );
+
+  // Manual products remain untouched even on forceRefresh
+  const manualGtin = '4008452027589';
+  expect(
+    (
+      await app.request(
+        `/api/products/${manualGtin}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: 'Eigenes Gerät',
+            brandText: 'Eigene Marke',
+            productType: 'electronics',
+          }),
+        },
+        env
+      )
+    ).status
+  ).toBe(200);
+  const manualRes = await app.request(
+    `/api/research/products/${manualGtin}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRefresh: true }),
+    },
+    env
+  );
+  expect(manualRes.status).toBe(200);
+  expect(offCalls).toBe(2);
+  expect(((await manualRes.json()) as { product: unknown }).product).toMatchObject({
+    name: 'Eigenes Gerät',
+    source: 'manual',
+  });
+});

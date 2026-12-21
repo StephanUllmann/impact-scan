@@ -98,16 +98,37 @@ async function fetchCatalog(
   };
 }
 
+function scopeForSource(source: string): CatalogScope | null {
+  if (source === 'dnb' || source === 'open_library') return source;
+  if (
+    source === 'open_food_facts' ||
+    source === 'open_beauty_facts' ||
+    source === 'open_pet_food_facts' ||
+    source === 'open_products_facts'
+  )
+    return 'facts';
+  return null;
+}
+
 export async function lookupCatalog(
   repo: ImpactScanRepository,
   data: SnapshotData,
   gtin: string,
   now: Date,
   env: Env,
-  fetchFn: typeof fetch
+  fetchFn: typeof fetch,
+  forceRefresh = false
 ) {
   const product = data.products.find((p) => p.gtin === gtin) ?? null;
-  const plan = catalogPlan(data, gtin, product, now.getTime());
+  let plan = catalogPlan(data, gtin, product, now.getTime());
+  if (forceRefresh && !Array.isArray(plan)) {
+    if (product) {
+      const sourceScope = scopeForSource(product.source);
+      if (sourceScope) plan = [sourceScope];
+    } else {
+      plan = /^(978|979)\d{10}$/.test(gtin) ? ['dnb', 'open_library', 'facts'] : ['facts'];
+    }
+  }
   const nowIso = now.toISOString();
   if (plan === 'hit') return { status: 'cached' as const };
   if (plan === 'miss') return { status: 'miss' as const };
@@ -117,7 +138,8 @@ export async function lookupCatalog(
     retryAfterSeconds,
   });
   for (const scope of plan) {
-    if (!(await repo.claimCatalogLookup(gtin, now, scope))) return deferred('off_pending', 5);
+    if (!(await repo.claimCatalogLookup(gtin, now, scope, forceRefresh)))
+      return deferred('off_pending', 5);
     const wait = await repo.reserveCatalogRequest(scope, now.getTime());
     const result: OffLookupResult = wait
       ? {
