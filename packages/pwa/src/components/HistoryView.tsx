@@ -14,7 +14,7 @@ interface HistoryViewProps {
 }
 
 function formatScanErrorDe(errorCode: string): string {
-  if (/^(dnb|open_library|icecat|facts)_/.test(errorCode))
+  if (/^(dnb|open_library|facts)_/.test(errorCode))
     return 'Katalog vorübergehend nicht erreichbar. Die Suche wird fortgesetzt.';
   switch (errorCode) {
     case 'off_network_or_timeout':

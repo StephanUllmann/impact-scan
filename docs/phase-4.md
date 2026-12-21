@@ -4,13 +4,13 @@
 
 ISBN-13 wie eine EAN scannen oder die Ziffern eingeben. Bei Büchern steht der Verlag in der Detailansicht. Eine Verlagsangabe wie „DK“ kann ein Imprint sein. Sie belegt keine Konzernzugehörigkeit. Die Firmenrecherche liefert Kandidaten, die einzeln zu prüfen sind.
 
-Bei fehlendem Katalogeintrag oder einem allgemeinen Produkt ohne Namen lässt sich in der Detailansicht **Produkt ergänzen** öffnen. Produktart, Name oder Modell und Marke oder Verlag eingeben. Optional ein Foto zuschneiden, auslesen und den Vorschlag bearbeiten. Erst **Produkt speichern** übernimmt die Angaben. Das Speichern benötigt eine Verbindung. Der Fotoauftrag nutzt die bestehende OCR-Warteschlange und das OCR-Tageskontingent. Nach Auswertung oder Verwerfen entfernt die App die Bilddaten. Ein bestätigter eigener Produkteintrag bleibt bei Katalogabfragen erhalten.
+Für Geräte nutzt die App die gemeinsame Suche der Open-Facts-Kataloge. Bei fehlendem Katalogeintrag oder einem allgemeinen Produkt ohne Namen lässt sich in der Detailansicht **Produkt ergänzen** öffnen. Produktart, Name oder Modell und Marke oder Verlag eingeben. Optional ein Foto zuschneiden, auslesen und den Vorschlag bearbeiten. Erst **Produkt speichern** übernimmt die Angaben. Das Speichern benötigt eine Verbindung. Der Fotoauftrag nutzt die bestehende OCR-Warteschlange und das OCR-Tageskontingent. Nach Auswertung oder Verwerfen entfernt die App die Bilddaten. Ein bestätigter eigener Produkteintrag bleibt bei Katalogabfragen erhalten.
 
 ## Aktualisieren
 
 Die Worker-Migrationen 0006 und 0007 müssen vor dem neuen Worker angewendet werden. Für lokale Installationen genügt `pnpm db:migrate:local`. Das bestehende [Deployment](deployment.md) wendet die Migrationen bei einer Veröffentlichung an. Ein erneuter Seed ist unnötig.
 
-- DNB, Open Library und die vier Open-Facts-Kataloge sind ohne zusätzliche Schlüssel eingebunden. Für Open Icecat optional den Benutzernamen des kostenlosen Partnerkontos als Worker-Variable `ICECAT_USERNAME` hinterlegen. Ohne Zugang entfällt diese Abfrage. [Quellen und Abrufgrenzen](phase-0-quellen.md#phase-4--zusätzliche-produktquellen)
+- DNB, Open Library und die vier Open-Facts-Kataloge sind ohne zusätzliche Schlüssel eingebunden. [Quellen und Abrufgrenzen](phase-0-quellen.md#phase-4--zusätzliche-produktquellen)
 - Beim Abgleich verarbeitet `POST /api/catalog/retry` bis zu drei frühere Lebensmittel-Fehltreffer. Gedrosselte Quellen bleiben vorgemerkt. Der Geräteverlauf wird mit dem neuen Snapshot neu bewertet. Der ursprüngliche Scanauftrag behält seine ID und seine damalige Antwort.
 - Die älteren API-Werte `off_hit`, `off_not_found` und `off_deferred` bezeichnen aus Kompatibilitätsgründen den gesamten Katalogvorgang. Für die tatsächliche Quelle gelten `product.source` und `product.sourceUrl`.
 

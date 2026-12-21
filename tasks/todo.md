@@ -15,7 +15,7 @@ Stand 21.12.2026 · [Bedienung und Nachweise](../docs/phase-4.md). Der Gerätete
 ## Weitere Produktarten
 
 - [x] **4.4 · Open-Facts-Abfrage erweitern und Bedienung an Produktart anpassen** (nach 4.2). Je ein Test für Lebensmittel, Kosmetik, Tiernahrung und Haushaltsware liefert die richtige Quelle trotz Weiterleitung. Beim Buch fehlt der Oval-Dialog. A07 bleibt gültig.
-- [x] **4.5 · Open Icecat als optionale Elektronikquelle anbinden** (nach 4.4). Gerät mit passender GTIN zeigt Marke und Modell. Abweichende Modellvariante, fehlender Zugang und nicht abgedeckte Marke erzeugen keine falsche Zuordnung oder kostenpflichtige Anfrage.
+- [x] **4.5 · Unvollständige Gerätedaten aus Open Products Facts ergänzen** (nach 4.4). Ein Treffer mit Marke allein bleibt ohne Modellangabe. Bei einem reinen Barcode-Eintrag lassen sich Produktart, Marke und Modell manuell speichern. Ein erneuter Scan zeigt die Ergänzung.
 - [x] **4.6 · Manuelle Ergänzung und freiwilliges Produktfoto anbieten** (nach 4.4). Bei unbekannter Ware einen Vorschlag korrigieren oder verwerfen. Ohne KI bleibt die Eingabe möglich. Kein Foto bleibt nach Auswertung oder Abbruch gespeichert.
 
 - [x] **Zwischenprüfung** · Abrufgrenzen und Offline-Rechte je Katalog dokumentieren. Katalogarten, Netzabbruch und Wiederanmeldung automatisiert prüfen. A01–A05 und A19 auf echter Hardware bleiben Teil von 4.12.

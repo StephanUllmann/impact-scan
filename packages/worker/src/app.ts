@@ -34,7 +34,7 @@ export function createApp(deps: WorkerDeps = {}) {
   // Health endpoint (lightweight, checks D1)
   app.get('/api/health', async (c) => {
     try {
-      const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+      const repo = new ImpactScanRepository(c.env.DB);
       const meta = await repo.getSnapshotMetaRow();
       return c.json({ ok: true, snapshotVersion: meta.version, ruleVersion: meta.ruleVersion });
     } catch {
@@ -95,7 +95,7 @@ export function createApp(deps: WorkerDeps = {}) {
 
   // Retry legacy food-only misses without creating new scan jobs or spending AI quota.
   app.post('/api/catalog/retry', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const data = await repo.loadFullSnapshotData();
     const pending = data.catalogChecks?.filter((row) => row.scope === 'food').slice(0, 3) ?? [];
     for (const { gtin } of pending) {
@@ -130,7 +130,7 @@ export function createApp(deps: WorkerDeps = {}) {
       };
     }
 
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const [data, decisions, meta] = await Promise.all([
       repo.loadFullSnapshotData(),
       repo.listPersonalDecisions(),
@@ -198,7 +198,7 @@ export function createApp(deps: WorkerDeps = {}) {
       }
     }
 
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const nowDate = now();
     const nowIso = nowDate.toISOString();
     const lockExpiresAt = new Date(nowDate.getTime() + 30_000).toISOString();
@@ -393,7 +393,7 @@ export function createApp(deps: WorkerDeps = {}) {
   // Retrieve scan status/result by client Auftrags-ID (for recovery after lost response / A03)
   app.get('/api/scans/:id', async (c) => {
     const id = c.req.param('id');
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const job = await repo.getScanJob(id);
     if (!job) {
       return c.json({ error: 'scan_not_found', message: 'Scan-Auftrag nicht gefunden.' }, 404);
@@ -426,12 +426,12 @@ export function createApp(deps: WorkerDeps = {}) {
 
   // Versioned snapshot metadata
   app.get('/api/snapshot/meta', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     return c.json(await repo.getSnapshotMeta());
   });
 
   app.get('/api/snapshot', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const payload = await repo.getPublishedSnapshot();
     const etag = `"${payload.meta.version}-${payload.meta.sha256.slice(0, 16)}"`;
     if (c.req.header('If-None-Match') === etag) {
@@ -442,7 +442,7 @@ export function createApp(deps: WorkerDeps = {}) {
 
   // Personal decisions (stored separately from source data!)
   app.get('/api/decisions', async (c) => {
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const decisions = await repo.listPersonalDecisions();
     return c.json({ decisions });
   });
@@ -485,14 +485,14 @@ export function createApp(deps: WorkerDeps = {}) {
       updatedAt: nowIso,
     };
 
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const saved = await repo.upsertPersonalDecision(decision);
     return c.json({ decision: saved }, 200);
   });
 
   app.delete('/api/decisions/:id', async (c) => {
     const id = c.req.param('id').trim();
-    const repo = new ImpactScanRepository(c.env.DB, !!c.env.ICECAT_USERNAME);
+    const repo = new ImpactScanRepository(c.env.DB);
     const deleted = await repo.deletePersonalDecision(id);
     if (!deleted) {
       return c.json({ error: 'not_found', message: 'Eintrag nicht gefunden.' }, 404);

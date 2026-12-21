@@ -3,11 +3,10 @@ import { it, expect } from 'vitest';
 import { createTestD1 } from './helpers/sqliteD1.js';
 import { MIGRATIONS, makeEnv, FIXED_NOW } from './helpers/research.js';
 import { createApp } from '../src/app.js';
-import type { Env } from '../src/types.js';
 import type { ScanJobResponse } from '@impact-scan/shared';
 
 const isbn = '9783831047185';
-function setup(respond: (url: string) => Response, options: Partial<Env> = {}) {
+function setup(respond: (url: string) => Response) {
   const db = createTestD1(MIGRATIONS);
   const calls: string[] = [];
   let current = FIXED_NOW;
@@ -18,7 +17,7 @@ function setup(respond: (url: string) => Response, options: Partial<Env> = {}) {
       return respond(String(input));
     },
   });
-  const env = makeEnv(db, options);
+  const env = makeEnv(db);
   async function scan(gtin = isbn) {
     const res = await app.request(
       '/api/scans',
@@ -99,27 +98,6 @@ it('accepts a matching edition from Open Library', async () => {
   );
   expect((await scan()).product?.source).toBe('open_library');
 });
-it.each([true, false])('requires an exact Icecat model match (%s)', async (exact) => {
-  const { scan } = setup(
-    (url) =>
-      url.includes('icecat')
-        ? Response.json({
-            data: {
-              GeneralInfo: {
-                ProductName: 'K2',
-                Brand: 'Sample',
-                GTIN: [exact ? '4008452027596' : '4008452027597'],
-              },
-            },
-          })
-        : new Response('', { status: 404 }),
-    { ICECAT_USERNAME: 'catalog-user' }
-  );
-  const result = await scan('4008452027596');
-  if (exact)
-    expect(result.product).toMatchObject({ name: 'K2', brandText: 'Sample', source: 'icecat' });
-  else expect(result.product).toBeNull();
-});
 it('stores a manual product without Vertex and protects it against catalog refresh', async () => {
   const { app, env, scan, calls } = setup(() => new Response('', { status: 404 }));
   const res = await app.request(
@@ -148,38 +126,32 @@ it('retries the DNB catalog after upgrading a food miss', async () => {
     brand_text: 'DK',
   });
 });
-it('does not retry a restricted Icecat brand as a server error', async () => {
-  const { scan, calls } = setup(
-    (url) =>
-      url.includes('icecat')
-        ? Response.json({ StatusCode: 9 }, { status: 403 })
-        : new Response('', { status: 404 }),
-    { ICECAT_USERNAME: 'test' }
-  );
-  expect((await scan('4008452027596')).status).toBe('completed');
-  expect((await scan('4008452027596')).product).toBeNull();
-  expect(calls).toHaveLength(2);
+it('caches a general GTIN miss after a single Open Facts request', async () => {
+  const { scan, calls } = setup(() => new Response('', { status: 404 }));
+  const gtin = '4008452027596';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(await scan(gtin)).toMatchObject({
+      status: 'completed',
+      catalogLookupStatus: 'off_not_found',
+      product: null,
+    });
+  }
+  expect(calls).toEqual([
+    expect.stringContaining(`https://off.example.test/api/v3/product/${gtin}.json`),
+  ]);
 });
-it('does not skip a newly enabled Icecat source based on a general miss', async () => {
-  const { scan, calls, env } = setup((url) =>
-    url.includes('icecat')
-      ? Response.json({ data: { GeneralInfo: { ProductName: 'K2', GTIN: ['4008452027596'] } } })
-      : new Response('', { status: 404 })
+it('keeps a brand-only Open Products Facts entry without inferring a model', async () => {
+  const { scan, calls } = setup(() =>
+    Response.json({ product: { product_type: 'product', brands: 'Muster' } })
   );
-  await scan('4008452027596');
-  env.ICECAT_USERNAME = 'test';
-  expect((await scan('4008452027596')).product?.name).toBe('K2');
-  expect(calls).toHaveLength(2);
-});
-it('uses the enabled Icecat source after a general product without a model', async () => {
-  const { scan } = setup(
-    (url) =>
-      url.includes('icecat')
-        ? Response.json({ data: { GeneralInfo: { ProductName: 'K2', GTIN: ['4008452027596'] } } })
-        : Response.json({ product: { product_type: 'product', brands: 'Test' } }),
-    { ICECAT_USERNAME: 'test' }
-  );
-  expect((await scan('4008452027596')).product?.name).toBe('K2');
+  const gtin = '4008452027596';
+  expect((await scan(gtin)).product).toMatchObject({
+    source: 'open_products_facts',
+    name: `Muster (${gtin})`,
+    brandText: 'Muster',
+  });
+  expect((await scan(gtin)).catalogLookupStatus).toBe('local_hit');
+  expect(calls).toHaveLength(1);
 });
 it('accepts a user completion when the catalogue contains only a barcode', async () => {
   const { env, app, scan } = setup(() =>
@@ -196,7 +168,11 @@ it('accepts a user completion when the catalogue contains only a barcode', async
     env
   );
   expect(result.status).toBe(200);
-  expect((await scan(gtin)).product).toMatchObject({ name: 'Modell A', source: 'manual' });
+  expect((await scan(gtin)).product).toMatchObject({
+    name: 'Modell A',
+    productType: 'electronics',
+    source: 'manual',
+  });
 });
 it('migrates a populated catalog without losing decisions, leading zeros, links or queued scans', async () => {
   const { LOCAL_SEEDS } = await import('./helpers/research.js');

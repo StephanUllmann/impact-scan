@@ -9,7 +9,7 @@ export function isPrimaryLinkEvidence(source: {
   url?: string | null;
 }): boolean {
   const hint =
-    /\b(?:wikidata|wikipedia|open\s*(?:food|pet\s*food|products|beauty)\s*facts|open\s*library|dnb|deutsche nationalbibliothek|icecat|gemini|vertex\s*ai|yale\s*celi)\b|ki-gest[üu]tzte|automatisierte\s+marken-zuordnung|automatische\s+auswertung/i;
+    /\b(?:wikidata|wikipedia|open\s*(?:food|pet\s*food|products|beauty)\s*facts|open\s*library|dnb|deutsche nationalbibliothek|gemini|vertex\s*ai|yale\s*celi)\b|ki-gest[üu]tzte|automatisierte\s+marken-zuordnung|automatische\s+auswertung/i;
   return (
     Boolean(source.sourceName.trim() && source.citationLocator.trim()) &&
     !hint.test(source.sourceName) &&
@@ -68,7 +68,7 @@ export function indexEvidence(data: SnapshotData, gtin: string, evalMs: number) 
   for (const record of activeEvidenceMap.values()) {
     if (
       record.datasetId === gtin &&
-      /^(Open (Food Facts|Pet Food Facts|Beauty Facts|Products Facts|Library|Icecat)|Deutsche Nationalbibliothek)/.test(
+      /^(Open (Food Facts|Pet Food Facts|Beauty Facts|Products Facts|Library)|Deutsche Nationalbibliothek)/.test(
         record.sourceName
       )
     ) {

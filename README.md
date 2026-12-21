@@ -4,7 +4,7 @@ Private, offline-fähige PWA für den Supermarkt. Ein Scan beantwortet die Frage
 
 **Stand 21.12.2026** · Phase 0 abgeschlossen · Phase 1, Phase 2 & Phase 3 implementiert (belegte Quellen-Clients für Wikidata/Wikipedia, GLEIF Level 2, Bundestag DIP & Lobbyregister, versionierte Importe, Konfliktprüfung, PRTR/Einzelnachweise, optionale Dokumentextraktion & erweiterte persönliche Regeln).
 
-**[Phase 4](docs/phase-4.md)** · Der Scanner erkennt auch Bücher, Elektronik, Kosmetik, Tiernahrung und weitere Produkte. Nachweise zu kontrollierenden Personen und ihrer Unterstützung rechtsextremistischer Organisationen können einzeln importiert werden. Der Praxistest auf dem Zielgerät steht aus. [Aufgaben und Abnahmetests](tasks/todo.md)
+**[Phase 4](docs/phase-4.md)** · Der Scanner erkennt auch Bücher, Kosmetik, Tiernahrung und weitere Produkte. Bei Elektronik sucht er über Open Facts. Fehlende Geräte oder Modellnamen lassen sich von Hand oder per Foto ergänzen. Nachweise zu kontrollierenden Personen und ihrer Unterstützung rechtsextremistischer Organisationen können einzeln importiert werden. Der Praxistest auf dem Zielgerät steht aus. [Aufgaben und Abnahmetests](tasks/todo.md)
 
 ## Struktur
 
@@ -14,7 +14,7 @@ Private, offline-fähige PWA für den Supermarkt. Ein Scan beantwortet die Frage
 
 ## Wie oft wird recherchiert?
 
-Treffer und bestätigte Fehltreffer gelten pro GTIN und Suchumfang einen Monat. Die App fragt je nach Produkt die Deutsche Nationalbibliothek, Open Library, die vier Open-Facts-Kataloge und optional Open Icecat ab. Nach einer Abfrage am 31. Januar ist die nächste Abfrage am letzten Februartag zur gleichen UTC-Uhrzeit möglich. Sie erfolgt erst beim nächsten Scan oder beim Nachholen eines offenen Auftrags. Netzfehler und Drosselung starten keine Monatsfrist.
+Treffer und bestätigte Fehltreffer gelten pro GTIN und Suchumfang einen Monat. Die App fragt je nach Produkt die Deutsche Nationalbibliothek, Open Library und die vier Open-Facts-Kataloge ab. Nach einer Abfrage am 31. Januar ist die nächste Abfrage am letzten Februartag zur gleichen UTC-Uhrzeit möglich. Sie erfolgt erst beim nächsten Scan oder beim Nachholen eines offenen Auftrags. Netzfehler und Drosselung starten keine Monatsfrist.
 
 Eigene Regeln, Änderungen an Belegen und neue Packungskennzeichen wirken unabhängig davon. Die Prüfung auf Umwelt- und Arbeitsrechtsverstöße berücksichtigt weiterhin die letzten 36 Monate. Ein vollständiger Prüfnachweis gilt höchstens einen Monat, bei früherem Ablauf entsprechend kürzer.
 

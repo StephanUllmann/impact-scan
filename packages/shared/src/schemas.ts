@@ -423,7 +423,6 @@ export const SnapshotDataSchema = z.object({
       })
     )
     .optional(),
-  icecatEnabled: z.boolean().optional(),
   importRuns: z.array(ImportRunSchema).optional(),
 });
 export type SnapshotData = z.infer<typeof SnapshotDataSchema>;

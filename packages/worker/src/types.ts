@@ -8,7 +8,6 @@ export interface Env {
   ALLOW_DEV_AUTH?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
-  ICECAT_USERNAME?: string;
   OFF_USER_AGENT?: string;
   OFF_API_BASE_URL?: string;
   // Optional Phase 2 Vertex AI OCR configuration (separate project/credentials; app works without Vertex)

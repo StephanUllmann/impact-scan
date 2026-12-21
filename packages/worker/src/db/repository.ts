@@ -78,10 +78,7 @@ export interface OcrJobRow {
 }
 
 export class ImpactScanRepository {
-  constructor(
-    private readonly db: D1Database,
-    private readonly icecatEnabled = false
-  ) {}
+  constructor(private readonly db: D1Database) {}
 
   async getSnapshotMetaRow(): Promise<{
     version: string;
@@ -110,10 +107,7 @@ export class ImpactScanRepository {
     const row = await this.db
       .prepare('SELECT cached_json FROM snapshot_meta WHERE id = 1')
       .first<{ cached_json: string | null }>();
-    if (row?.cached_json) {
-      const meta = SnapshotMetaSchema.parse(JSON.parse(row.cached_json));
-      if (meta.version.endsWith('-icecat') === this.icecatEnabled) return meta;
-    }
+    if (row?.cached_json) return SnapshotMetaSchema.parse(JSON.parse(row.cached_json));
     return (await this.getPublishedSnapshot()).meta;
   }
 
@@ -126,7 +120,6 @@ export class ImpactScanRepository {
       const data = SnapshotDataSchema.parse(await this.loadFullSnapshotData());
       const meta: SnapshotMeta = {
         ...row,
-        version: this.icecatEnabled ? row.version + '-icecat' : row.version,
         sha256: await computeSnapshotDataHash(data),
         counts: {
           products: data.products.length,
@@ -371,7 +364,6 @@ export class ImpactScanRepository {
         found: Boolean(r.found),
         nextCheckAt: r.next_check_at,
       })),
-      icecatEnabled: this.icecatEnabled,
       ...(importRuns.length > 0 ? { importRuns } : {}),
     };
   }

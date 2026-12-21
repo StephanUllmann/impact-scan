@@ -1,4 +1,4 @@
-import { needsModel, catalogPlan, type CatalogScope, type SnapshotData } from '@impact-scan/shared';
+import { catalogPlan, type CatalogScope, type SnapshotData } from '@impact-scan/shared';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Env } from '../types.js';
 import type { ImpactScanRepository } from '../db/repository.js';
@@ -56,14 +56,8 @@ async function fetchCatalog(
   const sourceUrl =
     scope === 'dnb'
       ? `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${gtin}&recordSchema=MARC21-xml&maximumRecords=2`
-      : scope === 'open_library'
-        ? `https://openlibrary.org/isbn/${gtin}.json`
-        : `https://live.icecat.biz/api?lang=DE&content=generalinfo&GTIN=${gtin}`;
-  const url =
-    scope === 'icecat'
-      ? sourceUrl + '&shopname=' + encodeURIComponent(env.ICECAT_USERNAME!)
-      : sourceUrl;
-  const res = await fetchFn(url, {
+      : `https://openlibrary.org/isbn/${gtin}.json`;
+  const res = await fetchFn(sourceUrl, {
     headers: { 'User-Agent': agent },
     signal: AbortSignal.timeout(8000),
   });
@@ -85,30 +79,6 @@ async function fetchCatalog(
     brandOwner: null,
     stores: null,
   };
-  if (scope === 'icecat') {
-    const result = (await res.json()) as {
-      StatusCode?: number;
-      statusCode?: number;
-      data?: {
-        GeneralInfo?: { GTIN?: string[]; Brand?: string; ProductName?: string; Title?: string };
-      };
-    };
-    // The free channel excludes restricted brands. A missing account is not a product miss.
-    if (!res.ok && [8, 9, 12, 14, 16, 17].includes(Number(result.StatusCode ?? result.statusCode)))
-      return miss;
-    const info = result.data?.GeneralInfo;
-    if (!res.ok || !Array.isArray(info?.GTIN)) throw Error('invalid Icecat response');
-    if (!info.GTIN.some((x) => x.padStart(14, '0') === gtin.padStart(14, '0'))) return miss;
-    const name = info.ProductName?.trim() || info.Title?.trim();
-    if (!name) throw Error('no model');
-    return {
-      ...base,
-      sourceName: 'Open Icecat',
-      productType: 'electronics',
-      name,
-      brandText: info.Brand?.trim() || null,
-    };
-  }
   if (!res.ok) throw Error('catalog unavailable');
   if (scope === 'dnb') {
     const book = edition(await res.text(), gtin);
@@ -137,12 +107,10 @@ export async function lookupCatalog(
   fetchFn: typeof fetch
 ) {
   const product = data.products.find((p) => p.gtin === gtin) ?? null;
-  const plan = catalogPlan(data, gtin, product, now.getTime(), !!env.ICECAT_USERNAME);
+  const plan = catalogPlan(data, gtin, product, now.getTime());
   const nowIso = now.toISOString();
   if (plan === 'hit') return { status: 'cached' as const };
   if (plan === 'miss') return { status: 'miss' as const };
-  let fallback: Parameters<typeof needsModel>[0] | null = product;
-  let partial: Extract<OffLookupResult, { status: 'found' }> | undefined;
   const deferred = (errorCode: string, retryAfterSeconds: number) => ({
     status: 'deferred' as const,
     errorCode,
@@ -163,23 +131,7 @@ export async function lookupCatalog(
           retryAfterSeconds: 30,
         }));
     if (result.status === 'found') {
-      if (
-        scope === 'icecat' &&
-        fallback &&
-        needsModel(fallback) &&
-        fallback.brandText &&
-        result.brandText &&
-        fallback.brandText.toLowerCase() !== result.brandText.toLowerCase()
-      ) {
-        await repo.saveCatalogMiss(gtin, nowIso, scope);
-        continue;
-      }
       await repo.saveCatalogProduct({ ...result, nowIso, scope });
-      if (scope === 'facts' && plan.includes('icecat') && needsModel(result)) {
-        partial = result;
-        fallback = result;
-        continue;
-      }
       return result;
     }
     if (result.status === 'not_found') {
@@ -200,8 +152,5 @@ export async function lookupCatalog(
       result.retryAfterSeconds
     );
   }
-  return (
-    partial ??
-    (fallback && needsModel(fallback) ? { status: 'cached' as const } : { status: 'miss' as const })
-  );
+  return { status: 'miss' as const };
 }

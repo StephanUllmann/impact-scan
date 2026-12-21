@@ -15,7 +15,7 @@ export function nextResearchAt(checkedAt: string): string {
   return new Date(shiftMonths(Date.parse(checkedAt), 1)).toISOString();
 }
 
-export type CatalogScope = 'dnb' | 'open_library' | 'facts' | 'icecat';
+export type CatalogScope = 'dnb' | 'open_library' | 'facts';
 
 export function needsModel(product: Pick<Product, 'productType' | 'name' | 'gtin' | 'brandText'>) {
   return (
@@ -29,8 +29,7 @@ export function catalogPlan(
   data: SnapshotData,
   gtin: string,
   product: Product | null,
-  now: number,
-  icecat?: boolean
+  now: number
 ): CatalogScope[] | 'hit' | 'miss' {
   if (
     product &&
@@ -41,7 +40,6 @@ export function catalogPlan(
       'open_products_facts',
       'dnb',
       'open_library',
-      'icecat',
     ].includes(product.source)
   )
     return 'hit';
@@ -49,16 +47,13 @@ export function catalogPlan(
   const scopes: CatalogScope[] = /^(978|979)\d{10}$/.test(gtin)
     ? ['dnb', 'open_library', 'facts']
     : ['facts'];
-  const useIcecat = icecat ?? data.icecatEnabled ?? checks.some((c) => c.scope === 'icecat');
-  if (useIcecat) scopes.push('icecat');
   const due: CatalogScope[] = [];
   for (const scope of scopes) {
     const check = checks.find((c) => (c.scope ?? 'facts') === scope);
     if (!check || Date.parse(check.nextCheckAt) <= now) due.push(scope);
-    else if (check.found && product && !(scope === 'facts' && useIcecat && needsModel(product)))
-      return 'hit';
+    else if (check.found && product) return 'hit';
   }
-  return due.length ? due : product && needsModel(product) ? 'hit' : 'miss';
+  return due.length ? due : 'miss';
 }
 
 export function catalogState(
