@@ -137,11 +137,9 @@ describe('topics', () => {
     expect(run(makeData({ periodEnd: '2018-01-01' })).hits).toEqual([]);
   });
 
-  it('counts company and documented owner donations, but never an unlinked private donor', () => {
+  it('counts company donations but holds unlinked legacy owner acts for review', () => {
     expect(run(makeData(donation('legal_entity', 'donation'))).primaryReason).toBe('Spende an afd');
-    expect(run(makeData(donation('private_individual', 'owner_donation'))).primaryReason).toBe(
-      'Eigentümer: Spende an afd'
-    );
+    expect(run(makeData(donation('private_individual', 'owner_donation'))).hits).toEqual([]);
     expect(run(makeData(donation('private_individual', 'donation'))).hits).toEqual([]);
     expect(run(makeData(donation('legal_entity', 'donation', 'Andere Partei'))).hits).toEqual([]);
   });

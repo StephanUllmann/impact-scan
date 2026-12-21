@@ -16,8 +16,8 @@ export function formatCriterionDe(criterion: string, topics: Topic[]): string {
 /**
  * Topic facts are 'other' events typed `support:<topic>` or `owner_support:<topic>`,
  * so a new topic needs no migration.
- * shortcut: an owner's acts hang on the owned company, so a sale needs the event retracted.
- * Add person actors once one owner controls several companies in the catalog.
+ * Legacy owner events remain readable for review. New actions belong to the person
+ * and require a verified control path and two distinct citations.
  */
 export function supportedTopicId(ev: EventRecord): string | null {
   return ev.category === 'other'

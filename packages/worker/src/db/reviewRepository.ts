@@ -39,13 +39,13 @@ export class ReviewRepository {
         .all<Record<string, unknown>>(),
       this.db
         .prepare(
-          `SELECT e.id, e.actor_id, e.category, e.title, e.created_at
+          `SELECT e.id, e.actor_id, e.category, e.event_type, e.title, e.created_at
            FROM events e
            WHERE e.retracted_at IS NULL
-             AND EXISTS (
+             AND (e.event_type GLOB 'owner_*' OR EXISTS (
                SELECT 1 FROM statement_evidence se JOIN evidence proof ON proof.id = se.evidence_id
                WHERE proof.retracted_at IS NULL AND se.statement_type = 'event' AND se.statement_id = e.id AND se.stance = 'disputes'
-             )`
+             ))`
         )
         .all<Record<string, unknown>>(),
       this.db
@@ -117,12 +117,14 @@ export class ReviewRepository {
       items.push({
         statementType: 'event',
         statementId: id,
-        status: 'disputed',
+        status: c.disputes ? 'disputed' : 'candidate',
         summary: String(ev.title),
         actorId,
         actorName: actorNames.get(actorId) ?? actorId,
         relatedLabel: null,
-        roleOrCategory: String(ev.category),
+        roleOrCategory: String(ev.event_type).startsWith('owner_')
+          ? 'legacy_owner'
+          : String(ev.category),
         checkedAt: String(ev.created_at),
         evidenceCount: c.supports,
         disputeCount: c.disputes,

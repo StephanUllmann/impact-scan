@@ -45,6 +45,7 @@ export const WikidataClaimCandidateSchema = z.object({
   role: RelationshipRoleSchema,
   targetQid: z.string(),
   targetLabel: z.string(),
+  targetIsPerson: z.boolean().optional(),
   rank: WikidataClaimRankSchema,
   validFrom: z.string().nullable(),
   validTo: z.string().nullable(),
@@ -102,6 +103,7 @@ export function evaluateWikidataClaims(
     property: WikidataProperty;
     targetQid: string;
     targetLabel: string;
+    targetIsPerson?: boolean;
     rank: WikidataClaimRank;
     validFrom: string | null;
     validTo: string | null;
@@ -138,6 +140,7 @@ export function evaluateWikidataClaims(
       role: mapWikidataPropertyToRole(claim.property),
       targetQid: claim.targetQid,
       targetLabel: claim.targetLabel,
+      targetIsPerson: claim.targetIsPerson,
       rank: claim.rank,
       validFrom: claim.validFrom,
       validTo: claim.validTo,
@@ -631,3 +634,44 @@ export function formatCategoryDe(category: z.infer<typeof EventCategorySchema> |
       return category;
   }
 }
+
+// A reviewed, public record. The identifier must be stable across editions and imports.
+const OwnershipId = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/);
+const OwnershipProof = EvidenceInputSchema.extend({
+  id: OwnershipId,
+  url: z.url({ protocol: /^https$/ }),
+  sourceName: z.string().trim().min(1).max(200),
+  citationLocator: z.string().trim().min(1).max(500),
+});
+const OwnerNode = z.object({
+  id: OwnershipId,
+  name: z.string().trim().min(1).max(200),
+  validFrom: z.iso.date(),
+  validTo: z.iso.date().nullable().optional(),
+  evidence: OwnershipProof,
+});
+export const OwnershipReportSchema = z
+  .object({
+    gtin: z.string(),
+    publisher: OwnerNode,
+    group: OwnerNode.optional(),
+    person: OwnerNode.extend({
+      control: z.enum(['voting_majority', 'sole_owner', 'control_agreement']),
+    }),
+    action: z
+      .object({
+        id: OwnershipId,
+        country: z.string().regex(/^[A-Z]{2}$/),
+        recipient: z.string().trim().min(1).max(200),
+        kind: z.enum(['donation', 'material_support', 'organizational_support']),
+        classificationTopic: z.literal('far_right'),
+        proceduralStatus: z.enum(['official_disclosure', 'confirmed_violation', 'final_ruling']),
+        occurredOn: z.iso.date(),
+        evidence: OwnershipProof,
+        classification: OwnershipProof,
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type OwnershipReport = z.infer<typeof OwnershipReportSchema>;

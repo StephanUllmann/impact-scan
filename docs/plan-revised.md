@@ -1,6 +1,6 @@
 # impact-scan · Projektplan
 
-Stand 20.12.2026 · Phase 0 abgeschlossen · Umsetzung ab Phase 1
+Stand 21.12.2026 · Phasen 1–4 implementiert · Gerätetests und Praxisauswertung offen
 
 **Einmal scannen, eine kurze Antwort bekommen, weiter einkaufen.** Die private PWA zeigt, welche Unternehmen mit der Packung verbunden sind und welche belegten Ereignisse für die eigenen Kaufkriterien zählen. Fehlende Daten bleiben sichtbar. Die App trifft keine pauschale Aussage über die Nachhaltigkeit eines Produkts.
 
@@ -38,7 +38,7 @@ Die frühere Planung in diesem Dokument ist ersetzt. Der [erste Entwurf](plan-in
 
 1. Barcode lokal lesen, Prüfziffer kontrollieren, führende Nullen erhalten. Native Erkennung bei Verfügbarkeit, sonst lokal gebündelter WASM-Scanner. Kein Netzwerkbedarf zum Start nach erfolgreicher Ersteinrichtung.
 2. Zuerst lokal nachschlagen. Nur fehlende oder veraltete Informationen online anfordern. Bei einem neuen Scan vor dem Senden eine lokale Auftrags-ID sichern. Doppelte Kameratreffer unterdrücken.
-3. Der Worker prüft zuerst den eigenen Bestand. Bei unbekannter GTIN oder nach Ablauf eines Monats seit dem letzten Treffer oder HTTP 404 gezielt Open Food Facts abfragen. Die Frist läuft bis zum gleichen UTC-Zeitpunkt im Folgemonat, bei kürzeren Monaten bis zu deren letztem Tag. Vorübergehende Fehler werden mit Abstand erneut versucht. Die Angaben zur konkreten Packung haben für deren Betrieb Vorrang vor früheren Beobachtungen. Andere Rollen bleiben erhalten.
+3. Der Worker prüft zuerst den eigenen Bestand. Bei unbekannter GTIN oder nach Ablauf eines Monats seit dem letzten Treffer oder HTTP 404 die passenden Produktkataloge einzeln abfragen. Die Frist läuft bis zum gleichen UTC-Zeitpunkt im Folgemonat, bei kürzeren Monaten bis zu deren letztem Tag. Vorübergehende Fehler werden mit Abstand erneut versucht. Die Angaben zur konkreten Packung haben für deren Betrieb Vorrang vor früheren Beobachtungen. Andere Rollen bleiben erhalten.
 4. Eine eindeutige Antwort sofort zeigen. Bei langen Abfragen asynchron fortfahren. Ohne sichere Zuordnung sind Teilinformationen und eine ehrliche Lücke ein gültiges Ergebnis.
 5. Optionales Etikettenfoto gezielt zuschneiden, vor Ort lesbar anzeigen und komprimieren. OCR nur bei Bedarf. Unsichere Treffer als Vorschlag zeigen, auch bei vermeintlichem Datenbanktreffer. Nur übernommene Korrekturen und bestätigte Zuordnungen dauerhaft verwenden.
 
@@ -90,7 +90,12 @@ Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ei
 - [x] Versionierte Importe, Belegprüfung, Konfliktbehandlung und persönliche Auswahlregeln vervollständigen. Quellenabdeckung je Kategorie sichtbar machen.
 - [x] Umwelt- und Arbeitsereignisse über geprüfte Einzelnachweise ergänzen. KI-Extraktion nur dort ergänzen, wo deterministische Verarbeitung Lücken lässt.
 
-### Phase 4 · Mit realen Einkäufen verbessern
+### Phase 4 · Universeller Produktscan und Recherche zu Eigentümern
 
+[Bedienung und Nachweise](phase-4.md) · Die App zeigt vom Barcode bis zur konkreten Handlung, wer mit dem Kauf verbunden ist. Beim Buch führt der Weg über die Ausgabe, den Verlag und die Verlagsgruppe bis zur Person, die sie kontrolliert. Jeder Schritt braucht einen eigenen Nachweis. [Umsetzungsplan](../tasks/plan.md) · [Aufgaben und Abnahmetests](../tasks/todo.md)
+
+- [x] Bücher, Elektronik, Kosmetik, Tiernahrung und weitere Alltagsprodukte erkennen. Kostenlose Kataloge kombinieren, bisherige Fehlversuche erneut prüfen und bei Lücken ein freiwilliges Produktfoto anbieten.
+- [x] Verlage und natürliche Personen als Beteiligte abbilden. Aktuelle und frühere Kontrolle unterscheiden und persönliche Handlungen getrennt von Firmenhandlungen ausweisen.
+- [x] Das Thema „Rechtsextremismus und dessen Unterstützung“ auf internationale Organisationen, Vereine und Stiftungen ausweiten. Belegte Spenden und andere konkrete Unterstützung mit Datum, Beziehungspfad und Quellen anzeigen.
 - [ ] Fehlzuordnungen, offene Produkte, Zeitbedarf und laufende Kosten auswerten. Quellen und Abdeckung gezielt erweitern.
-- [ ] Historische Wechsel, Widerrufe und Korrekturen im Verlauf besser nachvollziehbar machen. Synchronisierung erst bei gemessenem Bedarf aufteilen.
+- [x] Historische Wechsel, Widerrufe und geänderte Bewertungen im Verlauf mit Datum nachvollziehbar machen. Synchronisierung erst bei gemessenem Bedarf aufteilen.

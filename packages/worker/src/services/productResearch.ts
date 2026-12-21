@@ -97,7 +97,10 @@ export class ProductResearchService {
     const nowIso = nowDate.toISOString();
 
     // Reuse an already-confirmed, unambiguous brand-owner actor (never matching on storesHint)
-    if (!params.forceRefresh) {
+    if (params.product.productType === 'book' && params.product.brandText) {
+      brandTerms.unshift(params.product.brandText + ' Verlag');
+    }
+    if (!params.forceRefresh && params.product.productType !== 'book') {
       const cachedActor = await findCachedActorForBrand(
         this.env.DB,
         {
@@ -250,6 +253,7 @@ export class ProductResearchService {
     // STEP 3: Atomically persist candidates, grounded events, and retract obsolete auto-statements
     const persisted = await persistResearchAnalysis(this.env.DB, {
       product: params.product,
+      entities: collected.entities,
       allSources: collected.allSources,
       analysis: aiRes.analysis,
       localFindings,

@@ -384,3 +384,99 @@ describe('Phase 3 PWA UI (personal donation rules, category coverage, import run
     });
   });
 });
+it('shows the publisher and hides the oval for books', () => {
+  const data = structuredClone(SAMPLE_SNAPSHOT.data);
+  const product = data.products[0]!;
+  product.productType = 'book';
+  product.brandText = 'Testverlag';
+  render(
+    <DetailSheet
+      entry={{
+        id: 'book',
+        gtin: product.gtin,
+        scannedAt: '2026-12-20',
+        readMethod: 'barcode_only',
+        rawMark: null,
+        syncState: 'synced',
+        productName: 'Testbuch',
+        evaluation: null,
+        evidence: [],
+        catalogLookupStatus: 'local_hit',
+        attempts: 0,
+        nextRetryAt: null,
+        lastError: null,
+        updatedAt: '2026-12-20',
+      }}
+      topics={[]}
+      snapshotData={data}
+      existingOverride={null}
+      onClose={vi.fn()}
+      onConfirmPackMark={vi.fn()}
+      onUploadLabelPhoto={vi.fn()}
+      onDismissOcr={vi.fn()}
+      onSaveOverride={vi.fn()}
+      onRemoveOverride={vi.fn()}
+    />
+  );
+  expect(screen.getByText('Verlag · Testverlag')).toBeTruthy();
+  expect(screen.queryByText('Oval fotografieren')).toBeNull();
+});
+it('previews the ownership chain and requires explicit confirmation before import', async () => {
+  const submit = vi.fn().mockResolvedValue(undefined);
+  const node = (id: string) => ({
+    id,
+    name: 'Beispiel ' + id,
+    validFrom: '2020-01-01',
+    evidence: {
+      id,
+      sourceName: 'Testregister',
+      citationLocator: 'Seite ' + id,
+      url: 'https://example.org/' + id,
+    },
+  });
+  render(
+    <DataSyncView
+      snapshot={SAMPLE_SNAPSHOT}
+      lastSyncAt={null}
+      isOnline
+      isSyncing={false}
+      pendingCount={0}
+      lastError={null}
+      onSyncNow={vi.fn()}
+      onClearDevice={vi.fn()}
+      onImportOwnership={submit}
+    />
+  );
+  fireEvent.change(screen.getByLabelText('Geprüfte Angaben als JSON'), {
+    target: {
+      value: JSON.stringify({
+        gtin: '4008452027589',
+        publisher: node('Verlag'),
+        person: { ...node('Person'), control: 'sole_owner' },
+      }),
+    },
+  });
+  expect(screen.getByText(/Beispiel Verlag → Beispiel Person/)).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Geprüfte Angaben übernehmen' }));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+});
+it('saves corrected photo suggestions only when explicitly accepted', async () => {
+  const { ProductForm } = await import('../src/components/ProductForm.js');
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(
+    <ProductForm online suggestion={{ productName: 'Falsch', brandText: 'Imprint' }} save={save} />
+  );
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText(/Vorschlag bearbeiten/));
+  fireEvent.change(screen.getByLabelText(/Produktart/), { target: { value: 'book' } });
+  fireEvent.change(screen.getByLabelText('Titel'), { target: { value: 'Korrigiert' } });
+  fireEvent.click(screen.getByText('Produkt speichern'));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      name: 'Korrigiert',
+      brandText: 'Imprint',
+      productType: 'book',
+    })
+  );
+});

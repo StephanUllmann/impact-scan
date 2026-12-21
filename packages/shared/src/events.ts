@@ -124,6 +124,25 @@ export function evaluateEvents({
         allEvidenceIdsReferenced.add(id);
       }
 
+      // Legacy owner actions attached to a company cannot identify the controlling person.
+      if (ev.eventType.startsWith('owner_') && node.actor.kind !== 'person') {
+        gaps.push(
+          'Frühere Eigentümerangabe muss einer Person mit belegter Kontrolle zugeordnet werden.'
+        );
+        continue;
+      }
+      if (node.actor.kind === 'person' || supportedTopicId(ev) === 'far_right') {
+        const proof = ev.supportProof;
+        if (
+          !proof ||
+          proof.action === proof.classification ||
+          !evEvidence.supports.includes(proof.action) ||
+          !evEvidence.supports.includes(proof.classification)
+        ) {
+          gaps.push('Getrennte Belege für Handlung und Einordnung der Organisation fehlen.');
+          continue;
+        }
+      }
       if (evEvidence.allRetracted || evEvidence.supports.length === 0) {
         continue; // No valid supporting evidence
       }
@@ -164,7 +183,10 @@ export function evaluateEvents({
           isDirect: node.isDirect,
           eventId: ev.id,
           eventDate: ongoing ? ev.periodStart : eventDateIso,
-          summary: reason,
+          summary:
+            node.actor.kind === 'person'
+              ? `Kontrollierende Person ${node.actor.name} · ${reason}`
+              : reason,
           remediationNote: ev.remediationNote,
           path: node.path,
           evidenceIds: combinedEvidence,
@@ -291,5 +313,14 @@ export function evaluateEvents({
   const sortedConcern = sortHitsDeterministically(concernHits);
   const allHits = [...sortedAvoid, ...sortedConcern];
 
-  return { allHits, infoNotes };
+  // The same person can be reached along several documented paths.
+  const seen = new Set<string>();
+  const hits = allHits.filter((hit) => {
+    if (!hit.eventId) return true;
+    const key = JSON.stringify([hit.ruleId, hit.eventId]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { allHits: hits, infoNotes };
 }

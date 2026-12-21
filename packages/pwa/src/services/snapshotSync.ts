@@ -140,6 +140,25 @@ export async function reevaluateHistoryLocally(now: () => Date = () => new Date(
       current.rawMark === item.rawMark
         ? {
             ...current,
+            revisions:
+              current.evaluation &&
+              (current.evaluation.effectiveStatus !== result.evaluation.effectiveStatus ||
+                current.evaluation.primaryReason !== result.evaluation.primaryReason ||
+                current.productName !== (product?.name ?? current.productName))
+                ? [
+                    ...(current.revisions ?? []),
+                    {
+                      changedAt: evalDate,
+                      status: current.evaluation.effectiveStatus,
+                      reason: current.evaluation.primaryReason,
+                      productName: current.productName,
+                    },
+                  ]
+                : current.revisions,
+            catalogLookupStatus:
+              product && current.catalogLookupStatus === 'off_not_found'
+                ? 'local_hit'
+                : current.catalogLookupStatus,
             productName: product?.name ?? item.productName,
             ...result,
           }

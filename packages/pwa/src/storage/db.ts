@@ -70,6 +70,12 @@ export interface LocalScanEntry {
   rawMark: string | null;
   readMethod: ReadMethod;
   syncState: ScanSyncState;
+  revisions?: {
+    changedAt: string;
+    status: EvaluationResult['effectiveStatus'];
+    reason: string;
+    productName: string | null;
+  }[];
   productName: string | null;
   evaluation: EvaluationResult | null;
   evidence: EvidenceRecord[];
@@ -274,6 +280,11 @@ export async function getRuleProfile(db?: IDBPDatabase<ImpactScanDbSchema>): Pro
     return {
       ...DEFAULT_RULE_PROFILE,
       ...saved,
+      topics: (saved.topics ?? DEFAULT_TOPICS).map((topic) =>
+        topic.id === 'far_right' && topic.label === 'Rechte und rechtsextreme Parteien'
+          ? { ...topic, label: DEFAULT_TOPICS.find((t) => t.id === 'far_right')!.label }
+          : topic
+      ),
       activeCriteria,
       ruleVersion: DEFAULT_RULE_PROFILE.ruleVersion,
     };

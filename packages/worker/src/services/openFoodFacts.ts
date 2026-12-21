@@ -1,8 +1,11 @@
-import { extractHealthMarks, type ParsedHealthMark } from '@impact-scan/shared';
+import { type ProductType, extractHealthMarks, type ParsedHealthMark } from '@impact-scan/shared';
 
 export type OffLookupResult =
   | {
       status: 'found';
+      source: string;
+      sourceName: string;
+      productType: ProductType;
       gtin: string;
       name: string;
       brandText: string | null;
@@ -39,7 +42,7 @@ export class OpenFoodFactsClient {
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const sourceUrl = `${cleanBase}/api/v3/product/${encodeURIComponent(
       gtin
-    )}.json?fields=code,product_name,brands,brand_owner,stores,emb_codes,last_modified_t`;
+    )}.json?product_type=all&fields=code,product_type,product_name,brands,brand_owner,stores,emb_codes,last_modified_t`;
 
     let response: Response;
     try {
@@ -93,6 +96,7 @@ export class OpenFoodFactsClient {
       status?: string;
       product?: {
         code?: string;
+        product_type?: string;
         product_name?: string;
         brands?: string;
         brand_owner?: string;
@@ -116,12 +120,40 @@ export class OpenFoodFactsClient {
       return { status: 'transient_error', errorCode: 'off_invalid_data', retryAfterSeconds: 60 };
     }
 
+    const types = {
+      food: ['open_food_facts', 'Open Food Facts API v3'],
+      beauty: ['open_beauty_facts', 'Open Beauty Facts'],
+      petfood: ['open_pet_food_facts', 'Open Pet Food Facts'],
+      product: ['open_products_facts', 'Open Products Facts'],
+    } as const;
+    const host = response.url ? new URL(response.url).hostname : '';
+    const productType =
+      body.product.product_type ??
+      (host.endsWith('.openbeautyfacts.org')
+        ? 'beauty'
+        : host.endsWith('.openpetfoodfacts.org')
+          ? 'petfood'
+          : host.endsWith('.openproductsfacts.org')
+            ? 'product'
+            : 'food');
+    if (
+      !Object.hasOwn(types, productType) ||
+      (body.product.code && body.product.code.padStart(14, '0') !== gtin.padStart(14, '0'))
+    )
+      return {
+        status: 'transient_error',
+        errorCode: 'facts_invalid_product',
+        retryAfterSeconds: 60,
+      };
+    const [source, sourceName] = types[productType as keyof typeof types];
     const rawName = body.product.product_name?.trim();
     const rawBrands = body.product.brands?.trim() || null;
     const rawBrandOwner = body.product.brand_owner?.trim() || null;
     const rawStores = body.product.stores?.trim() || null;
     const name = rawName || (rawBrands ? `${rawBrands} (${gtin})` : `Produkt ${gtin}`);
-    const parsedMarks = extractHealthMarks(body.product.emb_codes);
+    const parsedMarks = extractHealthMarks(
+      productType === 'food' ? body.product.emb_codes : undefined
+    );
     const lastModifiedAt =
       typeof body.product.last_modified_t === 'number' && body.product.last_modified_t > 0
         ? new Date(body.product.last_modified_t * 1000).toISOString()
@@ -129,6 +161,9 @@ export class OpenFoodFactsClient {
 
     return {
       status: 'found',
+      source,
+      sourceName,
+      productType: productType as keyof typeof types,
       gtin,
       name,
       brandText: rawBrands,
@@ -137,7 +172,7 @@ export class OpenFoodFactsClient {
       validMarks: parsedMarks.valid,
       ignoredCodes: parsedMarks.ignored,
       lastModifiedAt,
-      sourceUrl,
+      sourceUrl: response.url || sourceUrl,
     };
   }
 }

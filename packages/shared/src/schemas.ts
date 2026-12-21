@@ -1,14 +1,15 @@
 import { z } from 'zod';
 
-export const RULE_VERSION = '2026-12-topics-v1';
+export const RULE_VERSION = '2026-12-ownership-v4';
 
-export const ActorKindSchema = z.enum(['brand', 'facility', 'legal_entity', 'group']);
+export const ActorKindSchema = z.enum(['brand', 'facility', 'legal_entity', 'group', 'person']);
 export type ActorKind = z.infer<typeof ActorKindSchema>;
 
 export const CompanySizeSchema = z.enum(['small', 'medium', 'large', 'unknown']);
 export type CompanySize = z.infer<typeof CompanySizeSchema>;
 
 export const RelationshipRoleSchema = z.enum([
+  'published_by',
   'brand_owned_by',
   'manufactured_by',
   'packaged_by',
@@ -61,11 +62,28 @@ export type CheckOutcome = z.infer<typeof CheckOutcomeSchema>;
 export const EvaluationStatusSchema = z.enum(['avoid', 'concern', 'stale', 'unknown', 'clear']);
 export type EvaluationStatus = z.infer<typeof EvaluationStatusSchema>;
 
+export const ProductTypeSchema = z.enum([
+  'food',
+  'book',
+  'beauty',
+  'petfood',
+  'product',
+  'electronics',
+]);
+export type ProductType = z.infer<typeof ProductTypeSchema>;
+export const ManualProductSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  brandText: z.string().trim().max(200).nullable(),
+  productType: ProductTypeSchema,
+});
+export type ManualProduct = z.infer<typeof ManualProductSchema>;
 export const ProductSchema = z.object({
   id: z.string(),
   gtin: z.string(),
   name: z.string(),
   brandText: z.string().nullable(),
+  productType: ProductTypeSchema.optional(),
+  sourceUrl: z.string().nullable().optional(),
   source: z.string(),
   sourceUpdatedAt: z.string().nullable(),
 });
@@ -117,6 +135,7 @@ export type ProductActorLink = z.infer<typeof ProductActorLinkSchema>;
 export const ActorRelationshipSchema = z.object({
   id: z.string(),
   sourceActorId: z.string(),
+  controlBasis: z.string().nullable().optional(),
   role: RelationshipRoleSchema,
   targetActorId: z.string(),
   validFrom: z.string().nullable(),
@@ -142,6 +161,10 @@ export const EventRecordSchema = z.object({
   actorId: z.string(),
   category: EventCategorySchema,
   eventType: z.string(),
+  supportProof: z
+    .object({ action: z.string(), classification: z.string(), recipient: z.string() })
+    .nullable()
+    .optional(),
   title: z.string(),
   summary: z.string(),
   location: z.string().nullable(),
@@ -224,7 +247,7 @@ export type Topic = z.infer<typeof TopicSchema>;
 export const DEFAULT_TOPICS: Topic[] = [
   {
     id: 'far_right',
-    label: 'Rechte und rechtsextreme Parteien',
+    label: 'Rechtsextremismus und dessen Unterstützung',
     donationRecipients: [
       'AfD',
       'Alternative für Deutschland',
@@ -391,7 +414,14 @@ export const SnapshotDataSchema = z.object({
   statementEvidence: z.array(StatementEvidenceLinkSchema),
   checkRecords: z.array(CheckRecordSchema),
   catalogChecks: z
-    .array(z.object({ gtin: z.string(), found: z.boolean(), nextCheckAt: z.iso.datetime() }))
+    .array(
+      z.object({
+        gtin: z.string(),
+        scope: z.string().optional(),
+        found: z.boolean(),
+        nextCheckAt: z.iso.datetime(),
+      })
+    )
     .optional(),
   importRuns: z.array(ImportRunSchema).optional(),
 });

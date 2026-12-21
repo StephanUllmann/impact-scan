@@ -11,14 +11,10 @@ import {
 import { createApp } from '../src/app.js';
 import type { VertexOcrClient, VertexOcrResult } from '../src/ai/vertexClient.js';
 import type { Env } from '../src/types.js';
+import { MIGRATIONS } from './helpers/research.js';
 import { createTestD1 } from './helpers/sqliteD1.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATIONS = [
-  path.resolve(__dirname, '../migrations/0001_init.sql'),
-  path.resolve(__dirname, '../migrations/0002_catalog.sql'),
-  path.resolve(__dirname, '../migrations/0003_phase2_ocr.sql'),
-];
 const LOCAL_SEEDS = [
   path.resolve(__dirname, '../seeds/0001_products.sql'),
   path.resolve(__dirname, '../seeds/0002_local_fixtures.sql'),

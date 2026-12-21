@@ -24,7 +24,7 @@ import { ResearchRepository } from '../db/researchRepository.js';
 import { DipClient } from '../services/dipClient.js';
 import { GleifClient } from '../services/gleifClient.js';
 import { LobbyregisterClient } from '../services/lobbyregisterClient.js';
-import { OpenFoodFactsClient } from '../services/openFoodFacts.js';
+import { lookupCatalog } from '../services/catalog.js';
 import { ProductResearchService } from '../services/productResearch.js';
 import { WikidataClient } from '../services/wikidataClient.js';
 import type { Env, WorkerDeps } from '../types.js';
@@ -87,76 +87,35 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
 
     const repo = new ImpactScanRepository(c.env.DB);
     const nowDate = now();
-    const nowIso = nowDate.toISOString();
     let data = await repo.loadFullSnapshotData();
     let product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
-    let offBrandOwner: string | null = null;
-    let offStores: string | null = null;
-
-    if (!product || forceRefresh) {
-      const wait = await repo.reserveOffRequest(nowDate.getTime());
-      if (wait !== null) {
-        if (!product) {
-          c.header('Retry-After', String(wait));
-          return c.json(
-            {
-              error: 'off_rate_limited',
-              message:
-                'Open Food Facts ist vorübergehend gedrosselt. Bitte später erneut versuchen.',
-              retryAfterSeconds: wait,
-            },
-            429
-          );
-        }
-      } else {
-        const offRes = await new OpenFoodFactsClient(
-          c.env.OFF_API_BASE_URL || 'https://world.openfoodfacts.org',
-          c.env.OFF_USER_AGENT || 'impact-scan/0.4 (private grocery lookup)',
-          fetchFn
-        ).fetchProduct(gtinCheck.gtin);
-        if (offRes.status === 'found') {
-          offBrandOwner = offRes.brandOwner;
-          offStores = offRes.stores;
-          await repo.saveOpenFoodFactsProduct({
-            gtin: offRes.gtin,
-            name: offRes.name,
-            brandText: offRes.brandText,
-            validMarks: offRes.validMarks,
-            ignoredCodes: offRes.ignoredCodes,
-            lastModifiedAt: offRes.lastModifiedAt,
-            sourceUrl: offRes.sourceUrl,
-            nowIso,
-          });
-          data = await repo.loadFullSnapshotData();
-          product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
-        } else if (offRes.status === 'not_found') {
-          await repo.saveCatalogMiss(gtinCheck.gtin, nowIso);
-        } else {
-          await repo.deferCatalogLookup(
-            gtinCheck.gtin,
-            new Date(nowDate.getTime() + offRes.retryAfterSeconds * 1000),
-            offRes.status === 'rate_limited'
-          );
-          if (!product) {
-            c.header('Retry-After', String(offRes.retryAfterSeconds));
-            return c.json(
-              {
-                error: offRes.status === 'rate_limited' ? 'off_rate_limited' : offRes.errorCode,
-                message: 'Open Food Facts ist vorübergehend nicht erreichbar oder gedrosselt.',
-                retryAfterSeconds: offRes.retryAfterSeconds,
-              },
-              offRes.status === 'rate_limited' ? 429 : 503
-            );
-          }
-        }
-      }
+    const lookup = await lookupCatalog(
+      repo,
+      data,
+      gtinCheck.gtin,
+      nowDate,
+      c.env,
+      fetchFn,
+      forceRefresh
+    );
+    const offBrandOwner = lookup.status === 'found' ? lookup.brandOwner : null;
+    const offStores = lookup.status === 'found' ? lookup.stores : null;
+    if (lookup.status === 'found') {
+      data = await repo.loadFullSnapshotData();
+      product = data.products.find((p) => p.gtin === gtinCheck.gtin) ?? null;
     }
-
+    if (lookup.status === 'deferred' && !product) {
+      c.header('Retry-After', String(lookup.retryAfterSeconds));
+      return c.json(
+        { ...lookup, error: lookup.errorCode, message: 'Katalog vorübergehend nicht erreichbar.' },
+        lookup.errorCode.endsWith('rate_limited') ? 429 : 503
+      );
+    }
     if (!product) {
       return c.json(
         {
           error: 'product_not_found',
-          message: 'Produkt weder im Bestand noch bei Open Food Facts gefunden.',
+          message: 'Produkt weder im Bestand noch in den abgefragten Katalogen gefunden.',
         },
         404
       );

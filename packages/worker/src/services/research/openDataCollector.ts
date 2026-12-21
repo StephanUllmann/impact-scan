@@ -19,7 +19,7 @@ const SKIP_WIKIDATA_DESC_RE =
   /\b(?:familienname|vorname|nachname|family name|given name|surname|disambiguation|begriffskl[äa]rung|android|radsport|fu[ßs]ball|sport|verein|club|band|album|song|film|gemeinde|stadt|dorf|ortsteil|landkreis|museum|orchester|philharmonie)\b/i;
 
 const PREFER_WIKIDATA_DESC_RE =
-  /\b(?:unternehmen|konzern|marke|hersteller|einzelhandel|lebensmittel|supermarkt|handelsunternehmen|gesellschaft|holding|brauerei|molkerei|b[äa]ckerei|company|corporation|multinational|brand|conglomerate|manufacturer|retailer|supermarket|food|chocolate|snack|beverage)\b/i;
+  /\b(?:verlag|publisher|unternehmen|konzern|marke|hersteller|einzelhandel|lebensmittel|supermarkt|handelsunternehmen|gesellschaft|holding|brauerei|molkerei|b[äa]ckerei|company|corporation|multinational|brand|conglomerate|manufacturer|retailer|supermarket|food|chocolate|snack|beverage)\b/i;
 
 function scoreSearchHit(hit: WikidataSearchHit, query: string): number {
   const desc = hit.description.toLowerCase();
@@ -65,6 +65,7 @@ export interface LocalOpenSignals {
 }
 
 export interface CollectedOpenData {
+  entities: WikidataRichEntity[];
   dossier: CompanyResearchDossier;
   approvedSources: OpenDataSourceItem[];
   allSources: OpenDataSourceItem[];
@@ -73,6 +74,7 @@ export interface CollectedOpenData {
 
 function formatWikidataSummary(e: WikidataRichEntity): string {
   const claims = e.entity.claims
+    .filter((claim) => !claim.targetIsPerson)
     .map(
       (c) =>
         `${c.property} (${c.role}): ${c.targetLabel} [${c.targetQid}]${c.validFrom ? ` ab ${c.validFrom}` : ''}${c.validTo ? ` bis ${c.validTo}` : ''}`
@@ -184,7 +186,7 @@ export async function collectOpenDataDossier(params: {
   const parentQids: string[] = [];
   for (const ent of primaryEntities) {
     for (const claim of ent.entity.claims) {
-      if (claim.isHistorical || claim.rank === 'deprecated') continue;
+      if (claim.targetIsPerson || claim.isHistorical || claim.rank === 'deprecated') continue;
       if (!candidateQids.includes(claim.targetQid) && !parentQids.includes(claim.targetQid)) {
         parentQids.push(claim.targetQid);
       }
@@ -343,7 +345,10 @@ export async function collectOpenDataDossier(params: {
   const dossier: CompanyResearchDossier = {
     gtin: params.product.gtin,
     productName: params.product.name,
-    brandText: params.product.brandText,
+    brandText:
+      params.product.productType === 'book'
+        ? `Verlag / Imprint: ${params.product.brandText}`
+        : params.product.brandText,
     brandOwnerHint: params.brandOwnerHint,
     storesHint: params.storesHint,
     dossierText,
@@ -351,6 +356,7 @@ export async function collectOpenDataDossier(params: {
   };
 
   return {
+    entities: allEntities,
     dossier,
     approvedSources,
     allSources,

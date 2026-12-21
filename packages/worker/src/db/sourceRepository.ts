@@ -89,8 +89,8 @@ export class SourceRepository {
       statements.push(
         this.db
           .prepare(
-            `INSERT INTO actors (id, kind, name, legal_form, seat, company_size, external_ids_json, aliases_json, created_at, updated_at)
-             VALUES (?, 'legal_entity', ?, NULL, NULL, 'unknown', ?, '[]', ?, ?)
+            `INSERT INTO actors (id, kind, name, legal_form, seat, company_size, external_ids_json, aliases_json, created_at, updated_at,is_person)
+             VALUES (?, 'legal_entity', ?, NULL, NULL, 'unknown', ?, '[]', ?, ?,?)
              ON CONFLICT(id) DO UPDATE SET
                name = CASE WHEN actors.name = '' THEN excluded.name ELSE actors.name END,
                updated_at = excluded.updated_at`
@@ -100,7 +100,8 @@ export class SourceRepository {
             claim.targetLabel,
             JSON.stringify({ wikidata_qid: claim.targetQid }),
             nowIso,
-            nowIso
+            nowIso,
+            claim.targetIsPerson ? 1 : 0
           ),
         // Preserve already confirmed/disputed/revoked manual reviews; only insert/update if still candidate!
         this.db

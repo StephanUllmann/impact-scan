@@ -636,3 +636,94 @@ it('migrates pending rules from the original IndexedDB schema and clears the out
   expect(await migrated.count('decision_changes')).toBe(0);
   migrated.close();
 });
+it('records dated changed answers once when evidence is withdrawn', async () => {
+  await clearAllLocalData();
+  const { reevaluateHistoryLocally } = await import('../src/services/snapshotSync.js');
+  const snap = await makeValidSnapshot('before');
+  await installVerifiedSnapshot(snap);
+  const now = () => FIXED_NOW;
+  const { entry } = await performScan({
+    gtin: '2000000000107',
+    apiClient: new ImpactScanApiClient(),
+    now,
+    isOnline: false,
+  });
+  const after = await makeValidSnapshot('after');
+  after.data.events[0]!.retractedAt = FIXED_NOW.toISOString();
+  after.meta.sha256 = await computeSnapshotDataHash(after.data);
+  await installVerifiedSnapshot(after);
+  await reevaluateHistoryLocally(now);
+  await reevaluateHistoryLocally(now);
+  const revised = (await listScanHistory()).find((row) => row.id === entry.id);
+  expect(revised?.revisions).toHaveLength(1);
+  expect(revised?.revisions?.[0]?.status).toBe('concern');
+});
+it('replays a migrated catalog miss into the same local entry and reopens the book offline', async () => {
+  await clearAllLocalData();
+  const gtin = '9783831047185';
+  const before = await makeValidSnapshot('miss');
+  before.data.catalogChecks = [
+    { gtin, scope: 'facts', found: false, nextCheckAt: '2027-01-20T10:00:00.000Z' },
+  ];
+  before.meta.sha256 = await computeSnapshotDataHash(before.data);
+  const old = structuredClone(before);
+  old.data.catalogChecks![0]!.scope = 'food';
+  old.meta.version = 'migrated';
+  old.meta.sha256 = await computeSnapshotDataHash(old.data);
+  const after = await makeValidSnapshot('found', [
+    {
+      id: 'p-book',
+      gtin,
+      name: 'Beispielbuch',
+      brandText: 'Verlag',
+      productType: 'book',
+      source: 'dnb',
+      sourceUpdatedAt: null,
+    },
+  ]);
+  after.data.catalogChecks = [
+    { gtin, scope: 'dnb', found: true, nextCheckAt: '2027-01-20T10:00:00.000Z' },
+  ];
+  after.meta.sha256 = await computeSnapshotDataHash(after.data);
+  let snapshot = old;
+  let retries = 0;
+  const apiClient = new ImpactScanApiClient({
+    fetchFn: async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
+      if (url.endsWith('/api/snapshot/meta')) return Response.json(snapshot.meta);
+      if (url.endsWith('/api/snapshot')) return Response.json(snapshot);
+      if (url.endsWith('/api/catalog/retry')) {
+        snapshot = after;
+        retries++;
+        return Response.json({ processed: 1 });
+      }
+      throw Error('unexpected ' + url);
+    },
+  });
+  const now = () => FIXED_NOW;
+  await installVerifiedSnapshot(before);
+  // Old clients considered a food-only miss final.
+  const { saveScanEntry } = await import('../src/storage/db.js');
+  await saveScanEntry({
+    id: 'old-book',
+    gtin,
+    rawMark: null,
+    scannedAt: now().toISOString(),
+    readMethod: 'barcode_only',
+    syncState: 'synced',
+    productName: null,
+    evaluation: null,
+    evidence: [],
+    catalogLookupStatus: 'off_not_found',
+    attempts: 1,
+    nextRetryAt: null,
+    lastError: null,
+    updatedAt: now().toISOString(),
+  });
+  await runFullSync({ apiClient, now });
+  expect(retries).toBe(1);
+  expect(await listScanHistory()).toMatchObject([{ id: 'old-book', productName: 'Beispielbuch' }]);
+  const again = await performScan({ gtin, apiClient, now, isOnline: false });
+  expect(again.entry.syncState).toBe('local_resolved');
+});

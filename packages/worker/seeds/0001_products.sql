@@ -1,7 +1,7 @@
 -- Real Phase 0 samples follow docs/phase-0-prueffaelle.md strictly without unverified claims.
 
 INSERT INTO snapshot_meta (id, version, published_at, rule_version)
-VALUES (1, 'phase1-seed-2026-12-20-v1', '2026-12-20T09:00:00Z', '2026-12-phase3-v1');
+VALUES (1, 'phase1-seed-2026-12-20-v1', '2026-12-20T09:00:00Z', '2026-12-ownership-v4');
 
 INSERT INTO import_runs (id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes)
 VALUES (
