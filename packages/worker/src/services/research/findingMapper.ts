@@ -61,12 +61,12 @@ function topicStatus(
     : 'official_disclosure';
 }
 
-/** What a source can prove on its own, whatever status the model reports. */
+/**
+ * What a source can prove on its own, whatever status the model reports.
+ * 'remediated' and 'neutral_registry' are capped too: later steps can count them as proof.
+ */
 function capStatusBySource(finding: AnalyzedFinding, sourceName: string): AnalyzedFinding {
-  const claimsProof = ['final_ruling', 'confirmed_violation', 'official_disclosure'].includes(
-    finding.proceduralStatus
-  );
-  if (!claimsProof || finding.kind === 'info' || finding.kind === 'lobbying') return finding;
+  if (finding.kind === 'info' || finding.kind === 'lobbying') return finding;
 
   const provable =
     sourceName === 'Wikipedia'

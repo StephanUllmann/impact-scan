@@ -11,7 +11,10 @@ import {
   clearBundestagDonationsCacheForTests,
   parseBundestagDonationsHtml,
 } from '../src/services/bundestagDonationsClient.js';
-import { mapFindingToEventColumns } from '../src/services/research/findingMapper.js';
+import {
+  mapFindingToEventColumns,
+  prepareFindingsForPersistence,
+} from '../src/services/research/findingMapper.js';
 import { collectOpenDataDossier } from '../src/services/research/openDataCollector.js';
 import { selectRelevantWikipediaExcerpt } from '../src/services/wikidataClient.js';
 import { clearYaleCeliCacheForTests, parseYaleCeliHtml } from '../src/services/yaleCeliClient.js';
@@ -1249,11 +1252,33 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
     ...overrides,
   });
 
-  it('uses Wikipedia as a hint only: never a hit, never stored as text', async () => {
+  const wikipediaFindings: Array<[string, Partial<AnalyzedFinding>]> = [
+    ['a proven topic', {}],
+    [
+      'a remediated violation',
+      { kind: 'environment', proceduralStatus: 'remediated', occurredOn: '2026-01-01' },
+    ],
+    [
+      'a neutral donation entry',
+      {
+        kind: 'political_donation',
+        proceduralStatus: 'neutral_registry',
+        occurredOn: '2026-01-01',
+        donationRecipient: 'AfD',
+        donationAmountCents: 5_000_000,
+      },
+    ],
+  ];
+
+  it.each(wikipediaFindings)('uses Wikipedia as a hint only: %s', async (_label, overrides) => {
     const { postJson, db } = await buildFixture({
       current: analysis({
         findings: [
-          { ...baseFinding, sourceUrl: 'https://de.wikipedia.org/w/index.php?title=Lidl&oldid=77' },
+          {
+            ...baseFinding,
+            ...overrides,
+            sourceUrl: 'https://de.wikipedia.org/w/index.php?title=Lidl&oldid=77',
+          },
         ],
       }),
     });
@@ -1400,6 +1425,45 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
     expect(dossier.dossierText).toContain('Partei: CDU');
     expect(dossier.dossierText).toContain('Partei: FDP');
     expect(dossier.dossierText).not.toContain('Erika');
+  });
+
+  it('caps every status by what the source can prove', async () => {
+    const url = 'https://source.example.test/';
+    const status = async (sourceName: string, overrides: Partial<AnalyzedFinding>) => {
+      const [prepared] = await prepareFindingsForPersistence({
+        findings: [{ ...baseFinding, ...overrides, sourceUrl: url }],
+        brandActorId: 'actor',
+        parentActorId: null,
+        sourcesByUrl: new Map([[url, { sourceName, url, usageRestriction: 'test' }]]),
+      });
+      return prepared!.mapped.proceduralStatus;
+    };
+    const donation = {
+      kind: 'political_donation',
+      donationRecipient: 'AfD',
+      donationAmountCents: 5_000_000,
+    } as const;
+    const bundestag = 'Deutscher Bundestag – Großspenden';
+
+    for (const proceduralStatus of [
+      'final_ruling',
+      'confirmed_violation',
+      'official_disclosure',
+      'remediated',
+      'neutral_registry',
+    ] as const) {
+      for (const source of ['Wikipedia', 'Wikidata', 'GLEIF LEI-Register', bundestag]) {
+        expect(await status(source, { kind: 'environment', proceduralStatus })).toBe('allegation');
+      }
+      for (const source of ['Wikipedia', 'Wikidata', 'GLEIF LEI-Register']) {
+        expect(await status(source, { ...donation, proceduralStatus })).toBe('allegation');
+      }
+    }
+    const proceduralStatus = 'official_disclosure';
+    expect(await status('Wikidata', { kind: 'topic_petro', proceduralStatus })).toBe(
+      'official_disclosure'
+    );
+    expect(await status(bundestag, { ...donation, proceduralStatus })).toBe('official_disclosure');
   });
 
   it('never upgrades remediated or neutral topic findings to proof', () => {
