@@ -91,6 +91,8 @@ export function App() {
 
   const resetView = useCallback(() => {
     setDeviceReset((value) => value + 1);
+    scanCounter.current++;
+    setCheckingGtin(null);
     setLatestScanId(null);
     setDetailEntryId(null);
     setBannerError(null);
@@ -184,9 +186,10 @@ export function App() {
       setIsOnline(false);
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void triggerSync(false);
-      }
+      if (document.visibilityState !== 'visible') return;
+      // A suspended tab may have missed the switch. Refresh local data even without a network.
+      void refreshLocalState().catch(() => {});
+      if (navigator.onLine) void triggerSync(false);
     };
 
     window.addEventListener('online', onOnline);
@@ -473,7 +476,8 @@ export function App() {
 
   const handleClearDevice = useCallback(async () => {
     try {
-      await clearDevice(owner, null);
+      // Clearing the content is not a logout. Keep subsequent offline edits tied to this person.
+      await clearDevice(owner, owner);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Löschen fehlgeschlagen.');
     }

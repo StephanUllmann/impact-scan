@@ -362,10 +362,11 @@ export function DataSyncView({
         ) : (
           <div className="banner" role="alertdialog" aria-label="Gerät leeren bestätigen">
             <div>
-              <strong>Alle lokalen Daten löschen?</strong>
+              <strong>Lokale Inhalte löschen?</strong>
               <div style={{ marginTop: '0.25rem' }}>
                 Entfernt Offline-Stand, Verlauf, offene Aufträge und lokale Regeln auf diesem Gerät
-                unwiderruflich.
+                unwiderruflich. Die Zuordnung zur bisherigen Person bleibt für neue Änderungen
+                erhalten.
               </div>
               <div className="input-row" style={{ marginTop: '0.625rem' }}>
                 <button

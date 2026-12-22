@@ -457,3 +457,90 @@ it.each(['while the question is open', 'right before the deletion'])(
     expect(await listLocalDecisions()).toEqual([]);
   }
 );
+
+it('does not send a stale tab deletion with the new cookie when the switch notice is lost', async () => {
+  const server = await startServer();
+  await claimDevice('admin');
+  server.cookie = 'admin';
+  server.decisions.admin = [decision('vorher')];
+  server.decisions.friend = [decision('nachher')];
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /Themen/ }));
+  await screen.findByText('vorher');
+  await waitFor(() => expect(server.calls).toContain('GET /api/ai/usage'));
+  await switchUnnoticed('friend', 'nachher');
+  server.cookie = 'friend';
+  await syncDecisions(new ImpactScanApiClient());
+  expect(screen.getByText('vorher')).toBeTruthy();
+  fireEvent.click(screen.getByText('Aufheben'));
+  expect(await screen.findByText('nachher')).toBeTruthy();
+  expect(await listDecisionChanges('friend')).toEqual([]);
+  expect(server.calls.some((call) => call.startsWith('DELETE'))).toBe(false);
+  expect(server.decisions.friend).toMatchObject([{ note: 'nachher' }]);
+});
+
+it('does not transfer edits made after clearing the device to a different login', async () => {
+  const server = await startServer();
+  await claimDevice('admin');
+  await saveLocalDecision(decision('alt'), 'admin');
+  render(<App />);
+  await screen.findByLabelText('Zugangscode');
+  fireEvent.click(screen.getByRole('button', { name: /Daten/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Gerät leeren' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Endgültig leeren' }));
+  await waitFor(async () => expect(await listLocalDecisions()).toEqual([]));
+  await saveLocalDecision(decision('neu'), await getDeviceUserId());
+  await signIn('friend-code');
+  expect(await screen.findByText(/Daten einer anderen Person/)).toBeTruthy();
+  expect(server.decisions.friend).toEqual([]);
+  expect(await listLocalDecisions()).toMatchObject([{ note: 'neu' }]);
+});
+
+it('refreshes an offline tab on return even if the owner broadcast never arrived', async () => {
+  await openOfflineAsAdmin(/Themen/);
+  await switchUnnoticed('friend', 'nachher');
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(await screen.findByText('nachher')).toBeTruthy();
+  expect(screen.queryByText('privat')).toBeNull();
+});
+
+it('supports local edits before the first login without BroadcastChannel', async () => {
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /Themen/ }));
+  fireEvent.change(screen.getByLabelText('Spendenempfänger'), { target: { value: 'Test' } });
+  fireEvent.click(screen.getByText('Regel hinzufügen'));
+  await waitFor(async () => expect(await listLocalDecisions()).toHaveLength(1));
+  expect(await getDeviceUserId()).toBeNull();
+  expect(await claimDevice('admin')).toBe(true);
+  await expect(deleteLocalDecision('x', null)).rejects.toThrow(DeviceOwnerChangedError);
+});
+
+it('hides a pending barcode when another tab switches before the response', async () => {
+  const server = await startServer();
+  server.cookie = 'admin';
+  await claimDevice('admin');
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  server.intercept = async (call) => {
+    if (call === 'POST /api/scans') await gate;
+  };
+  render(<App />);
+  await waitFor(() => expect(server.calls).toContain('GET /api/ai/usage'));
+  fireEvent.change(screen.getByLabelText(/Testprodukt scannen/), {
+    target: { value: '2000000000107' },
+  });
+  await waitFor(() => expect(server.calls).toContain('POST /api/scans'));
+  try {
+    expect(screen.getByText('Produkt 2000000000107')).toBeTruthy();
+    await clearAllLocalData('admin', 'friend');
+    await screen.findByText(/in einem anderen Tab/);
+    expect(screen.queryByText('Produkt 2000000000107')).toBeNull();
+  } finally {
+    finish();
+  }
+});

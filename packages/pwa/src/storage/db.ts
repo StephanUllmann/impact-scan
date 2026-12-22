@@ -149,12 +149,14 @@ const OWNER_CHANNEL = 'impact-scan-owner';
 
 /** Tells every open tab, including this one, to load the local data again. */
 function announceOwnerChange(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
   const channel = new BroadcastChannel(OWNER_CHANNEL);
   channel.postMessage(null);
   channel.close();
 }
 
-export function onOwnerChange(listener: () => void): () => void {
+export function onOwnerChange(listener: () => void): (() => void) | undefined {
+  if (typeof BroadcastChannel === 'undefined') return;
   const channel = new BroadcastChannel(OWNER_CHANNEL);
   channel.onmessage = listener;
   return () => channel.close();
