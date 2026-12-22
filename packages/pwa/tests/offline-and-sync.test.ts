@@ -863,3 +863,34 @@ it('replays a migrated catalog miss into the same local entry and reopens the bo
   });
   expect(again.entry.syncState).toBe('local_resolved');
 });
+
+it('does not apply an earlier owner’s override to scans read after a switch', async () => {
+  const storage = await import('../src/storage/db.js');
+  const { reevaluateHistoryLocally } = await import('../src/services/snapshotSync.js');
+  await clearAllLocalData(await getDeviceUserId(), 'admin');
+  const snapshot = await makeValidSnapshot('shared');
+  await installVerifiedSnapshot(snapshot);
+  await saveLocalDecision(override, 'admin');
+  const now = () => FIXED_NOW;
+
+  // Delay the history read until the next person has scanned the same product.
+  const readHistory = storage.listScanHistory;
+  const read = vi.spyOn(storage, 'listScanHistory').mockImplementationOnce(async () => {
+    await clearAllLocalData('admin', 'friend');
+    await installVerifiedSnapshot(snapshot);
+    await performScan({
+      owner: 'friend',
+      gtin: override.targetId,
+      apiClient: new ImpactScanApiClient(),
+      isOnline: false,
+      now,
+    });
+    return readHistory();
+  });
+  try {
+    await reevaluateHistoryLocally(now);
+    expect(await readHistory()).toMatchObject([{ evaluation: { effectiveStatus: 'concern' } }]);
+  } finally {
+    read.mockRestore();
+  }
+});

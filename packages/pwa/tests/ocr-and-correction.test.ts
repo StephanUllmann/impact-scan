@@ -16,6 +16,7 @@ import {
   submitLabelPhotoForScan,
 } from '../src/services/syncManager.js';
 import {
+  claimDevice,
   clearAllLocalData,
   getDeviceUserId,
   getPendingOcrImage,
@@ -409,6 +410,26 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
       expect(await listPendingOcrImages()).toHaveLength(action === 'replace' ? 1 : 0);
     }
   );
+
+  it('keeps only the next person’s scan and queued photo when a previous OCR result arrives', async () => {
+    const apiClient = makeClient();
+    await claimDevice('admin');
+    const scan = (owner: string) => performScan({ owner, gtin, apiClient, isOnline: false, now });
+    const photo = (scanId: string, isOnline: boolean) =>
+      submitLabelPhotoForScan({ scanId, apiClient, now, imageBlob: SAMPLE_BLOB, isOnline });
+    const first = await scan('admin');
+    let nextId = '';
+    vi.spyOn(apiClient, 'submitScanOcr').mockImplementationOnce(async ({ scanId, requestId }) => {
+      await clearAllLocalData('admin', 'friend');
+      nextId = (await scan('friend')).entry.id;
+      await photo(nextId, false);
+      return result(scanId, requestId, 'completed');
+    });
+    await photo(first.entry.id, true);
+    expect(await getScanEntry(first.entry.id)).toBeNull();
+    expect((await getScanEntry(nextId))?.ocr?.state).toBe('pending_upload');
+    expect(await listPendingOcrImages()).toMatchObject([{ scanId: nextId }]);
+  });
 
   it('A03: polls a live job, retries an expired one and recovers a completed response without resending', async () => {
     const apiClient = makeClient();
