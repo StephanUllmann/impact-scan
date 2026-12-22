@@ -56,7 +56,7 @@ Der Import setzt die Migrationen und einen leeren Katalog voraus. Er behält das
 pnpm codes create Admin --remote
 ```
 
-2. Öffne die ausgegebene HTTPS-Adresse auf deinem eigenen Gerät und gib den Code im Formular ein. Speichere ihn am besten im Passwortmanager, denn er wird nur einmal angezeigt.
+2. Öffne die von `pnpm deploy:check` ausgegebene HTTPS-Adresse auf deinem eigenen Gerät und gib den Code im Formular ein. Speichere ihn am besten im Passwortmanager, denn er wird nur einmal angezeigt.
 3. Wähle in der PWA **Daten → Aktualisieren**. Prüfe den Datenstand. Vor dem ersten Scan sind ohne Import null, mit Import vier Produkte zu erwarten.
 4. Installiere die PWA bei Bedarf auf dem Startbildschirm. Eine installierte App teilt ihre Anmeldung nicht auf jedem Gerät mit dem Browser. Gib den Code dort bei Bedarf noch einmal ein.
 
@@ -72,22 +72,22 @@ Die Befehle nutzen die Wrangler-Anmeldung aus Schritt 1. Mit `--local` statt `--
 | `pnpm codes list --remote`             | Personen, Kennungen, Ablaufdatum und Status anzeigen          |
 | `pnpm codes revoke <Kennung> --remote` | Einen Code sperren, ab der nächsten Anfrage auf allen Geräten |
 
-- Einen unbekannten Namen legt `create` als neue Person mit der Rolle `friend` an. Bei einem vorhandenen Namen bekommt dieselbe Person einen weiteren Code, und ihre Entscheidungen bleiben erhalten. Achte auf dieselbe Schreibweise. Die Ausgabe nennt, ob die Person neu ist.
+- Einen unbekannten Namen legt `create` als neue Person mit der Rolle `friend` an. Bei einem vorhandenen Namen bekommt dieselbe Person einen weiteren Code, und ihre Entscheidungen bleiben erhalten. Achte auf dieselbe Schreibweise. Die Ausgabe nennt, ob die Person neu ist. Prüfe vor dem Weitergeben Name und Rolle. Verwende für verschiedene Personen eindeutige Namen. Leite die Ausgabe von `create` nicht in Dateien oder Protokolle um.
 - Ein neuer Code sperrt frühere Codes nicht. Sperre sie einzeln, zum Beispiel nach dem Verlust eines Geräts.
 - Verschicke den Code selbst über einen vertraulichen Kanal, aber nie als Teil einer URL. Die Datenbank speichert nur seinen SHA-256-Hash. Einen verlorenen Code ersetzt du durch einen neuen.
 - Ausschlüsse, eigene Bewertungen und Notizen sieht nur die jeweilige Person. Produkte, Firmen, Belege, Recherchen und die KI-Tageslimits teilen sich alle. Importe, Belegprüfung, Dokumentextraktion und Firmenrecherche sind Admins vorbehalten.
-- Meldet sich auf einem Gerät eine andere Person an, fragt die App nach und löscht nach der Bestätigung alle lokalen Daten der vorherigen Person.
+- Meldet sich auf einem Gerät eine andere Person an, fragt die App nach und löscht nach der Bestätigung alle lokalen Daten der vorherigen Person, auch offene Scans und Etikettenfotos. Schließe vor einem Wechsel alle anderen Tabs und App-Fenster.
 
 ## Umstellung von Cloudflare Access
 
 Dieser Abschnitt gilt nur für Installationen, die bisher durch Cloudflare Access geschützt sind. Lass Access eingeschaltet, bis Schritt 4 erledigt ist.
 
-1. Führe `pnpm run deploy` aus. Die Migration ordnet alle vorhandenen Entscheidungen der Person `Admin` zu. Zwischen Migration und Veröffentlichung kann der bisherige Worker kurz keine Entscheidungen speichern. Die App behält sie und überträgt sie später.
+1. Schließe alle geöffneten Instanzen der alten App. Führe `pnpm run deploy` aus. Die Ausgabe muss das vorgeschaltete Cloudflare Access bestätigen. Schlägt die Prüfung nach der Veröffentlichung fehl, bleibt der neue Worker aktiv. Lass Access eingeschaltet, behebe die Ursache und wiederhole `pnpm deploy:check`. Die Migration ordnet alle vorhandenen Entscheidungen der Person `Admin` zu. Zwischen Migration und Veröffentlichung kann der bisherige Worker kurz keine Entscheidungen speichern. Die App behält sie und überträgt sie später.
 2. Erzeuge deinen Code mit `pnpm codes create Admin --remote`.
 3. Öffne die App auf deinen Geräten und gib den Code ein. Ist die Access-Sitzung abgelaufen, öffne vorher `/api/login` auf der Worker-URL im Browser und melde dich noch einmal per PIN an. Lokale Daten bleiben beim ersten Login erhalten und gehören danach der Person, die sich anmeldet. Melde dich deshalb auf jedem Gerät mit bisherigen Daten zuerst selbst an.
-4. Prüfe unter **Themen**, dass deine Ausschlüsse vorhanden sind.
+4. Öffne im selben angemeldeten Browser auf der Worker-URL `/api/me`. Die Antwort muss für `id` und `role` jeweils `admin` zeigen. Prüfe zusätzlich unter **Themen**, dass deine Ausschlüsse vorhanden sind. Die App kann diese auch offline anzeigen, deshalb belegen sie allein keine erfolgreiche Anmeldung.
 5. Schalte Access im Cloudflare-Dashboard unter **Workers & Pages → impact-scan → Access** ab und lösche die zugehörige Anwendung unter **Zero Trust → Access controls → Applications**.
-6. Führe `pnpm deploy:check` aus. Die Ausgabe muss jetzt den Login der App nennen. Ein privates Browserfenster zeigt das Code-Formular.
+6. Führe `pnpm deploy:check` aus. Die Ausgabe muss jetzt den Login der App nennen. Ein neues privates Browserfenster muss das Code-Formular zeigen. Vergib erst danach Codes an Freunde. Kehre nach dem Anlegen persönlicher Entscheidungen für Freunde nicht zum alten Worker zurück. Er liest und löscht Entscheidungen ohne Personenzuordnung.
 
 `CF_ACCESS_TEAM_DOMAIN` und `CF_ACCESS_AUD` in `packages/worker/production.local.json` haben keine Wirkung mehr und können entfallen.
 

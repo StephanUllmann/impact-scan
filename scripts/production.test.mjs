@@ -65,6 +65,7 @@ function fixture(t) {
     assert.equal(options.redirect, 'manual');
     assert.equal(new Headers(options.headers).has('Authorization'), false);
     paths.push(pathname);
+    if (state.appLoginPath === pathname) return new Response('', { status: 401 });
     if (state.publicPath === pathname) return new Response('public');
     return state.redirect ? Response.redirect(state.redirect) : new Response('', { status: 401 });
   }
@@ -148,9 +149,23 @@ test('deploy and check accept the app login or Access in front, and report an op
   }
 });
 
+test('reports partial Access coverage and warns if the Worker was already published', async (t) => {
+  for (const action of ['deploy', 'deploy:check']) {
+    const f = fixture(t);
+    f.save();
+    f.redirect = 'https://myteam.cloudflareaccess.com/cdn-cgi/access/login/impact-scan';
+    f.appLoginPath = '/api/decisions';
+    await assert.rejects(f.exec(action), (err) => {
+      assert.match(err.message, /Uneinheitlicher Zugriffsschutz/);
+      assert.equal(err.message.includes('bereits veröffentlicht'), action === 'deploy');
+      return true;
+    });
+  }
+});
+
 test('deployment stops on failed checks or migrations and never imports sample data', async (t) => {
   const migrations = 'wrangler d1 migrations apply DB --remote -y';
-  for (const fail of ['run test', migrations, null]) {
+  for (const fail of ['run test', migrations, 'wrangler deploy', null]) {
     const f = fixture(t);
     f.save();
     f.fail = fail;

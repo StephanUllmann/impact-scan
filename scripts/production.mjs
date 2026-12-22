@@ -137,7 +137,13 @@ async function checkLogin(config, command, request) {
         `Anonyme Anfrage an ${origin}${path} wurde nicht abgewiesen (HTTP ${result.status}).`
       );
     }
-    guard = access ? 'das vorgeschaltete Cloudflare Access' : 'den Login der App';
+    const currentGuard = access ? 'das vorgeschaltete Cloudflare Access' : 'den Login der App';
+    if (guard && guard !== currentGuard) {
+      throw new Error(
+        'Uneinheitlicher Zugriffsschutz. Bitte die Access-Regeln für beide API-Pfade prüfen.'
+      );
+    }
+    guard = currentGuard;
   }
   console.log(`${origin} weist anonyme Anfragen durch ${guard} ab.`);
 }
@@ -183,8 +189,15 @@ export async function production(args, { dir = worker, command = run, request = 
     if (action === 'deploy') {
       wrangler('d1', 'migrations', 'apply', db.binding, '--remote', '-y');
       wrangler('deploy');
-      // The published version has to refuse anonymous requests, not the one it replaced.
-      return checkLogin(config, command, request);
+      try {
+        await checkLogin(config, command, request);
+      } catch (error) {
+        throw new Error(
+          `Worker bereits veröffentlicht! Prüfung des Zugriffsschutzes fehlgeschlagen. ${error.message}`,
+          { cause: error }
+        );
+      }
+      return;
     }
     await checkLogin(config, command, request);
     const [result] = wrangler(

@@ -8,6 +8,8 @@ web
 
 Eine Privatperson in Deutschland, die im Supermarkt vor dem Regal steht: Telefon in einer Hand, Produkt in der anderen, wenig Zeit, oft schlechtes Netz. Deutschsprachig. Die App ist privat. Der Betreiber und wenige Freunde melden sich mit einem persönlichen Zugangscode an, der ein Jahr gilt. Themen und Entscheidungen sind persönlich, Produkte und Belege gemeinsam.
 
+Der Betreiber [verwaltet die Zugangscodes](../../docs/deployment.md#4-zugangscodes-verwalten) über die Kommandozeile. Bei der [Umstellung von Cloudflare Access](../../docs/deployment.md#umstellung-von-cloudflare-access) meldet er sich auf Geräten mit bisherigen Daten zuerst als Admin an. Ein neuer Code derselben Person erhält die lokalen Daten. Bei einem Personenwechsel löscht die App nach Bestätigung auch offene Scans und Etikettenfotos.
+
 ## Product Purpose
 
 Die App beantwortet pro Produkt eine Frage: „Wenn ich das hier kaufe, unterstützt das jemanden oder etwas, das ich nicht unterstützen möchte?“ Erfolg heißt: scannen, Antwort lesen, weitergehen. Einsätze ohne Öffnen der Details sind der Normalfall.
