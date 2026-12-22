@@ -156,6 +156,18 @@ it('opens saved data offline without contacting the server', async () => {
   }
 });
 
+it('does not accept a login response after another tab has claimed the device', async () => {
+  const server = await startServer();
+  server.intercept = async (call) => {
+    if (call === 'POST /api/login') await claimDevice('friend');
+  };
+  render(<App />);
+  await signIn('admin-code');
+  expect(await screen.findByText(/Die Person auf diesem Gerät hat gewechselt/)).toBeTruthy();
+  expect(await getDeviceUserId()).toBe('friend');
+  expect(server.calls).not.toContain('GET /api/decisions');
+});
+
 it('keeps local changes when the same person signs in with a new code', async () => {
   const server = await startServer();
   await claimDevice('admin');
@@ -254,6 +266,16 @@ it('does not touch local data if somebody else is already signed in at app launc
   expect(await screen.findByLabelText('Zugangscode')).toBeTruthy();
   expect(server.decisions.friend).toEqual([]);
   expect(await listLocalDecisions()).toMatchObject([{ note: 'privat' }]);
+});
+
+it('shows the form when a code is revoked between sync and the background usage request', async () => {
+  const server = await startServer();
+  server.cookie = 'friend';
+  server.intercept = async (call) => {
+    if (call === 'GET /api/ai/usage') server.cookie = null;
+  };
+  render(<App />);
+  expect(await screen.findByLabelText('Zugangscode')).toBeTruthy();
 });
 
 it('hides admin areas from friends and does not treat a 403 as an expired login', async () => {

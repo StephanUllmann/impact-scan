@@ -50,14 +50,17 @@ export class ApiError extends Error {
 export interface ApiClientDeps {
   baseUrl?: string;
   fetchFn?: typeof fetch;
+  onLoginRequired?: () => void;
 }
 
 export class ImpactScanApiClient {
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
+  private readonly onLoginRequired: (() => void) | undefined;
 
   constructor(deps: ApiClientDeps = {}) {
     this.baseUrl = (deps.baseUrl ?? '').replace(/\/+$/, '');
+    this.onLoginRequired = deps.onLoginRequired;
     this.fetchFn = deps.fetchFn ?? fetch.bind(globalThis);
   }
 
@@ -80,6 +83,8 @@ export class ImpactScanApiClient {
     });
 
     if (response.status === 401) {
+      // Background requests and individual forms can handle errors without running a full sync.
+      this.onLoginRequired?.();
       const body = (await response.json().catch(() => null)) as { message?: string } | null;
       throw new AccessExpiredError(body?.message);
     }

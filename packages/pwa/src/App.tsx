@@ -48,8 +48,6 @@ import {
 type TabId = 'scan' | 'history' | 'rules' | 'data';
 
 export function App() {
-  const apiClient = useMemo(() => new ImpactScanApiClient(), []);
-
   const [tab, setTab] = useState<TabId>('scan');
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -57,7 +55,11 @@ export function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const isAdmin = user?.role === 'admin';
+  const apiClient = useMemo(
+    () => new ImpactScanApiClient({ onLoginRequired: () => setAuthRequired(true) }),
+    []
+  );
+  const isAdmin = !authRequired && user?.role === 'admin';
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<SnapshotPayload | null>(null);
@@ -435,7 +437,12 @@ export function App() {
         await handleClearDevice(login.user.id);
         await apiClient.login({ code, deviceUserId: login.user.id });
       }
-      await claimDevice(login.user.id);
+      if (!(await claimDevice(login.user.id))) {
+        throw new AccessExpiredError(
+          'Die Person auf diesem Gerät hat gewechselt. Bitte erneut anmelden.'
+        );
+      }
+      setUser(login.user);
       setAuthRequired(false);
       await triggerSync(false);
       return true;
