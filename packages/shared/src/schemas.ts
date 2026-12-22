@@ -482,3 +482,16 @@ export const DecisionUpsertRequestSchema = z.object({
   note: z.string().max(2000).nullable().optional(),
 });
 export type DecisionUpsertRequest = z.infer<typeof DecisionUpsertRequestSchema>;
+
+export const UserSchema = z.object({ id: z.string().min(1), role: z.enum(['admin', 'friend']) });
+export type User = z.infer<typeof UserSchema>;
+
+export const LoginRequestSchema = z.object({
+  code: z.string().trim().min(1).max(128),
+  /** The person whose data is on the device. Another person is not signed in before it is cleared. */
+  deviceUserId: z.string().max(128).nullable(),
+});
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const LoginResponseSchema = z.object({ user: UserSchema, signedIn: z.boolean() });
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;

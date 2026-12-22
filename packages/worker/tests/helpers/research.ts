@@ -11,6 +11,7 @@ export const MIGRATIONS = [
   path.resolve(__dirname, '../../migrations/0005_dip_identity.sql'),
   path.resolve(__dirname, '../../migrations/0006_catalog.sql'),
   path.resolve(__dirname, '../../migrations/0007_ownership.sql'),
+  path.resolve(__dirname, '../../migrations/0008_users.sql'),
 ];
 export const LOCAL_SEEDS = [
   path.resolve(__dirname, '../../seeds/0001_products.sql'),
@@ -22,8 +23,6 @@ export function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
   return {
     DB: db,
     ALLOW_DEV_AUTH: 'true',
-    CF_ACCESS_TEAM_DOMAIN: '',
-    CF_ACCESS_AUD: '',
     OFF_USER_AGENT: 'impact-scan-test/0.3',
     OFF_API_BASE_URL: 'https://off.example.test',
     WIKIDATA_API_BASE_URL: 'https://wikidata.example.test/w/api.php',

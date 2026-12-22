@@ -10,10 +10,12 @@ import {
   type RuleProfile,
   type SnapshotPayload,
   type StatementReviewRequest,
+  type User,
 } from '@impact-scan/shared';
 import { DataSyncView } from './components/DataSyncView.js';
 import { DetailSheet } from './components/DetailSheet.js';
 import { HistoryView } from './components/HistoryView.js';
+import { LoginForm } from './components/LoginForm.js';
 import { RulesView } from './components/RulesView.js';
 import { ScannerView } from './components/ScannerView.js';
 import { syncDecisions } from './services/decisionSync.js';
@@ -28,7 +30,10 @@ import {
   syncSnapshotFromServer,
 } from './services/syncManager.js';
 import {
+  claimDevice,
   clearAllLocalData,
+  DeviceOwnerChangedError,
+  getDeviceUserId,
   hasPendingWork,
   deleteLocalDecision,
   getActiveSnapshot,
@@ -36,6 +41,7 @@ import {
   getRuleProfile,
   listLocalDecisions,
   listScanHistory,
+  onOwnerChange,
   saveLocalDecision,
   saveRuleProfile,
   type LocalScanEntry,
@@ -44,15 +50,24 @@ import {
 type TabId = 'scan' | 'history' | 'rules' | 'data';
 
 export function App() {
-  const apiClient = useMemo(() => new ImpactScanApiClient(), []);
-
   const [tab, setTab] = useState<TabId>('scan');
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [isSyncing, setIsSyncing] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const apiClient = useMemo(
+    () => new ImpactScanApiClient({ onLoginRequired: () => setAuthRequired(true) }),
+    []
+  );
   const [bannerError, setBannerError] = useState<string | null>(null);
+
+  // The person whose data is on screen. Writes use this state, not the ref: a click belongs to
+  // what was rendered, even if newer data has just been loaded.
+  const [owner, setOwner] = useState<string | null>(null);
+  const loadedOwner = useRef<string | null>(null);
+  const isAdmin = !authRequired && user?.role === 'admin' && user.id === owner;
 
   const [snapshot, setSnapshot] = useState<SnapshotPayload | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
@@ -70,22 +85,53 @@ export function App() {
   const scanCounter = useRef(0);
   const profileQueue = useRef(Promise.resolve());
   const profileVersion = useRef(0);
+  // Reset form drafts and camera input along with the data in IndexedDB.
+  const [deviceReset, setDeviceReset] = useState(0);
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
 
+  const resetView = useCallback(() => {
+    setDeviceReset((value) => value + 1);
+    scanCounter.current++;
+    setCheckingGtin(null);
+    setLatestScanId(null);
+    setDetailEntryId(null);
+    setBannerError(null);
+  }, []);
+
   const refreshLocalState = useCallback(async () => {
-    const [snap, syncAt, hist, decs, prof] = await Promise.all([
-      getActiveSnapshot(),
-      getLastSyncAt(),
-      listScanHistory(),
-      listLocalDecisions(),
-      getRuleProfile(),
-    ]);
+    const read = () =>
+      Promise.all([
+        getDeviceUserId(),
+        getActiveSnapshot(),
+        getLastSyncAt(),
+        listScanHistory(),
+        listLocalDecisions(),
+        getRuleProfile(),
+      ]);
+    let state = await read();
+    // Never show one person's data under another's name if the person changes between the reads.
+    while (state[0] !== (await getDeviceUserId())) state = await read();
+    const [nextOwner, snap, syncAt, hist, decs, prof] = state;
+    // Data without an owner stays on screen when its first login claims it.
+    if (loadedOwner.current && loadedOwner.current !== nextOwner) {
+      resetView();
+      setBannerError(
+        'Die Daten auf diesem Gerät wurden in einem anderen Tab gelöscht oder gehören jetzt einer anderen Person.'
+      );
+    }
+    loadedOwner.current = nextOwner;
+    setOwner(nextOwner);
     setSnapshot(snap);
     setLastSyncAt(syncAt);
     setHistory(hist);
     setDecisions(decs);
     setRuleProfile(prof);
-  }, []);
+  }, [resetView]);
+
+  useEffect(
+    () => onOwnerChange(() => void refreshLocalState().catch(() => {})),
+    [refreshLocalState]
+  );
 
   const triggerSync = useCallback(
     async (forceRetry = false) => {
@@ -93,13 +139,19 @@ export function App() {
       setIsSyncing(true);
       try {
         const report = await runFullSync({ apiClient, forceRetry });
-        setAuthRequired(report.authRequired);
+        // An unreachable server says nothing about the login. Keep the form and typed code.
+        if (report.authRequired || report.user) {
+          setAuthRequired(report.authRequired);
+          setUser(report.user);
+        }
         setBannerError(report.errorMessage);
         if (!report.authRequired) {
           apiClient
             .getAiUsage()
             .then(setAiUsage)
             .catch(() => {});
+        }
+        if (report.user?.role === 'admin') {
           apiClient
             .listPendingReviews()
             .then(setPendingReviews)
@@ -134,9 +186,10 @@ export function App() {
       setIsOnline(false);
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void triggerSync(false);
-      }
+      if (document.visibilityState !== 'visible') return;
+      // A suspended tab may have missed the switch. Refresh local data even without a network.
+      void refreshLocalState().catch(() => {});
+      if (navigator.onLine) void triggerSync(false);
     };
 
     window.addEventListener('online', onOnline);
@@ -160,6 +213,7 @@ export function App() {
         const res = await performScan({
           gtin,
           rawMark: rawMark ?? null,
+          owner,
           apiClient,
           isOnline,
           onPreview: (entry) => {
@@ -173,7 +227,7 @@ export function App() {
               .catch(() => {});
           },
         });
-        setAuthRequired(res.authRequired);
+        if (res.authRequired) setAuthRequired(true);
         await refreshLocalState();
         if (scanNo === scanCounter.current) setLatestScanId(res.entry.id);
       } catch (err) {
@@ -183,7 +237,7 @@ export function App() {
         if (scanNo === scanCounter.current) setCheckingGtin(null);
       }
     },
-    [apiClient, isOnline, refreshLocalState]
+    [apiClient, isOnline, owner, refreshLocalState]
   );
 
   const handleConfirmPackMark = useCallback(
@@ -203,7 +257,7 @@ export function App() {
           apiClient,
           isOnline,
         });
-        setAuthRequired(res.authRequired);
+        if (res.authRequired) setAuthRequired(true);
         if (isOnline && !res.authRequired) {
           apiClient
             .getAiUsage()
@@ -231,7 +285,7 @@ export function App() {
           apiClient,
           isOnline,
         });
-        setAuthRequired(res.authRequired);
+        if (res.authRequired) setAuthRequired(true);
         if (isOnline && !res.authRequired) {
           apiClient
             .getAiUsage()
@@ -269,6 +323,19 @@ export function App() {
     }
   }, [apiClient, isOnline, refreshLocalState]);
 
+  const changeDecisions = useCallback(
+    async (write: Promise<void>) => {
+      try {
+        await write;
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.');
+        return;
+      }
+      await refreshDecisions();
+    },
+    [refreshDecisions]
+  );
+
   const handleSaveOverride = useCallback(
     async (gtin: string, status: EvaluationStatus, note: string) => {
       const nowIso = new Date().toISOString();
@@ -284,10 +351,9 @@ export function App() {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      await saveLocalDecision(decision);
-      await refreshDecisions();
+      await changeDecisions(saveLocalDecision(decision, owner));
     },
-    [refreshDecisions]
+    [changeDecisions, owner]
   );
 
   const handleAddActorExclusion = useCallback(
@@ -305,10 +371,9 @@ export function App() {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      await saveLocalDecision(decision);
-      await refreshDecisions();
+      await changeDecisions(saveLocalDecision(decision, owner));
     },
-    [refreshDecisions]
+    [changeDecisions, owner]
   );
 
   const handleAddDonationExclusion = useCallback(
@@ -326,10 +391,9 @@ export function App() {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      await saveLocalDecision(decision);
-      await refreshDecisions();
+      await changeDecisions(saveLocalDecision(decision, owner));
     },
-    [refreshDecisions]
+    [changeDecisions, owner]
   );
 
   const handleReviewStatement = useCallback(
@@ -377,10 +441,9 @@ export function App() {
 
   const handleRemoveDecision = useCallback(
     async (decisionId: string) => {
-      await deleteLocalDecision(decisionId);
-      await refreshDecisions();
+      await changeDecisions(deleteLocalDecision(decisionId, owner));
     },
-    [refreshDecisions]
+    [changeDecisions, owner]
   );
 
   const handleChangeRuleProfile = useCallback(
@@ -388,25 +451,71 @@ export function App() {
       const version = ++profileVersion.current;
       setRuleProfile(next);
       const task = profileQueue.current.then(async () => {
-        await saveRuleProfile(next);
+        await saveRuleProfile(next, owner);
         if (version !== profileVersion.current) return;
         await reevaluateHistoryLocally();
         if (version === profileVersion.current) await refreshLocalState();
       });
-      profileQueue.current = task.catch(() => {});
-      await task;
+      profileQueue.current = task.catch((err) =>
+        setBannerError(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.')
+      );
+      await profileQueue.current;
     },
-    [refreshLocalState]
+    [owner, refreshLocalState]
+  );
+
+  const clearDevice = useCallback(
+    async (expectedOwner: string | null, nextUserId: string | null) => {
+      await clearAllLocalData(expectedOwner, nextUserId);
+      loadedOwner.current = nextUserId;
+      resetView();
+      await refreshLocalState();
+    },
+    [refreshLocalState, resetView]
   );
 
   const handleClearDevice = useCallback(async () => {
-    await clearAllLocalData();
-    setLatestScanId(null);
-    setDetailEntryId(null);
-    setBannerError(null);
-    setAuthRequired(false);
-    await refreshLocalState();
-  }, [refreshLocalState]);
+    try {
+      // Clearing the content is not a logout. Keep subsequent offline edits tied to this person.
+      await clearDevice(owner, owner);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Löschen fehlgeschlagen.');
+    }
+  }, [clearDevice, owner]);
+
+  /**
+   * Returns null after signing in. If the device holds data of another person, returns that person.
+   * To delete the data, the user confirms and this is called again with the person as `replaceOwner`.
+   */
+  const handleLogin = useCallback(
+    async (code: string, replaceOwner: string | null): Promise<string | null> => {
+      let deviceUserId = await getDeviceUserId();
+      let login = await apiClient.login({ code, deviceUserId });
+      if (!login.signedIn) {
+        if (deviceUserId !== replaceOwner) return deviceUserId;
+        // Clear first: the new login must never meet the old data, even if this is interrupted.
+        try {
+          await clearDevice(replaceOwner, login.user.id);
+        } catch (err) {
+          if (!(err instanceof DeviceOwnerChangedError)) throw err;
+        }
+        // Another tab may have changed the person before or after the deletion.
+        deviceUserId = await getDeviceUserId();
+        login = await apiClient.login({ code, deviceUserId });
+        if (!login.signedIn) return deviceUserId;
+      }
+      if (!(await claimDevice(login.user.id))) {
+        throw new AccessExpiredError(
+          'Die Person auf diesem Gerät hat gewechselt. Bitte erneut anmelden.'
+        );
+      }
+      setUser(login.user);
+      setAuthRequired(false);
+      await triggerSync(false);
+      return null;
+    },
+    [apiClient, clearDevice, triggerSync]
+  );
 
   const pendingCount = history.filter(hasPendingWork).length;
 
@@ -432,17 +541,7 @@ export function App() {
             Kein Netz. Gespeicherte Produkte werden trotzdem geprüft.
           </p>
         )}
-        {authRequired && (
-          <div className="banner" role="alert">
-            <div>
-              <strong>Anmeldung abgelaufen.</strong> Offene Scans bleiben auf diesem Gerät
-              gespeichert und werden nach erneuter Anmeldung fortgesetzt.
-            </div>
-            <a className="btn btn--sm" href="/api/login">
-              Anmelden
-            </a>
-          </div>
-        )}
+        {authRequired && <LoginForm login={handleLogin} online={isOnline} />}
 
         {bannerError && !authRequired && (
           <div className="banner" role="alert">
@@ -455,6 +554,7 @@ export function App() {
 
         {tab === 'scan' && (
           <ScannerView
+            key={deviceReset}
             latestScan={latestScan}
             checkingGtin={checkingGtin}
             paused={detailEntry !== null}
@@ -467,6 +567,7 @@ export function App() {
 
         {tab === 'history' && (
           <HistoryView
+            key={deviceReset}
             entries={history}
             topics={ruleProfile.topics}
             isOnline={isOnline}
@@ -478,6 +579,7 @@ export function App() {
 
         {tab === 'rules' && (
           <RulesView
+            key={deviceReset}
             ruleProfile={ruleProfile}
             actors={snapshot?.data.actors ?? []}
             events={snapshot?.data.events}
@@ -491,6 +593,7 @@ export function App() {
 
         {tab === 'data' && (
           <DataSyncView
+            key={deviceReset}
             coverageOptions={coverageOptions}
             snapshot={snapshot}
             lastSyncAt={lastSyncAt}
@@ -499,12 +602,16 @@ export function App() {
             pendingCount={pendingCount}
             lastError={bannerError}
             aiUsage={aiUsage}
-            pendingReviews={pendingReviews}
+            pendingReviews={isAdmin ? pendingReviews : []}
             onSyncNow={() => triggerSync(true)}
-            onImportOwnership={async (report) => {
-              await apiClient.importOwnership(report);
-              await triggerSync(false);
-            }}
+            onImportOwnership={
+              isAdmin
+                ? async (report) => {
+                    await apiClient.importOwnership(report);
+                    await triggerSync(false);
+                  }
+                : undefined
+            }
             onReviewStatement={handleReviewStatement}
             onClearDevice={handleClearDevice}
           />

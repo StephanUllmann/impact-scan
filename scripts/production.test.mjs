@@ -8,6 +8,10 @@ import { production } from './production.mjs';
 const settings = {
   accountId: '1'.repeat(32),
   databaseId: '11223344-5566-7788-99aa-bbccddeeff00',
+};
+// Files written before the app had its own login still contain these keys.
+const oldSettings = {
+  ...settings,
   CF_ACCESS_TEAM_DOMAIN: 'myteam.cloudflareaccess.com',
   CF_ACCESS_AUD: 'a'.repeat(64),
 };
@@ -61,11 +65,9 @@ function fixture(t) {
     assert.equal(options.redirect, 'manual');
     assert.equal(new Headers(options.headers).has('Authorization'), false);
     paths.push(pathname);
+    if (state.appLoginPath === pathname) return new Response('', { status: 401 });
     if (state.publicPath === pathname) return new Response('public');
-    const team = state.team ?? settings.CF_ACCESS_TEAM_DOMAIN;
-    return Response.redirect(
-      `https://${team}/cdn-cgi/access/login/impact-scan.account.workers.dev`
-    );
+    return state.redirect ? Response.redirect(state.redirect) : new Response('', { status: 401 });
   }
   return state;
 }
@@ -74,26 +76,25 @@ test('setup creates a missing EU database once and preserves edited settings', a
   const f = fixture(t);
   f.databases = [];
   await f.exec('setup:production');
-  assert.deepEqual(f.load(), { ...settings, CF_ACCESS_TEAM_DOMAIN: '', CF_ACCESS_AUD: '' });
-  f.save();
-  await f.exec('setup:production');
   assert.deepEqual(f.load(), settings);
+  f.save(oldSettings);
+  await f.exec('setup:production');
+  assert.deepEqual(f.load(), oldSettings);
   assert.deepEqual(
     f.calls.filter((c) => c.includes('d1 create')),
     ['wrangler d1 create impact-scan-db --jurisdiction eu --update-config=false']
   );
 });
 
-test('missing settings, invalid Access values, local DB and unknown flags stop before any command', async (t) => {
+test('missing settings, invalid account, local DB and unknown flags stop before any command', async (t) => {
   const f = fixture(t);
   await assert.rejects(f.exec('deploy'), /setup:production/);
   for (const changes of [
-    { CF_ACCESS_AUD: '' },
-    { CF_ACCESS_TEAM_DOMAIN: 'example.com' },
+    { accountId: '' },
     { databaseId: '00000000-0000-0000-0000-000000000000' },
   ]) {
     f.save({ ...settings, ...changes });
-    await assert.rejects(f.exec('deploy'), /CF_ACCESS|D1/);
+    await assert.rejects(f.exec('deploy'), /Cloudflare-Konto|D1/);
   }
   f.save();
   await assert.rejects(f.exec('deploy', '--dryrun'), /Option/);
@@ -102,7 +103,7 @@ test('missing settings, invalid Access values, local DB and unknown flags stop b
 
 test('dry run builds with production bindings and never contacts the account', async (t) => {
   const f = fixture(t);
-  f.save({ ...settings, ALLOW_DEV_AUTH: 'true', name: 'other' });
+  f.save({ ...oldSettings, ALLOW_DEV_AUTH: 'true', name: 'other' });
   await f.exec('deploy', '--dry-run');
   assert.deepEqual(f.calls, [
     'run test',
@@ -112,29 +113,59 @@ test('dry run builds with production bindings and never contacts the account', a
   ]);
   assert.equal(f.config.name, 'impact-scan');
   assert.equal(f.config.vars.ALLOW_DEV_AUTH, 'false');
-  assert.equal(f.config.vars.CF_ACCESS_AUD, settings.CF_ACCESS_AUD);
+  assert.ok(!Object.keys(f.config.vars).some((key) => key.startsWith('CF_ACCESS')));
   assert.equal(f.config.d1_databases[0].database_id, settings.databaseId);
   assert.equal(f.config.preview_urls, false);
   assert.deepEqual(f.files(), ['production.local.json']);
 });
 
-test('account mismatch, exposed API and wrong Access team stop before remote writes', async (t) => {
-  for (const changes of [
-    { databases: [] },
-    { publicPath: '/api/health' },
-    { team: 'other.cloudflareaccess.com' },
-  ]) {
-    const f = Object.assign(fixture(t), changes);
+test('an account mismatch stops before remote writes', async (t) => {
+  const f = Object.assign(fixture(t), { databases: [] });
+  f.save();
+  await assert.rejects(f.exec('deploy'), /D1-ID/);
+  assert.ok(!f.calls.some((c) => c.includes('--remote') || c === 'wrangler deploy'));
+  assert.deepEqual(f.files(), ['production.local.json']);
+});
+
+test('deploy and check accept the app login or Access in front, and report an open route', async (t) => {
+  const access = 'https://myteam.cloudflareaccess.com/cdn-cgi/access/login/impact-scan';
+  for (const action of ['deploy', 'deploy:check']) {
+    for (const redirect of [undefined, access]) {
+      const f = Object.assign(fixture(t), { redirect });
+      f.save(oldSettings);
+      await f.exec(action);
+      assert.deepEqual(f.paths, ['/api/snapshot/meta', '/api/decisions']);
+    }
+    for (const changes of [
+      { publicPath: '/api/decisions' },
+      { redirect: 'https://example.com/cdn-cgi/access/login/impact-scan' },
+      { redirect: 'https://impact-scan.account.workers.dev/' },
+    ]) {
+      const f = Object.assign(fixture(t), changes);
+      f.save();
+      await assert.rejects(f.exec(action), /nicht abgewiesen/);
+      assert.deepEqual(f.files(), ['production.local.json']);
+    }
+  }
+});
+
+test('reports partial Access coverage and warns if the Worker was already published', async (t) => {
+  for (const action of ['deploy', 'deploy:check']) {
+    const f = fixture(t);
     f.save();
-    await assert.rejects(f.exec('deploy'), /D1-ID|Access-Login/);
-    assert.ok(!f.calls.some((c) => c.includes('--remote') || c === 'wrangler deploy'));
-    assert.deepEqual(f.files(), ['production.local.json']);
+    f.redirect = 'https://myteam.cloudflareaccess.com/cdn-cgi/access/login/impact-scan';
+    f.appLoginPath = '/api/decisions';
+    await assert.rejects(f.exec(action), (err) => {
+      assert.match(err.message, /Uneinheitlicher Zugriffsschutz/);
+      assert.equal(err.message.includes('bereits veröffentlicht'), action === 'deploy');
+      return true;
+    });
   }
 });
 
 test('deployment stops on failed checks or migrations and never imports sample data', async (t) => {
   const migrations = 'wrangler d1 migrations apply DB --remote -y';
-  for (const fail of ['run test', migrations, null]) {
+  for (const fail of ['run test', migrations, 'wrangler deploy', null]) {
     const f = fixture(t);
     f.save();
     f.fail = fail;
@@ -143,8 +174,12 @@ test('deployment stops on failed checks or migrations and never imports sample d
       assert.equal(f.calls.at(-1), fail);
     } else {
       await f.exec('deploy');
-      assert.deepEqual(f.paths, ['/', '/api/health', '/api/snapshot/meta']);
-      assert.deepEqual(f.calls.slice(-2), [migrations, 'wrangler deploy']);
+      // The login check runs against the version that was just published.
+      assert.deepEqual(f.calls.slice(-3), [
+        migrations,
+        'wrangler deploy',
+        'wrangler auth token --json',
+      ]);
     }
     assert.ok(!f.calls.some((c) => c.includes('--file')));
   }

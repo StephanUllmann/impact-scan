@@ -1,4 +1,4 @@
-import { catalogState, type ReadMethod } from '@impact-scan/shared';
+import { catalogState, type ReadMethod, type User } from '@impact-scan/shared';
 import {
   createOrReusePendingScan,
   getActiveSnapshot,
@@ -35,6 +35,8 @@ export interface SyncReport {
   flushedCount: number;
   pendingCount: number;
   authRequired: boolean;
+  /** Null if the server could not confirm who is signed in. */
+  user: User | null;
   errorMessage: string | null;
 }
 
@@ -42,6 +44,8 @@ export async function performScan(params: {
   gtin: string;
   rawMark?: string | null;
   readMethod?: ReadMethod;
+  /** The person whose data the calling tab shows. */
+  owner: string | null;
   apiClient: ImpactScanApiClient;
   isOnline: boolean;
   /** Called when a stored answer can be shown while the server still checks. */
@@ -88,11 +92,11 @@ export async function performScan(params: {
   };
 
   if (resolved) {
-    await saveScanEntry(pendingDraft);
+    await saveScanEntry(pendingDraft, params.owner);
     return { entry: pendingDraft, reused: false, authRequired: false };
   }
 
-  const { entry, reused } = await createOrReusePendingScan(pendingDraft);
+  const { entry, reused } = await createOrReusePendingScan(pendingDraft, params.owner);
   if (!params.isOnline || reused) {
     return { entry, reused, authRequired: entry.syncState === 'auth_required' };
   }
@@ -159,7 +163,9 @@ async function uploadCurrentScan(
   now: () => Date
 ): Promise<ScanUpload> {
   // The caller's copy may be older than an upload that has finished since.
-  const entry = (await getScanEntry(listed.id)) ?? listed;
+  const entry = await getScanEntry(listed.id);
+  // A person switch may have cleared the queue while another scan was uploading.
+  if (!entry) return { entry: listed, authRequired: false, needSnapshotRefresh: false };
   if (!hasOpenScan(entry)) return { entry, authRequired: false, needSnapshotRefresh: false };
   const nowDate = now();
   const nowIso = nowDate.toISOString();
@@ -281,6 +287,7 @@ export async function runFullSync(params: {
   let snapshotVersion: string | null = (await getActiveSnapshot())?.meta.version ?? null;
   let flushedCount = 0;
   let authRequired = false;
+  let user: User | null = null;
   let errorMessage: string | null = null;
 
   try {
@@ -299,7 +306,7 @@ export async function runFullSync(params: {
   // Decision changes are independent of whether the catalog changed or passed validation.
   if (!authRequired) {
     try {
-      await syncDecisions(params.apiClient);
+      user = await syncDecisions(params.apiClient);
     } catch (err) {
       authRequired = err instanceof AccessExpiredError;
       errorMessage ??= err instanceof Error ? err.message : 'Regelabgleich fehlgeschlagen.';
@@ -413,6 +420,7 @@ export async function runFullSync(params: {
     flushedCount,
     pendingCount,
     authRequired,
+    user,
     errorMessage,
   };
 }

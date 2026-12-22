@@ -1395,6 +1395,9 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
     const fixture = await buildFixture({ current: analysis() }, clock, analyzer);
     expect((await fixture.postJson('/api/scans', scanBody)).status).toBe(200);
     expect(repeated).toMatchObject({ status: 202 });
+    // Retrying a completed scan after the lock expires only recomputes the evaluation.
+    clock.now = new Date(FIXED_NOW.getTime() + 180_000);
+    expect((await fixture.postJson('/api/scans', scanBody)).status).toBe(200);
     expect(calls).toBe(1);
   });
 

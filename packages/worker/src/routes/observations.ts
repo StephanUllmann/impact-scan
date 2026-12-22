@@ -12,9 +12,9 @@ import {
 } from '@impact-scan/shared';
 import { AiUsageRepository } from '../db/aiUsage.js';
 import { ImpactScanRepository } from '../db/repository.js';
-import type { Env } from '../types.js';
+import type { AppEnv } from '../types.js';
 
-export function registerObservationRoutes(app: Hono<{ Bindings: Env }>, now: () => Date) {
+export function registerObservationRoutes(app: Hono<AppEnv>, now: () => Date) {
   // Confirm, correct, or reject an observation ONLY for this specific scan/pack (A08 isolation)
   app.patch('/api/scans/:id/observation', async (c) => {
     const scanId = c.req.param('id').trim();
@@ -130,7 +130,7 @@ export function registerObservationRoutes(app: Hono<{ Bindings: Env }>, now: () 
       }
     }
 
-    const decisions = await repo.listPersonalDecisions();
+    const decisions = await repo.listPersonalDecisions(c.get('user').id);
     const evaluation = evaluateProduct({
       gtin: gtinCheck.gtin,
       data,
@@ -160,7 +160,6 @@ export function registerObservationRoutes(app: Hono<{ Bindings: Env }>, now: () 
       gtin: gtinCheck.gtin,
       rawMark: finalRawMark,
       readMethod: finalReadMethod,
-      result: scanResponse,
       nowIso,
     });
 

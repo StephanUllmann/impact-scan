@@ -14,6 +14,7 @@ import { ImpactScanApiClient } from '../src/services/api.js';
 import { performScan, runFullSync } from '../src/services/syncManager.js';
 import {
   clearAllLocalData,
+  getDeviceUserId,
   deleteLocalDecision,
   saveRuleProfile,
   getActiveSnapshot,
@@ -138,7 +139,7 @@ async function makeValidSnapshot(
 describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€“A05)', () => {
   beforeEach(async () => {
     resetDbHandleForTests();
-    await clearAllLocalData();
+    await clearAllLocalData(await getDeviceUserId());
   });
 
   it('A01: resolves known product completely offline without any network call', async () => {
@@ -154,6 +155,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     });
 
     const result = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '2000000000107',
       apiClient,
       isOnline: false,
@@ -174,6 +176,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const apiClient = new ImpactScanApiClient({
       fetchFn: async (input, init) => {
         const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
         if (url.endsWith('/api/snapshot/meta')) {
           return new Response(JSON.stringify(snap.meta), {
@@ -232,12 +235,14 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
 
     // Offline scan 1 & immediate duplicate offline scan 2
     const first = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '4008452027596',
       apiClient,
       isOnline: false,
       now: () => FIXED_NOW,
     });
     const second = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '4008452027596',
       apiClient,
       isOnline: false,
@@ -269,6 +274,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const apiClient = new ImpactScanApiClient({
       fetchFn: async (input, init) => {
         const url = String(input);
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
         if (url.endsWith('/api/snapshot/meta')) return Response.json(snap.meta);
         if (!url.endsWith('/api/scans')) return Response.json({}, { status: 404 });
@@ -299,6 +305,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const server = slowScanServer(snap);
 
     const scan = performScan({
+      owner: await getDeviceUserId(),
       gtin: '4008452027596',
       apiClient: server.apiClient,
       isOnline: true,
@@ -326,6 +333,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
 
     const onPreview = vi.fn();
     const scan = performScan({
+      owner: await getDeviceUserId(),
       gtin: '2000000000107',
       apiClient: server.apiClient,
       isOnline: true,
@@ -338,7 +346,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     await scan;
   });
 
-  it('A03: preserves pending scan across Access 401 expiry and resumes with identical scan ID after re-login', async () => {
+  it('A03: preserves pending scan across a 401 and resumes with identical scan ID after re-login', async () => {
     const snap = await makeValidSnapshot('v1');
     await installVerifiedSnapshot(snap, FIXED_NOW.toISOString());
 
@@ -348,12 +356,13 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const apiClient = new ImpactScanApiClient({
       fetchFn: async (input, init) => {
         if (!authenticated) {
-          return new Response(JSON.stringify({ error: 'access_session_expired' }), {
+          return new Response(JSON.stringify({ error: 'login_required' }), {
             status: 401,
             headers: { 'Content-Type': 'application/json' },
           });
         }
         const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
         if (url.endsWith('/api/snapshot/meta')) {
           return new Response(JSON.stringify(snap.meta), {
@@ -391,6 +400,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     });
 
     const scanRes = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '4008452027596',
       apiClient,
       isOnline: true,
@@ -411,17 +421,20 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const validSnap = await makeValidSnapshot('v1-good');
     await installVerifiedSnapshot(validSnap, FIXED_NOW.toISOString());
 
-    await saveLocalDecision({
-      id: 'dec-keep',
-      targetType: 'product',
-      targetId: '2000000000107',
-      decisionKind: 'override_status',
-      overrideStatus: 'clear',
-      donationRule: null,
-      note: 'Muss erhalten bleiben',
-      createdAt: FIXED_NOW.toISOString(),
-      updatedAt: FIXED_NOW.toISOString(),
-    });
+    await saveLocalDecision(
+      {
+        id: 'dec-keep',
+        targetType: 'product',
+        targetId: '2000000000107',
+        decisionKind: 'override_status',
+        overrideStatus: 'clear',
+        donationRule: null,
+        note: 'Muss erhalten bleiben',
+        createdAt: FIXED_NOW.toISOString(),
+        updatedAt: FIXED_NOW.toISOString(),
+      },
+      await getDeviceUserId()
+    );
 
     // Tamper with snapshot data without updating sha256
     const corruptSnap: SnapshotPayload = {
@@ -449,12 +462,18 @@ describe('Concurrent scans, local profile and monthly research', () => {
   const now = () => FIXED_NOW;
   const gtin = '2000000000107';
   beforeEach(async () => {
-    await clearAllLocalData();
+    await clearAllLocalData(await getDeviceUserId());
   });
 
   it('creates a single pending entry when two offline scans overlap', async () => {
-    const scan = () =>
-      performScan({ gtin, apiClient: new ImpactScanApiClient(), now, isOnline: false });
+    const scan = async () =>
+      performScan({
+        owner: await getDeviceUserId(),
+        gtin,
+        apiClient: new ImpactScanApiClient(),
+        now,
+        isOnline: false,
+      });
     const [a, b] = await Promise.all([scan(), scan()]);
     expect(a.entry.id).toBe(b.entry.id);
     expect(await listScanHistory()).toHaveLength(1);
@@ -471,10 +490,17 @@ describe('Concurrent scans, local profile and monthly research', () => {
       snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
       await installVerifiedSnapshot(snap);
       const apiClient = new ImpactScanApiClient();
-      const local = await performScan({ gtin, apiClient, now, isOnline: false });
+      const local = await performScan({
+        owner: await getDeviceUserId(),
+        gtin,
+        apiClient,
+        now,
+        isOnline: false,
+      });
       expect(local.entry.syncState).toBe('local_resolved');
       expect(local.entry.catalogLookupStatus).toBe(found ? 'local_hit' : 'off_not_found');
       const due = await performScan({
+        owner: await getDeviceUserId(),
         gtin,
         apiClient,
         now: () => new Date('2027-01-20T10:00:00Z'),
@@ -505,8 +531,8 @@ describe('Concurrent scans, local profile and monthly research', () => {
     snap.meta.counts.evidence = snap.data.evidence.length;
     snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
     await installVerifiedSnapshot(snap);
-    await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] });
-    await saveLocalDecision(override);
+    await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] }, await getDeviceUserId());
+    await saveLocalDecision(override, await getDeviceUserId());
     const evaluation = evaluateProduct({
       gtin,
       data: snap.data,
@@ -529,7 +555,14 @@ describe('Concurrent scans, local profile and monthly research', () => {
         });
       },
     });
-    const { entry } = await performScan({ gtin, rawMark, now, apiClient, isOnline: true });
+    const { entry } = await performScan({
+      owner: await getDeviceUserId(),
+      gtin,
+      rawMark,
+      now,
+      apiClient,
+      isOnline: true,
+    });
     expect(entry.syncState).toBe('synced');
     expect(entry.evaluation).toMatchObject({
       automaticStatus: 'unknown',
@@ -553,7 +586,7 @@ const override: PersonalDecision = {
 
 describe('Durable personal decision sync', () => {
   it('replays offline writes after restart and never restores a deletion on snapshot update', async () => {
-    await clearAllLocalData();
+    await clearAllLocalData(await getDeviceUserId());
     let snap = await makeValidSnapshot('first');
     await installVerifiedSnapshot(snap);
     let server: PersonalDecision[] = [];
@@ -563,6 +596,7 @@ describe('Durable personal decision sync', () => {
       fetchFn: async (url, init) => {
         if (String(url).endsWith('/meta')) return Response.json(snap.meta);
         if (String(url).endsWith('/snapshot')) return Response.json(snap);
+        if (String(url).endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (String(url).endsWith('/decisions')) return Response.json({ decisions: server });
         methods.push(init!.method!);
         if (fail) return Response.json({}, { status: 503 });
@@ -571,7 +605,7 @@ describe('Durable personal decision sync', () => {
       },
     });
     const sync = () => runFullSync({ apiClient, now: () => FIXED_NOW });
-    await saveLocalDecision(override);
+    await saveLocalDecision(override, await getDeviceUserId());
     await sync();
     expect(await listLocalDecisions()).toEqual([override]);
     resetDbHandleForTests();
@@ -579,7 +613,7 @@ describe('Durable personal decision sync', () => {
     await sync();
     expect(server).toEqual([override]);
     fail = true;
-    await deleteLocalDecision(override.id);
+    await deleteLocalDecision(override.id, await getDeviceUserId());
     snap = await makeValidSnapshot('next');
     await sync();
     expect(await listLocalDecisions()).toEqual([]);
@@ -599,20 +633,21 @@ describe('Durable personal decision sync', () => {
 });
 
 it('retains a newer local edit made while the previous write was in flight', async () => {
-  await clearAllLocalData();
+  await clearAllLocalData(await getDeviceUserId());
   const snap = await makeValidSnapshot('concurrent');
   await installVerifiedSnapshot(snap);
-  await saveLocalDecision(override);
+  await saveLocalDecision(override, await getDeviceUserId());
   const latest = { ...override, note: 'Neuere Ã„nderung' };
   const writes: string[] = [];
   let server = override;
   const apiClient = new ImpactScanApiClient({
     fetchFn: async (url, init) => {
       if (String(url).endsWith('/meta')) return Response.json(snap.meta);
+      if (String(url).endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
       if (init?.method === 'PUT') {
         server = { ...override, ...JSON.parse(String(init.body)) };
         writes.push(server.note!);
-        if (writes.length === 1) await saveLocalDecision(latest);
+        if (writes.length === 1) await saveLocalDecision(latest, await getDeviceUserId());
         return Response.json({ decision: server });
       }
       return Response.json({ decisions: [server] });
@@ -625,7 +660,7 @@ it('retains a newer local edit made while the previous write was in flight', asy
 });
 
 it('A03 recovers the completed job after a lost response using GET without another POST', async () => {
-  await clearAllLocalData();
+  await clearAllLocalData(await getDeviceUserId());
   const snap = await makeValidSnapshot('recovery');
   await installVerifiedSnapshot(snap);
   const gtin = '4008452027596';
@@ -634,6 +669,7 @@ it('A03 recovers the completed job after a lost response using GET without anoth
     fetchFn: async (url, init) => {
       const path = String(url);
       if (path.endsWith('/meta')) return Response.json(snap.meta);
+      if (path.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
       if (path.endsWith('/decisions')) return Response.json({ decisions: [] });
       requests.push(path);
       if (init?.method === 'POST') throw new TypeError('Response lost');
@@ -653,7 +689,13 @@ it('A03 recovers the completed job after a lost response using GET without anoth
       });
     },
   });
-  const { entry } = await performScan({ apiClient, gtin, isOnline: true, now: () => FIXED_NOW });
+  const { entry } = await performScan({
+    owner: await getDeviceUserId(),
+    apiClient,
+    gtin,
+    isOnline: true,
+    now: () => FIXED_NOW,
+  });
   expect(entry.syncState).toBe('pending_upload');
   const report = await runFullSync({ apiClient, forceRetry: true });
   expect(report.flushedCount).toBe(1);
@@ -661,11 +703,11 @@ it('A03 recovers the completed job after a lost response using GET without anoth
 });
 
 it('preserves local rules when an online hit arrives before the first snapshot can be installed', async () => {
-  await clearAllLocalData();
+  await clearAllLocalData(await getDeviceUserId());
   const snap = await makeValidSnapshot('missing');
   const gtin = override.targetId;
-  await saveLocalDecision(override);
-  await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] });
+  await saveLocalDecision(override, await getDeviceUserId());
+  await saveRuleProfile({ ...DEFAULT_RULE_PROFILE, activeCriteria: [] }, await getDeviceUserId());
   const apiClient = new ImpactScanApiClient({
     fetchFn: async (_, init) => {
       if (init?.method !== 'POST') throw new TypeError('Offline');
@@ -686,7 +728,13 @@ it('preserves local rules when an online hit arrives before the first snapshot c
       });
     },
   });
-  const result = await performScan({ gtin, isOnline: true, apiClient, now: () => FIXED_NOW });
+  const result = await performScan({
+    owner: await getDeviceUserId(),
+    gtin,
+    isOnline: true,
+    apiClient,
+    now: () => FIXED_NOW,
+  });
   expect(result.entry.evaluation).toMatchObject({
     effectiveStatus: 'clear',
     automaticStatus: 'unknown',
@@ -709,17 +757,18 @@ it('migrates pending rules from the original IndexedDB schema and clears the out
   const migrated = await getLocalDb(name);
   expect(await migrated.get('personal_decisions', override.id)).toEqual(override);
   expect(await migrated.get('decision_changes', override.id)).toMatchObject({ decision: override });
-  await clearAllLocalData(migrated);
+  await clearAllLocalData(null, null, migrated);
   expect(await migrated.count('decision_changes')).toBe(0);
   migrated.close();
 });
 it('records dated changed answers once when evidence is withdrawn', async () => {
-  await clearAllLocalData();
+  await clearAllLocalData(await getDeviceUserId());
   const { reevaluateHistoryLocally } = await import('../src/services/snapshotSync.js');
   const snap = await makeValidSnapshot('before');
   await installVerifiedSnapshot(snap);
   const now = () => FIXED_NOW;
   const { entry } = await performScan({
+    owner: await getDeviceUserId(),
     gtin: '2000000000107',
     apiClient: new ImpactScanApiClient(),
     now,
@@ -736,7 +785,7 @@ it('records dated changed answers once when evidence is withdrawn', async () => 
   expect(revised?.revisions?.[0]?.status).toBe('concern');
 });
 it('replays a migrated catalog miss into the same local entry and reopens the book offline', async () => {
-  await clearAllLocalData();
+  await clearAllLocalData(await getDeviceUserId());
   const gtin = '9783831047185';
   const before = await makeValidSnapshot('miss');
   before.data.catalogChecks = [
@@ -767,6 +816,7 @@ it('replays a migrated catalog miss into the same local entry and reopens the bo
   const apiClient = new ImpactScanApiClient({
     fetchFn: async (input) => {
       const url = String(input);
+      if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
       if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
       if (url.endsWith('/api/snapshot/meta')) return Response.json(snapshot.meta);
       if (url.endsWith('/api/snapshot')) return Response.json(snapshot);
@@ -782,25 +832,65 @@ it('replays a migrated catalog miss into the same local entry and reopens the bo
   await installVerifiedSnapshot(before);
   // Old clients considered a food-only miss final.
   const { saveScanEntry } = await import('../src/storage/db.js');
-  await saveScanEntry({
-    id: 'old-book',
-    gtin,
-    rawMark: null,
-    scannedAt: now().toISOString(),
-    readMethod: 'barcode_only',
-    syncState: 'synced',
-    productName: null,
-    evaluation: null,
-    evidence: [],
-    catalogLookupStatus: 'off_not_found',
-    attempts: 1,
-    nextRetryAt: null,
-    lastError: null,
-    updatedAt: now().toISOString(),
-  });
+  await saveScanEntry(
+    {
+      id: 'old-book',
+      gtin,
+      rawMark: null,
+      scannedAt: now().toISOString(),
+      readMethod: 'barcode_only',
+      syncState: 'synced',
+      productName: null,
+      evaluation: null,
+      evidence: [],
+      catalogLookupStatus: 'off_not_found',
+      attempts: 1,
+      nextRetryAt: null,
+      lastError: null,
+      updatedAt: now().toISOString(),
+    },
+    await getDeviceUserId()
+  );
   await runFullSync({ apiClient, now });
   expect(retries).toBe(1);
   expect(await listScanHistory()).toMatchObject([{ id: 'old-book', productName: 'Beispielbuch' }]);
-  const again = await performScan({ gtin, apiClient, now, isOnline: false });
+  const again = await performScan({
+    owner: await getDeviceUserId(),
+    gtin,
+    apiClient,
+    now,
+    isOnline: false,
+  });
   expect(again.entry.syncState).toBe('local_resolved');
+});
+
+it('does not apply an earlier ownerâ€™s override to scans read after a switch', async () => {
+  const storage = await import('../src/storage/db.js');
+  const { reevaluateHistoryLocally } = await import('../src/services/snapshotSync.js');
+  await clearAllLocalData(await getDeviceUserId(), 'admin');
+  const snapshot = await makeValidSnapshot('shared');
+  await installVerifiedSnapshot(snapshot);
+  await saveLocalDecision(override, 'admin');
+  const now = () => FIXED_NOW;
+
+  // Delay the history read until the next person has scanned the same product.
+  const readHistory = storage.listScanHistory;
+  const read = vi.spyOn(storage, 'listScanHistory').mockImplementationOnce(async () => {
+    await clearAllLocalData('admin', 'friend');
+    await installVerifiedSnapshot(snapshot);
+    await performScan({
+      owner: 'friend',
+      gtin: override.targetId,
+      apiClient: new ImpactScanApiClient(),
+      isOnline: false,
+      now,
+    });
+    return readHistory();
+  });
+  try {
+    await reevaluateHistoryLocally(now);
+    expect(await readHistory()).toMatchObject([{ evaluation: { effectiveStatus: 'concern' } }]);
+  } finally {
+    read.mockRestore();
+  }
 });

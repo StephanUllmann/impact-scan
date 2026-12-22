@@ -135,6 +135,46 @@ export class SnapshotIntegrityError extends Error {
   }
 }
 
+/** The local data no longer belongs to the person whose data the calling tab shows. */
+export class DeviceOwnerChangedError extends Error {
+  constructor() {
+    super(
+      'Die Daten auf diesem Gerät haben sich in einem anderen Tab geändert. Bitte wiederholen.'
+    );
+    this.name = 'DeviceOwnerChangedError';
+  }
+}
+
+const OWNER_CHANNEL = 'impact-scan-owner';
+
+/** Tells every open tab, including this one, to load the local data again. */
+function announceOwnerChange(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(OWNER_CHANNEL);
+  channel.postMessage(null);
+  channel.close();
+}
+
+export function onOwnerChange(listener: () => void): (() => void) | undefined {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(OWNER_CHANNEL);
+  channel.onmessage = listener;
+  return () => channel.close();
+}
+
+/**
+ * Call this inside the transaction that writes, before the first write. A check in a separate
+ * transaction would let another tab change the person in between.
+ */
+async function assertOwner(
+  meta: { get(key: string): Promise<{ value?: unknown } | undefined> },
+  owner: string | null
+): Promise<void> {
+  if (((await meta.get('userId'))?.value ?? null) === owner) return;
+  announceOwnerChange();
+  throw new DeviceOwnerChangedError();
+}
+
 const DB_NAME = 'impact-scan-local';
 const DB_VERSION = 3;
 
@@ -185,6 +225,7 @@ export function resetDbHandleForTests(): void {
 }
 
 function wrapStorageError(err: unknown): never {
+  if (err instanceof DeviceOwnerChangedError) throw err;
   const isQuota =
     err instanceof DOMException &&
     (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
@@ -294,11 +335,14 @@ export async function getRuleProfile(db?: IDBPDatabase<ImpactScanDbSchema>): Pro
 
 export async function saveRuleProfile(
   profile: RuleProfile,
+  owner: string | null,
   db?: IDBPDatabase<ImpactScanDbSchema>
 ): Promise<void> {
   const conn = db ?? (await getLocalDb());
   try {
-    await conn.put('meta', { key: 'ruleProfile', value: profile });
+    const tx = conn.transaction('meta', 'readwrite');
+    await assertOwner(tx.store, owner);
+    await Promise.all([tx.store.put({ key: 'ruleProfile', value: profile }), tx.done]);
   } catch (err) {
     wrapStorageError(err);
   }
@@ -315,11 +359,13 @@ export async function listLocalDecisions(
 async function changeDecision(
   id: string,
   decision: PersonalDecision | null,
+  owner: string | null,
   db?: IDBPDatabase<ImpactScanDbSchema>
 ) {
   const conn = db ?? (await getLocalDb());
   try {
-    const tx = conn.transaction(['personal_decisions', 'decision_changes'], 'readwrite');
+    const tx = conn.transaction(['meta', 'personal_decisions', 'decision_changes'], 'readwrite');
+    await assertOwner(tx.objectStore('meta'), owner);
     const local = tx.objectStore('personal_decisions');
     await Promise.all([
       decision ? local.put(decision) : local.delete(id),
@@ -333,18 +379,51 @@ async function changeDecision(
 
 export function saveLocalDecision(
   decision: PersonalDecision,
+  owner: string | null,
   db?: IDBPDatabase<ImpactScanDbSchema>
 ) {
-  return changeDecision(decision.id, decision, db);
+  return changeDecision(decision.id, decision, owner, db);
 }
 
-export function deleteLocalDecision(id: string, db?: IDBPDatabase<ImpactScanDbSchema>) {
-  return changeDecision(id, null, db);
+export function deleteLocalDecision(
+  id: string,
+  owner: string | null,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+) {
+  return changeDecision(id, null, owner, db);
 }
 
-export async function reconcileDecisions(remote: PersonalDecision[], sent: Map<string, string>) {
+/** The person whose decisions and scans are stored on this device. */
+export async function getDeviceUserId(): Promise<string | null> {
+  const rec = await (await getLocalDb()).get('meta', 'userId');
+  return typeof rec?.value === 'string' ? rec.value : null;
+}
+
+/** Assigns unowned local data to this person. Returns false if it belongs to somebody else. */
+export async function claimDevice(userId: string): Promise<boolean> {
+  const tx = (await getLocalDb()).transaction('meta', 'readwrite');
+  const owner = (await tx.store.get('userId'))?.value;
+  if (!owner) await tx.store.put({ key: 'userId', value: userId });
+  await tx.done;
+  if (!owner) announceOwnerChange();
+  return !owner || owner === userId;
+}
+
+export async function listDecisionChanges(userId: string) {
+  const tx = (await getLocalDb()).transaction(['meta', 'decision_changes']);
+  const owner = (await tx.objectStore('meta').get('userId'))?.value;
+  return owner === userId ? tx.objectStore('decision_changes').getAll() : [];
+}
+
+export async function reconcileDecisions(
+  userId: string,
+  remote: PersonalDecision[],
+  sent: Map<string, string>
+) {
   const conn = await getLocalDb();
-  const tx = conn.transaction(['personal_decisions', 'decision_changes'], 'readwrite');
+  const tx = conn.transaction(['meta', 'personal_decisions', 'decision_changes'], 'readwrite');
+  // The device can be cleared for another person while the request is running.
+  if ((await tx.objectStore('meta').get('userId'))?.value !== userId) return;
   const changes = tx.objectStore('decision_changes');
   const local = tx.objectStore('personal_decisions');
   const pending = new Set<string>();
@@ -381,11 +460,14 @@ export async function getScanEntry(
 
 export async function saveScanEntry(
   entry: LocalScanEntry,
+  owner: string | null,
   db?: IDBPDatabase<ImpactScanDbSchema>
 ): Promise<void> {
   const conn = db ?? (await getLocalDb());
   try {
-    await conn.put('scan_history', entry);
+    const tx = conn.transaction(['meta', 'scan_history'], 'readwrite');
+    await assertOwner(tx.objectStore('meta'), owner);
+    await Promise.all([tx.objectStore('scan_history').put(entry), tx.done]);
   } catch (err) {
     wrapStorageError(err);
   }
@@ -398,14 +480,17 @@ export async function saveScanEntry(
  */
 export async function createOrReusePendingScan(
   entry: LocalScanEntry,
+  owner: string | null,
   db?: IDBPDatabase<ImpactScanDbSchema>
 ): Promise<{ entry: LocalScanEntry; reused: boolean }> {
   const conn = db ?? (await getLocalDb());
   try {
-    const tx = conn.transaction('scan_history', 'readwrite');
-    const existing = await tx.store.index('by-gtin').getAll(entry.gtin);
+    const tx = conn.transaction(['meta', 'scan_history'], 'readwrite');
+    await assertOwner(tx.objectStore('meta'), owner);
+    const history = tx.objectStore('scan_history');
+    const existing = await history.index('by-gtin').getAll(entry.gtin);
     const match = existing.find((e) => hasOpenScan(e) && e.rawMark === entry.rawMark);
-    if (!match) await tx.store.add(entry);
+    if (!match) await history.add(entry);
     await tx.done;
     return { entry: match ?? entry, reused: Boolean(match) };
   } catch (err) {
@@ -438,6 +523,7 @@ export function hasPendingWork(entry: LocalScanEntry): boolean {
 
 // Read and merge in one transaction. A late response cannot recreate a cleared
 // scan, or leave a temporary image behind when its job is replaced or closed.
+// This needs no owner check: scan ids are random and a person switch deletes all entries.
 export async function updateScanEntry(
   id: string,
   update: (current: LocalScanEntry) => LocalScanEntry,
@@ -486,8 +572,14 @@ export async function listPendingOcrImages(
 
 /**
  * Clears all local IndexedDB data ("Gerät leeren"). The cached app shell stays, it is needed to start offline.
+ * On a change of person, the empty device is assigned to the next one in the same transaction.
+ * Deletes nothing if the data no longer belongs to `owner`, the person the user was asked about.
  */
-export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): Promise<void> {
+export async function clearAllLocalData(
+  owner: string | null,
+  nextUserId?: string | null,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
   const conn = db ?? (await getLocalDb());
   const tx = conn.transaction(
     [
@@ -500,8 +592,10 @@ export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): 
     ],
     'readwrite'
   );
+  await assertOwner(tx.objectStore('meta'), owner);
   await Promise.all([
     tx.objectStore('meta').clear(),
+    nextUserId && tx.objectStore('meta').put({ key: 'userId', value: nextUserId }),
     tx.objectStore('snapshots').clear(),
     tx.objectStore('scan_history').clear(),
     tx.objectStore('personal_decisions').clear(),
@@ -509,4 +603,5 @@ export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): 
     tx.objectStore('pending_ocr_images').clear(),
     tx.done,
   ]);
+  announceOwnerChange();
 }

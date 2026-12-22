@@ -28,8 +28,6 @@ function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
   return {
     DB: db,
     ALLOW_DEV_AUTH: 'true',
-    CF_ACCESS_TEAM_DOMAIN: '',
-    CF_ACCESS_AUD: '',
     OFF_USER_AGENT: 'impact-scan-test/0.1',
     OFF_API_BASE_URL: 'https://off.example.test',
     AI_OCR_DAILY_LIMIT: '5',

@@ -16,21 +16,66 @@ import {
   type PersonalDecision,
   type ScanJobResponse,
 } from '@impact-scan/shared';
-import { createAccessAuthMiddleware } from './auth/access.js';
-import { publishVersion, ImpactScanRepository } from './db/repository.js';
+import { registerAuth } from './auth/accessCode.js';
+import { publishVersion, ImpactScanRepository, type ScanJobRow } from './db/repository.js';
 import { registerObservationRoutes } from './routes/observations.js';
 import { registerOwnershipRoutes } from './routes/ownership.js';
 import { registerOcrRoutes } from './routes/ocr.js';
 import { registerResearchRoutes } from './routes/research.js';
 import { lookupCatalog } from './services/catalog.js';
 import { ProductResearchService } from './services/productResearch.js';
-import type { Env, WorkerDeps } from './types.js';
+import type { AppEnv, WorkerDeps } from './types.js';
+
+/**
+ * Rebuilds the answer to a stored scan for the person asking. Scan ids are visible to everyone in
+ * the snapshot (obs-scan-<id>), so an evaluation with personal decisions is never stored with the job.
+ */
+async function storedScan(
+  repo: ImpactScanRepository,
+  job: ScanJobRow,
+  userId: string
+): Promise<ScanJobResponse> {
+  const response: ScanJobResponse = {
+    id: job.id,
+    gtin: job.gtin,
+    rawMark: job.raw_mark,
+    scannedAt: job.scanned_at,
+    status: job.status,
+    catalogLookupStatus: job.catalog_lookup_status,
+    evaluation: null,
+    product: null,
+    evidence: [],
+    errorCode: job.error_code,
+    retryAfterSeconds: job.retry_after_seconds,
+    updatedAt: job.updated_at,
+  };
+  if (job.status !== 'completed') return response;
+
+  const [data, personalDecisions] = await Promise.all([
+    repo.loadFullSnapshotData(),
+    repo.listPersonalDecisions(userId),
+  ]);
+  const mark = job.raw_mark ? parseHealthMark(job.raw_mark) : null;
+  const evaluation = evaluateProduct({
+    gtin: job.gtin,
+    data,
+    personalDecisions,
+    evaluationDate: job.updated_at,
+    currentPack: mark?.ok ? { rawMark: mark.mark.raw, normalizedMark: mark.mark.normalized } : null,
+  });
+  return {
+    ...response,
+    evaluation,
+    product: data.products.find((p) => p.gtin === job.gtin) ?? null,
+    evidence: collectEvidence(data.evidence, evaluation.evidenceIds),
+  };
+}
 
 export function createApp(deps: WorkerDeps = {}) {
   const fetchFn: typeof fetch = deps.fetchFn ?? ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => new Date());
 
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<AppEnv>();
 
   // Health endpoint (lightweight, checks D1)
   app.get('/api/health', async (c) => {
@@ -43,10 +88,8 @@ export function createApp(deps: WorkerDeps = {}) {
     }
   });
 
-  // Protect all remaining /api/* routes via Cloudflare Access middleware
-  app.use('/api/*', createAccessAuthMiddleware(fetchFn, now));
+  registerAuth(app, now);
 
-  app.get('/api/login', (c) => c.redirect('/'));
   app.use('/api/*', async (c, next) => {
     const path = c.req.path;
     const maxSize = /^\/api\/scans\/[^/]+\/ocr$/.test(path)
@@ -143,7 +186,7 @@ export function createApp(deps: WorkerDeps = {}) {
     const repo = new ImpactScanRepository(c.env.DB);
     const [data, decisions, meta] = await Promise.all([
       repo.loadFullSnapshotData(),
-      repo.listPersonalDecisions(),
+      repo.listPersonalDecisions(c.get('user').id),
       repo.getSnapshotMetaRow(),
     ]);
 
@@ -232,31 +275,10 @@ export function createApp(deps: WorkerDeps = {}) {
       ) {
         return c.json({ error: 'scan_id_conflict' }, 409);
       }
-      if (existing.result_json) {
-        try {
-          return c.json(
-            JSON.parse(existing.result_json) as ScanJobResponse,
-            existing.status === 'completed' ? 200 : 202
-          );
-        } catch {
-          // Fall through to structured response
-        }
-      }
-      const pendingResponse: ScanJobResponse = {
-        id: existing.id,
-        gtin: existing.gtin,
-        rawMark: existing.raw_mark,
-        scannedAt: existing.scanned_at,
-        status: existing.status,
-        catalogLookupStatus: existing.catalog_lookup_status,
-        evaluation: null,
-        product: null,
-        evidence: [],
-        errorCode: existing.error_code,
-        retryAfterSeconds: existing.retry_after_seconds,
-        updatedAt: existing.updated_at,
-      };
-      return c.json(pendingResponse, existing.status === 'processing' ? 202 : 200);
+      return c.json(
+        await storedScan(repo, existing, c.get('user').id),
+        existing.status === 'queued' || existing.status === 'processing' ? 202 : 200
+      );
     }
 
     // Load current D1 snapshot data
@@ -295,7 +317,6 @@ export function createApp(deps: WorkerDeps = {}) {
         id: req.id,
         status: 'queued',
         catalogLookupStatus: 'off_deferred',
-        result: deferredResponse,
         errorCode: deferredResponse.errorCode,
         retryAfterSeconds: lookup.retryAfterSeconds,
         nowIso,
@@ -365,7 +386,7 @@ export function createApp(deps: WorkerDeps = {}) {
       }
     }
 
-    const decisions = await repo.listPersonalDecisions();
+    const decisions = await repo.listPersonalDecisions(c.get('user').id);
     const evaluation = evaluateProduct({
       gtin: gtinCheck.gtin,
       data,
@@ -397,7 +418,6 @@ export function createApp(deps: WorkerDeps = {}) {
       id: req.id,
       status: 'completed',
       catalogLookupStatus,
-      result: response,
       errorCode: null,
       retryAfterSeconds: null,
       nowIso: completedAt,
@@ -415,29 +435,7 @@ export function createApp(deps: WorkerDeps = {}) {
       return c.json({ error: 'scan_not_found', message: 'Scan-Auftrag nicht gefunden.' }, 404);
     }
 
-    if (job.result_json) {
-      try {
-        return c.json(JSON.parse(job.result_json) as ScanJobResponse, 200);
-      } catch {
-        // Fallback below
-      }
-    }
-
-    const response: ScanJobResponse = {
-      id: job.id,
-      gtin: job.gtin,
-      rawMark: job.raw_mark,
-      scannedAt: job.scanned_at,
-      status: job.status,
-      catalogLookupStatus: job.catalog_lookup_status,
-      evaluation: null,
-      product: null,
-      evidence: [],
-      errorCode: job.error_code,
-      retryAfterSeconds: job.retry_after_seconds,
-      updatedAt: job.updated_at,
-    };
-    return c.json(response, 200);
+    return c.json(await storedScan(repo, job, c.get('user').id), 200);
   });
 
   // Versioned snapshot metadata
@@ -459,7 +457,7 @@ export function createApp(deps: WorkerDeps = {}) {
   // Personal decisions (stored separately from source data!)
   app.get('/api/decisions', async (c) => {
     const repo = new ImpactScanRepository(c.env.DB);
-    const decisions = await repo.listPersonalDecisions();
+    const decisions = await repo.listPersonalDecisions(c.get('user').id);
     return c.json({ decisions });
   });
 
@@ -502,14 +500,14 @@ export function createApp(deps: WorkerDeps = {}) {
     };
 
     const repo = new ImpactScanRepository(c.env.DB);
-    const saved = await repo.upsertPersonalDecision(decision);
+    const saved = await repo.upsertPersonalDecision(c.get('user').id, decision);
     return c.json({ decision: saved }, 200);
   });
 
   app.delete('/api/decisions/:id', async (c) => {
     const id = c.req.param('id').trim();
     const repo = new ImpactScanRepository(c.env.DB);
-    const deleted = await repo.deletePersonalDecision(id);
+    const deleted = await repo.deletePersonalDecision(c.get('user').id, id);
     if (!deleted) {
       return c.json({ error: 'not_found', message: 'Eintrag nicht gefunden.' }, 404);
     }
