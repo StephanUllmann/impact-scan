@@ -2,17 +2,11 @@ import type { Hono } from 'hono';
 import { evaluateOcrResult, validateGtin, type OcrJobResponse } from '@impact-scan/shared';
 import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexOcrClient } from '../ai/vertexClient.js';
-import { AiUsageRepository } from '../db/aiUsage.js';
+import { AiUsageRepository, dailyAiLimit, failedUsage } from '../db/aiUsage.js';
 import { ImpactScanRepository } from '../db/repository.js';
 import type { Env, WorkerDeps } from '../types.js';
 
 const MAX_IMAGE_BYTES = 1024 * 1024; // 1 MiB max compressed crop
-
-function parseLimit(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
 
 function detectImageMimeType(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | null {
   // JPEG: FF D8 FF
@@ -219,7 +213,7 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
     }
 
     // Reserve daily OCR slot atomically BEFORE contacting Vertex AI
-    const ocrDailyLimit = parseLimit(c.env.AI_OCR_DAILY_LIMIT, 50);
+    const ocrDailyLimit = dailyAiLimit(c.env, 'ocr');
     const slot = await aiUsage.reserveDailySlot('ocr', ocrDailyLimit, nowDate);
     if (!slot.allowed) {
       await aiUsage.recordAttempt({
@@ -281,10 +275,7 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
         location: vertexClient.config.location,
         status: ocrResult.errorCode === 'vertex_timeout' ? 'timeout' : 'failed',
         attempt: lock.row.attempts,
-        promptTokens: 0,
-        outputTokens: 0,
-        thoughtsTokens: 0,
-        estimatedCostMicroUsd: 0,
+        ...failedUsage(ocrResult.usage),
         latencyMs: ocrResult.latencyMs,
         errorCode: ocrResult.errorCode,
         nowIso: finishedIso,
@@ -412,8 +403,8 @@ export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps
 
     const summary = await aiUsage.getUsageSummary({
       today,
-      ocrDailyLimit: parseLimit(c.env.AI_OCR_DAILY_LIMIT, 50),
-      docDailyLimit: parseLimit(c.env.AI_DOC_DAILY_LIMIT, 20),
+      ocrDailyLimit: dailyAiLimit(c.env, 'ocr'),
+      docDailyLimit: dailyAiLimit(c.env, 'document_extraction'),
       configured: vertexClient !== null,
       model: vertexClient?.config.ocrModel ?? null,
       location: vertexClient?.config.location ?? null,

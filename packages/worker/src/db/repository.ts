@@ -26,7 +26,7 @@ import {
   type SnapshotData,
   type StatementEvidenceLink,
 } from '@impact-scan/shared';
-import { UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
+import { addDaysIso, parseJsonSafe, UPDATE_EXISTING_EVIDENCE } from './researchUtils.js';
 
 export function publishVersion(db: D1Database, nowIso: string) {
   return db
@@ -34,15 +34,6 @@ export function publishVersion(db: D1Database, nowIso: string) {
       'INSERT OR REPLACE INTO snapshot_meta (id, version, published_at, rule_version) VALUES (1, ?, ?, ?)'
     )
     .bind(crypto.randomUUID(), nowIso, RULE_VERSION);
-}
-
-function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
 }
 
 export interface ScanJobRow {
@@ -139,7 +130,36 @@ export class ImpactScanRepository {
     throw new Error('Datenstand wird gerade aktualisiert.');
   }
 
+  /** Lets the next scan repeat a failed research instead of waiting for the monthly recheck. */
+  async recheckTomorrow(gtin: string, nowIso: string): Promise<void> {
+    const tomorrow = addDaysIso(nowIso, 1);
+    await this.db.batch([
+      this.db
+        .prepare(
+          'UPDATE catalog_checks SET next_check_at = ? WHERE gtin = ? AND found = 1 AND next_check_at > ?'
+        )
+        .bind(tomorrow, gtin, tomorrow),
+      publishVersion(this.db, nowIso),
+    ]);
+  }
+
   async loadFullSnapshotData(): Promise<SnapshotData> {
+    // One batch: a consistent read that counts as a single query against the D1 limit per request.
+    const results = await this.db.batch<Record<string, unknown>>(
+      [
+        'SELECT id, gtin, name, brand_text, product_type, source_url, source, source_updated_at FROM products ORDER BY id',
+        'SELECT id, product_id, gtin, observed_at, raw_mark, normalized_mark, country_code, establishment_code, read_method, confirmation_status, resolved_actor_id, ambiguous_candidate_actor_ids_json, notes FROM pack_observations ORDER BY observed_at, id',
+        "SELECT id, CASE WHEN is_person THEN 'person' ELSE kind END AS kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors ORDER BY id",
+        'SELECT id, product_id, observation_id, actor_id, role, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM product_actor_links ORDER BY id',
+        'SELECT id, source_actor_id, control_basis,role, target_actor_id, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM actor_relationships ORDER BY id',
+        'SELECT id, actor_id, category, support_proof_json,event_type, title, summary, location, occurred_on, period_start, period_end, procedural_status, remediation_note, donation_json, retracted_at FROM events ORDER BY id',
+        'SELECT id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at FROM evidence ORDER BY id',
+        'SELECT statement_type, statement_id, evidence_id, stance FROM statement_evidence ORDER BY statement_type, statement_id, evidence_id',
+        'SELECT id, actor_id, criterion, period_start, period_end, source_version, coverage_scope, gaps_json, outcome, checked_at, recheck_by FROM check_records ORDER BY id',
+        'SELECT gtin, scope, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin, scope',
+        'SELECT id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes FROM import_runs ORDER BY fetched_at DESC, id DESC LIMIT 50',
+      ].map((sql) => this.db.prepare(sql))
+    );
     const [
       productsRes,
       observationsRes,
@@ -152,65 +172,9 @@ export class ImpactScanRepository {
       checkRecordsRes,
       checks,
       importRunsRes,
-    ] = await Promise.all([
-      this.db
-        .prepare(
-          'SELECT id, gtin, name, brand_text, product_type, source_url, source, source_updated_at FROM products ORDER BY id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT id, product_id, gtin, observed_at, raw_mark, normalized_mark, country_code, establishment_code, read_method, confirmation_status, resolved_actor_id, ambiguous_candidate_actor_ids_json, notes FROM pack_observations ORDER BY observed_at, id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          "SELECT id, CASE WHEN is_person THEN 'person' ELSE kind END AS kind, name, legal_form, seat, company_size, external_ids_json, aliases_json FROM actors ORDER BY id"
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT id, product_id, observation_id, actor_id, role, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM product_actor_links ORDER BY id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT id, source_actor_id, control_basis,role, target_actor_id, valid_from, valid_to, checked_at, recheck_by, evidence_status FROM actor_relationships ORDER BY id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT id, actor_id, category, support_proof_json,event_type, title, summary, location, occurred_on, period_start, period_end, procedural_status, remediation_note, donation_json, retracted_at FROM events ORDER BY id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT id, source_name, dataset_id, url, document_version, citation_locator, published_at, retrieved_at, usage_restriction, retracted_at FROM evidence ORDER BY id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT statement_type, statement_id, evidence_id, stance FROM statement_evidence ORDER BY statement_type, statement_id, evidence_id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT id, actor_id, criterion, period_start, period_end, source_version, coverage_scope, gaps_json, outcome, checked_at, recheck_by FROM check_records ORDER BY id'
-        )
-        .all<Record<string, unknown>>(),
-      this.db
-        .prepare(
-          'SELECT gtin, scope, found, next_check_at FROM catalog_checks WHERE next_check_at IS NOT NULL ORDER BY gtin, scope'
-        )
-        .all<{ gtin: string; scope: string; found: number; next_check_at: string }>(),
-      this.db
-        .prepare(
-          'SELECT id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes FROM import_runs ORDER BY fetched_at DESC, id DESC LIMIT 50'
-        )
-        .all<Record<string, unknown>>(),
-    ]);
+    ] = results.map((r) => r.results ?? []) as Array<Array<Record<string, unknown>>>;
 
-    const products: Product[] = (productsRes.results ?? []).map((r) => ({
+    const products: Product[] = (productsRes ?? []).map((r) => ({
       id: String(r.id),
       gtin: String(r.gtin),
       name: String(r.name),
@@ -221,7 +185,7 @@ export class ImpactScanRepository {
       sourceUpdatedAt: (r.source_updated_at as string | null) ?? null,
     }));
 
-    const observations: PackObservation[] = (observationsRes.results ?? []).map((r) => ({
+    const observations: PackObservation[] = (observationsRes ?? []).map((r) => ({
       id: String(r.id),
       productId: String(r.product_id),
       gtin: String(r.gtin),
@@ -240,7 +204,7 @@ export class ImpactScanRepository {
       notes: (r.notes as string | null) ?? null,
     }));
 
-    const actors: Actor[] = (actorsRes.results ?? []).map((r) => ({
+    const actors: Actor[] = (actorsRes ?? []).map((r) => ({
       id: String(r.id),
       kind: r.kind as Actor['kind'],
       name: String(r.name),
@@ -251,7 +215,7 @@ export class ImpactScanRepository {
       aliases: parseJsonSafe<string[]>(r.aliases_json as string | null, []),
     }));
 
-    const productActorLinks: ProductActorLink[] = (productActorLinksRes.results ?? []).map((r) => ({
+    const productActorLinks: ProductActorLink[] = (productActorLinksRes ?? []).map((r) => ({
       id: String(r.id),
       productId: String(r.product_id),
       observationId: (r.observation_id as string | null) ?? null,
@@ -264,22 +228,20 @@ export class ImpactScanRepository {
       evidenceStatus: r.evidence_status as ProductActorLink['evidenceStatus'],
     }));
 
-    const actorRelationships: ActorRelationship[] = (actorRelationshipsRes.results ?? []).map(
-      (r) => ({
-        id: String(r.id),
-        sourceActorId: String(r.source_actor_id),
-        controlBasis: (r.control_basis as string | null) ?? null,
-        role: r.role as ActorRelationship['role'],
-        targetActorId: String(r.target_actor_id),
-        validFrom: (r.valid_from as string | null) ?? null,
-        validTo: (r.valid_to as string | null) ?? null,
-        checkedAt: String(r.checked_at),
-        recheckBy: (r.recheck_by as string | null) ?? null,
-        evidenceStatus: r.evidence_status as ActorRelationship['evidenceStatus'],
-      })
-    );
+    const actorRelationships: ActorRelationship[] = (actorRelationshipsRes ?? []).map((r) => ({
+      id: String(r.id),
+      sourceActorId: String(r.source_actor_id),
+      controlBasis: (r.control_basis as string | null) ?? null,
+      role: r.role as ActorRelationship['role'],
+      targetActorId: String(r.target_actor_id),
+      validFrom: (r.valid_from as string | null) ?? null,
+      validTo: (r.valid_to as string | null) ?? null,
+      checkedAt: String(r.checked_at),
+      recheckBy: (r.recheck_by as string | null) ?? null,
+      evidenceStatus: r.evidence_status as ActorRelationship['evidenceStatus'],
+    }));
 
-    const events: EventRecord[] = (eventsRes.results ?? []).map((r) => ({
+    const events: EventRecord[] = (eventsRes ?? []).map((r) => ({
       id: String(r.id),
       actorId: String(r.actor_id),
       category: r.category as EventRecord['category'],
@@ -300,7 +262,7 @@ export class ImpactScanRepository {
       retractedAt: (r.retracted_at as string | null) ?? null,
     }));
 
-    const evidence: EvidenceRecord[] = (evidenceRes.results ?? []).map((r) => ({
+    const evidence: EvidenceRecord[] = (evidenceRes ?? []).map((r) => ({
       id: String(r.id),
       sourceName: String(r.source_name),
       datasetId: (r.dataset_id as string | null) ?? null,
@@ -313,16 +275,14 @@ export class ImpactScanRepository {
       retractedAt: (r.retracted_at as string | null) ?? null,
     }));
 
-    const statementEvidence: StatementEvidenceLink[] = (statementEvidenceRes.results ?? []).map(
-      (r) => ({
-        statementType: r.statement_type as StatementEvidenceLink['statementType'],
-        statementId: String(r.statement_id),
-        evidenceId: String(r.evidence_id),
-        stance: r.stance as StatementEvidenceLink['stance'],
-      })
-    );
+    const statementEvidence: StatementEvidenceLink[] = (statementEvidenceRes ?? []).map((r) => ({
+      statementType: r.statement_type as StatementEvidenceLink['statementType'],
+      statementId: String(r.statement_id),
+      evidenceId: String(r.evidence_id),
+      stance: r.stance as StatementEvidenceLink['stance'],
+    }));
 
-    const checkRecords: CheckRecord[] = (checkRecordsRes.results ?? []).map((r) => ({
+    const checkRecords: CheckRecord[] = (checkRecordsRes ?? []).map((r) => ({
       id: String(r.id),
       actorId: String(r.actor_id),
       criterion: String(r.criterion),
@@ -336,7 +296,7 @@ export class ImpactScanRepository {
       recheckBy: (r.recheck_by as string | null) ?? null,
     }));
 
-    const importRuns: ImportRun[] = (importRunsRes.results ?? []).map((r) => ({
+    const importRuns: ImportRun[] = (importRunsRes ?? []).map((r) => ({
       id: String(r.id),
       sourceName: String(r.source_name),
       sourceVersion: (r.source_version as string | null) ?? null,
@@ -358,11 +318,11 @@ export class ImpactScanRepository {
       evidence,
       statementEvidence,
       checkRecords,
-      catalogChecks: checks.results.map((r) => ({
-        gtin: r.gtin,
-        scope: r.scope,
+      catalogChecks: (checks ?? []).map((r) => ({
+        gtin: String(r.gtin),
+        scope: String(r.scope),
         found: Boolean(r.found),
-        nextCheckAt: r.next_check_at,
+        nextCheckAt: String(r.next_check_at),
       })),
       ...(importRuns.length > 0 ? { importRuns } : {}),
     };

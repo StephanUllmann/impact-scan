@@ -2,6 +2,7 @@ import type { EvidenceRecord, SnapshotData, StatementType } from './schemas.js';
 import { parseIsoMs } from './validity.js';
 
 // Register filings and other manually verified documents may support a link.
+// A GLEIF LEI record proves that a company exists, not that it owns the brand.
 // Catalogs, Wikimedia references, research lists, and automated/AI evaluations remain hints even when submitted manually.
 export function isPrimaryLinkEvidence(source: {
   sourceName: string;
@@ -9,7 +10,7 @@ export function isPrimaryLinkEvidence(source: {
   url?: string | null;
 }): boolean {
   const hint =
-    /\b(?:wikidata|wikipedia|open\s*(?:food|pet\s*food|products|beauty)\s*facts|open\s*library|dnb|deutsche nationalbibliothek|gemini|vertex\s*ai|yale\s*celi)\b|ki-gest[üu]tzte|automatisierte\s+marken-zuordnung|automatische\s+auswertung/i;
+    /\b(?:wikidata|wikipedia|gleif\s*lei-register|open\s*(?:food|pet\s*food|products|beauty)\s*facts|open\s*library|dnb|deutsche nationalbibliothek|gemini|vertex\s*ai|yale\s*celi)\b|ki-gest[üu]tzte|automatisierte\s+marken-zuordnung|automatische\s+auswertung/i;
   return (
     Boolean(source.sourceName.trim() && source.citationLocator.trim()) &&
     !hint.test(source.sourceName) &&

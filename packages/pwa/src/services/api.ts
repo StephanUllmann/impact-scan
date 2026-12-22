@@ -1,7 +1,6 @@
 import {
   AiUsageSummarySchema,
   ConfirmScanObservationResponseSchema,
-  ImportRunSchema,
   OcrJobResponseSchema,
   PendingReviewItemSchema,
   PersonalDecisionSchema,
@@ -16,7 +15,6 @@ import type {
   ConfirmScanObservationResponse,
   CreateScanRequest,
   DecisionUpsertRequest,
-  ImportRun,
   OcrJobResponse,
   PendingReviewItem,
   PersonalDecision,
@@ -67,6 +65,8 @@ export class ImpactScanApiClient {
       ...init,
       credentials: 'include',
       redirect: 'manual',
+      // Weak signal can stall a request forever. The scan stays queued and is retried.
+      signal: init.signal ?? AbortSignal.timeout(90_000),
       headers: {
         Accept: 'application/json',
         ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
@@ -222,11 +222,6 @@ export class ImpactScanApiClient {
       }
     );
     return res.data;
-  }
-
-  async listImportRuns(): Promise<ImportRun[]> {
-    const res = await this.requestJson<{ runs: ImportRun[] }>('/api/imports');
-    return ImportRunSchema.array().parse(res.data.runs);
   }
 
   async importOwnership(report: OwnershipReport) {

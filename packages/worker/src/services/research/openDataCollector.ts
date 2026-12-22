@@ -225,16 +225,51 @@ export async function collectOpenDataDossier(params: {
   const primaryQueryName = allEntities[0]?.label ?? params.brandTerms[0] ?? '';
 
   // 3. Fetch GLEIF (CC0), Bundestag Großspenden (official), and local-only Yale CELI & Lobbyregister in parallel.
-  // Note: Wikipedia prose, Yale CELI, and Lobbyregister are NEVER sent to Vertex AI (docs/phase-0-quellen.md).
-  const [gleifByLeiRes, gleifByNameRes, yaleRes, bundestagRes, lobbyRes] = await Promise.all([
-    Promise.all(leiTargets.map((lei) => gleif.fetchConsolidation(lei))),
-    leiTargets.length === 0 && primaryQueryName
-      ? gleif.searchByName(primaryQueryName, 2)
-      : Promise.resolve([]),
-    yale.findMatches(companyNames),
-    bundestag.findMatches(companyNames),
-    primaryQueryName ? lobby.searchByName(primaryQueryName, 2) : Promise.resolve([]),
-  ]);
+  // Yale CELI and Lobbyregister are NEVER sent to Vertex AI (docs/phase-0-quellen.md).
+  // Wikipedia: the best brand match first, then its owner.
+  const articleEntities = [
+    ...primaryEntities.slice(0, 1),
+    ...parentEntities,
+    ...primaryEntities.slice(1),
+  ].slice(0, 2);
+  const [gleifByLeiRes, gleifByNameRes, yaleRes, bundestagRes, lobbyRes, articles] =
+    await Promise.all([
+      Promise.all(leiTargets.map((lei) => gleif.fetchConsolidation(lei))),
+      leiTargets.length === 0 && primaryQueryName
+        ? gleif.searchByName(primaryQueryName, 2)
+        : Promise.resolve([]),
+      yale.findMatches(companyNames),
+      bundestag.findMatches(companyNames),
+      primaryQueryName ? lobby.searchByName(primaryQueryName, 2) : Promise.resolve([]),
+      Promise.all(
+        articleEntities.map((e) =>
+          e.dewikiTitle
+            ? wd.fetchWikipediaExcerpt(e.dewikiTitle, 'de')
+            : e.enwikiTitle
+              ? wd.fetchWikipediaExcerpt(e.enwikiTitle, 'en')
+              : null
+        )
+      ),
+    ]);
+
+  // The excerpt goes to the model only. addSource keeps it in memory, D1 stores page and revision.
+  for (const article of articles) {
+    if (!article) continue;
+    addSource({
+      sourceName: 'Wikipedia',
+      url: article.url,
+      datasetId: `${article.title} (${article.lang}, Seite ${article.pageId})`,
+      documentVersion: `rev-${article.revisionId}`,
+      usageRestriction:
+        'CC BY-SA 4.0 – nur Verweis auf Seite und Revision; kein Artikeltext kopiert',
+      approvalCategory: 'wikipedia_ccbysa',
+      summaryText: [
+        `## Wikipedia-Auszug (nur Hinweis): ${article.title}`,
+        `URL: ${article.url}`,
+        article.excerpt,
+      ].join('\n'),
+    });
+  }
 
   const gleifBase = (params.env.GLEIF_API_BASE_URL || 'https://api.gleif.org/api/v1').replace(
     /\/+$/,
@@ -281,10 +316,16 @@ export async function collectOpenDataDossier(params: {
     });
   }
 
+  // One printed paper often lists several donations, so each document becomes one source.
+  const donationsByUrl = new Map<string, typeof bundestagRes.matches>();
   for (const b of bundestagRes.matches) {
+    donationsByUrl.set(b.sourceUrl, [...(donationsByUrl.get(b.sourceUrl) ?? []), b]);
+  }
+  for (const [url, donations] of donationsByUrl) {
+    const b = donations[0]!;
     addSource({
       sourceName: 'Deutscher Bundestag – Großspenden',
-      url: b.sourceUrl,
+      url,
       datasetId: b.drucksache ?? String(b.year),
       documentVersion: String(b.year),
       publishedAt: b.publishedOn ? `${b.publishedOn}T00:00:00Z` : null,
@@ -292,8 +333,11 @@ export async function collectOpenDataDossier(params: {
       approvalCategory: 'bundestag_official',
       summaryText: [
         `## Deutscher Bundestag – Großspenden (§ 25 Abs. 3 PartG)`,
-        `Spender: ${b.donorName} | Partei: ${b.party} | Betrag: ${(b.amountCents / 100).toFixed(2)} EUR | Datum: ${b.donatedOn ?? 'unbekannt'}${b.drucksache ? ` | ${b.drucksache}` : ''}`,
-        `URL: ${b.sourceUrl}`,
+        ...donations.map(
+          (d) =>
+            `Spender: ${d.donorName} | Partei: ${d.party} | Betrag: ${(d.amountCents / 100).toFixed(2)} EUR | Datum: ${d.donatedOn ?? 'unbekannt'}${d.drucksache ? ` | ${d.drucksache}` : ''}`
+        ),
+        `URL: ${url}`,
       ].join('\n'),
     });
   }

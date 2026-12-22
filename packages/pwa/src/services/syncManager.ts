@@ -44,6 +44,8 @@ export async function performScan(params: {
   readMethod?: ReadMethod;
   apiClient: ImpactScanApiClient;
   isOnline: boolean;
+  /** Called when a stored answer can be shown while the server still checks. */
+  onPreview?: (entry: LocalScanEntry) => void;
   now?: () => Date;
 }): Promise<{ entry: LocalScanEntry; reused: boolean; authRequired: boolean }> {
   const now = params.now ?? (() => new Date());
@@ -95,6 +97,7 @@ export async function performScan(params: {
     return { entry, reused, authRequired: entry.syncState === 'auth_required' };
   }
 
+  if (entry.evaluation) params.onPreview?.(entry);
   const submitted = await uploadSingleScan(entry, params.apiClient, now);
   if (submitted.needSnapshotRefresh) {
     try {
@@ -131,11 +134,33 @@ async function submitOrRecover(entry: LocalScanEntry, apiClient: ImpactScanApiCl
   });
 }
 
-async function uploadSingleScan(
+type ScanUpload = { entry: LocalScanEntry; authRequired: boolean; needSnapshotRefresh: boolean };
+
+const runningUploads = new Map<string, Promise<ScanUpload>>();
+
+/** A scan and a background sync can pick the same entry. Both then share one request. */
+function uploadSingleScan(
   entry: LocalScanEntry,
   apiClient: ImpactScanApiClient,
   now: () => Date
-): Promise<{ entry: LocalScanEntry; authRequired: boolean; needSnapshotRefresh: boolean }> {
+): Promise<ScanUpload> {
+  const running = runningUploads.get(entry.id);
+  if (running) return running;
+  const upload = uploadCurrentScan(entry, apiClient, now).finally(() =>
+    runningUploads.delete(entry.id)
+  );
+  runningUploads.set(entry.id, upload);
+  return upload;
+}
+
+async function uploadCurrentScan(
+  listed: LocalScanEntry,
+  apiClient: ImpactScanApiClient,
+  now: () => Date
+): Promise<ScanUpload> {
+  // The caller's copy may be older than an upload that has finished since.
+  const entry = (await getScanEntry(listed.id)) ?? listed;
+  if (!hasOpenScan(entry)) return { entry, authRequired: false, needSnapshotRefresh: false };
   const nowDate = now();
   const nowIso = nowDate.toISOString();
 

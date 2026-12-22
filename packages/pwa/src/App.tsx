@@ -162,6 +162,16 @@ export function App() {
           rawMark: rawMark ?? null,
           apiClient,
           isOnline,
+          onPreview: (entry) => {
+            // On failure the regular refresh below reports the error.
+            refreshLocalState()
+              .then(() => {
+                if (scanNo !== scanCounter.current) return;
+                setLatestScanId(entry.id);
+                setCheckingGtin(null);
+              })
+              .catch(() => {});
+          },
         });
         setAuthRequired(res.authRequired);
         await refreshLocalState();

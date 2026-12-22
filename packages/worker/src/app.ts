@@ -211,7 +211,8 @@ export function createApp(deps: WorkerDeps = {}) {
     const repo = new ImpactScanRepository(c.env.DB);
     const nowDate = now();
     const nowIso = nowDate.toISOString();
-    const lockExpiresAt = new Date(nowDate.getTime() + 30_000).toISOString();
+    // Must outlast catalog lookup, open sources and Gemini, or a retry repeats the paid research.
+    const lockExpiresAt = new Date(nowDate.getTime() + 120_000).toISOString();
 
     const lockResult = await repo.createOrLockScanJob({
       id: req.id,
@@ -308,6 +309,7 @@ export function createApp(deps: WorkerDeps = {}) {
         (l) => l.productId === product!.id && l.evidenceStatus !== 'revoked'
       );
       if (!hasLinkedActor) {
+        let researchFailed = false;
         try {
           const researchService = new ProductResearchService(c.env, deps);
           const researchOutcome = await researchService.researchProduct({
@@ -316,6 +318,8 @@ export function createApp(deps: WorkerDeps = {}) {
             storesHint: offStores,
             scanId: req.id,
           });
+          researchFailed =
+            researchOutcome.status === 'failed' || researchOutcome.status === 'quota_exceeded';
           if (
             researchOutcome.ran &&
             (researchOutcome.status === 'completed' || researchOutcome.status === 'reused') &&
@@ -326,7 +330,9 @@ export function createApp(deps: WorkerDeps = {}) {
           }
         } catch {
           // Never fail a scan when optional open-data / Gemini research encounters an error
+          researchFailed = true;
         }
+        if (researchFailed) await repo.recheckTomorrow(gtinCheck.gtin, nowIso);
       }
     }
 

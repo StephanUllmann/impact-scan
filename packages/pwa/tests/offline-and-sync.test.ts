@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   computeSnapshotDataHash,
   DEFAULT_RULE_PROFILE,
@@ -259,6 +259,83 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     expect(history).toHaveLength(1);
     expect(history[0]?.syncState).toBe('synced');
     expect(history[0]?.evaluation?.effectiveStatus).toBe('unknown');
+  });
+
+  // The server answers a scan ID that is still being processed with 'processing'.
+  function slowScanServer(snap: SnapshotPayload) {
+    let posts = 0;
+    let finish = () => {};
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    const apiClient = new ImpactScanApiClient({
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
+        if (url.endsWith('/api/snapshot/meta')) return Response.json(snap.meta);
+        if (!url.endsWith('/api/scans')) return Response.json({}, { status: 404 });
+        const first = ++posts === 1;
+        if (first) await finished;
+        const body = JSON.parse(String(init?.body)) as { id: string; gtin: string };
+        return Response.json({
+          ...body,
+          rawMark: null,
+          scannedAt: FIXED_NOW.toISOString(),
+          status: first ? 'completed' : 'processing',
+          catalogLookupStatus: 'off_not_found',
+          evaluation: null,
+          product: null,
+          evidence: [],
+          errorCode: null,
+          retryAfterSeconds: null,
+          updatedAt: FIXED_NOW.toISOString(),
+        });
+      },
+    });
+    return { apiClient, finish, posts: () => posts };
+  }
+
+  it('shares one upload when a sync runs during a scan', async () => {
+    const snap = await makeValidSnapshot('v1');
+    await installVerifiedSnapshot(snap, FIXED_NOW.toISOString());
+    const server = slowScanServer(snap);
+
+    const scan = performScan({
+      gtin: '4008452027596',
+      apiClient: server.apiClient,
+      isOnline: true,
+      now: () => FIXED_NOW,
+    });
+    await vi.waitFor(() => expect(server.posts()).toBe(1));
+    const sync = runFullSync({ apiClient: server.apiClient, now: () => FIXED_NOW });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    server.finish();
+    await Promise.all([scan, sync]);
+
+    expect(server.posts()).toBe(1);
+    expect((await listScanHistory())[0]?.syncState).toBe('synced');
+  });
+
+  it('shows the stored answer while the server still checks', async () => {
+    const snap = await makeValidSnapshot('v1');
+    snap.data.products[0]!.source = 'open_food_facts';
+    snap.data.catalogChecks = [
+      { gtin: '2000000000107', scope: 'facts', found: true, nextCheckAt: '2026-12-01T00:00:00Z' },
+    ];
+    snap.meta.sha256 = await computeSnapshotDataHash(snap.data);
+    await installVerifiedSnapshot(snap, FIXED_NOW.toISOString());
+    const server = slowScanServer(snap);
+
+    const onPreview = vi.fn();
+    const scan = performScan({
+      gtin: '2000000000107',
+      apiClient: server.apiClient,
+      isOnline: true,
+      onPreview,
+      now: () => FIXED_NOW,
+    });
+    await vi.waitFor(() => expect(server.posts()).toBe(1));
+    expect(onPreview.mock.calls[0]?.[0].evaluation.effectiveStatus).toBe('concern');
+    server.finish();
+    await scan;
   });
 
   it('A03: preserves pending scan across Access 401 expiry and resumes with identical scan ID after re-login', async () => {

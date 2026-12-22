@@ -485,7 +485,7 @@ export async function listPendingOcrImages(
 }
 
 /**
- * Clears all local IndexedDB data and browser caches ("Gerät leeren").
+ * Clears all local IndexedDB data ("Gerät leeren"). The cached app shell stays, it is needed to start offline.
  */
 export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): Promise<void> {
   const conn = db ?? (await getLocalDb());
@@ -509,9 +509,4 @@ export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): 
     tx.objectStore('pending_ocr_images').clear(),
     tx.done,
   ]);
-
-  if (typeof caches !== 'undefined') {
-    const cacheNames = await caches.keys();
-    await Promise.all(cacheNames.map((name) => caches.delete(name)));
-  }
 }

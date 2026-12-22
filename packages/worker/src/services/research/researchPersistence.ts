@@ -173,6 +173,36 @@ export async function linkProductToExistingActor(
   ]);
 }
 
+/**
+ * Removes automatic candidates this run no longer supports. They are deleted, not revoked:
+ * 'revoked' and 'retracted_at' are user decisions that later runs must respect.
+ */
+function deleteStaleLinks(db: D1Database, productId: string, keepId: string | null) {
+  return db
+    .prepare(
+      `DELETE FROM product_actor_links
+       WHERE product_id = ? AND id LIKE 'pal-auto-%' AND id IS NOT ? AND evidence_status = 'candidate'
+         AND NOT EXISTS (
+           SELECT 1 FROM statement_evidence se
+           WHERE se.statement_type = 'product_actor_link' AND se.statement_id = product_actor_links.id
+             AND se.evidence_id NOT LIKE 'ev-ai-%' AND se.evidence_id NOT LIKE 'ev-open-%'
+         )`
+    )
+    .bind(productId, keepId);
+}
+
+function deleteOrphanedCitations(db: D1Database) {
+  return db.prepare(
+    `DELETE FROM statement_evidence
+     WHERE (statement_type = 'product_actor_link' AND statement_id LIKE 'pal-auto-%'
+            AND statement_id NOT IN (SELECT id FROM product_actor_links))
+        OR (statement_type = 'actor_relationship' AND statement_id LIKE 'rel-auto-%'
+            AND statement_id NOT IN (SELECT id FROM actor_relationships))
+        OR (statement_type = 'event' AND statement_id LIKE 'evt-auto-%'
+            AND statement_id NOT IN (SELECT id FROM events))`
+  );
+}
+
 export async function persistResearchAnalysis(
   db: D1Database,
   params: {
@@ -188,13 +218,8 @@ export async function persistResearchAnalysis(
 
   if (!analysis.brandOwner) {
     await db.batch([
-      db
-        .prepare(
-          `UPDATE product_actor_links
-           SET evidence_status = 'revoked', checked_at = ?
-           WHERE product_id = ? AND id LIKE 'pal-auto-%' AND evidence_status = 'candidate'`
-        )
-        .bind(nowIso, product.id),
+      deleteStaleLinks(db, product.id, null),
+      deleteOrphanedCitations(db),
       publishVersion(db, nowIso),
     ]);
     return { brandActorId: null, brandActorName: null, findingsCount: 0 };
@@ -311,16 +336,7 @@ export async function persistResearchAnalysis(
   // Always store AI-inferred product_actor_link as 'candidate' (preserving manual confirmed/disputed/revoked reviews)
   const linkId = await autoLinkId(product.gtin, brandActorId);
   statements.push(
-    db
-      .prepare(
-        `UPDATE product_actor_links
-         SET evidence_status = 'revoked', checked_at = ?
-         WHERE product_id = ?
-           AND id LIKE 'pal-auto-%'
-           AND id <> ?
-           AND evidence_status = 'candidate'`
-      )
-      .bind(nowIso, product.id, linkId),
+    deleteStaleLinks(db, product.id, linkId),
     db
       .prepare(
         `INSERT INTO product_actor_links
@@ -349,7 +365,7 @@ export async function persistResearchAnalysis(
   );
 
   for (const src of allSources) {
-    if (src.sourceName === 'Wikidata' || src.sourceName === 'GLEIF LEI-Register') {
+    if (['Wikidata', 'GLEIF LEI-Register', 'Wikipedia'].includes(src.sourceName)) {
       const evId = evidenceIdByUrl.get(src.url);
       if (evId) {
         statements.push(
@@ -451,18 +467,23 @@ export async function persistResearchAnalysis(
     }
   }
 
-  // Revoke stale candidate auto-relationships from brandActorId
+  // Remove stale candidate auto-relationships from brandActorId
   statements.push(
     db
       .prepare(
-        `UPDATE actor_relationships
-         SET evidence_status = 'revoked', checked_at = ?
+        `DELETE FROM actor_relationships
          WHERE source_actor_id = ?
            AND id LIKE 'rel-auto-%'
-           AND (? IS NULL OR id <> ?)
-           AND evidence_status = 'candidate'`
+           AND id IS NOT ?
+           AND evidence_status = 'candidate'
+           AND NOT EXISTS (
+             SELECT 1 FROM statement_evidence se
+             WHERE se.statement_type = 'actor_relationship'
+               AND se.statement_id = actor_relationships.id
+               AND se.evidence_id NOT LIKE 'ev-ai-%'
+           )`
       )
-      .bind(nowIso, brandActorId, activeRelId, activeRelId)
+      .bind(brandActorId, activeRelId)
   );
 
   // Prepare & persist validated findings (AI-grounded + deterministic local findings)
@@ -542,14 +563,13 @@ export async function persistResearchAnalysis(
     );
   }
 
-  // Retract obsolete auto-generated events that are no longer supported by this refresh,
+  // Delete obsolete auto-generated events that are no longer supported by this refresh,
   // preserving any event that has manual review evidence attached.
   for (const [actorId, activeEventIds] of activeEventIdsByActor.entries()) {
     statements.push(
       db
         .prepare(
-          `UPDATE events
-           SET retracted_at = ?
+          `DELETE FROM events
            WHERE actor_id = ?
              AND id LIKE 'evt-auto-%'
              AND retracted_at IS NULL
@@ -561,9 +581,10 @@ export async function persistResearchAnalysis(
                  AND se.evidence_id NOT LIKE 'ev-finding-%'
              )`
         )
-        .bind(nowIso, actorId, JSON.stringify(activeEventIds))
+        .bind(actorId, JSON.stringify(activeEventIds))
     );
   }
+  statements.push(deleteOrphanedCitations(db));
 
   // Persist check records (non-finding automated checks stay honestly marked 'incomplete')
   for (const chk of analysis.checkedCriteria.slice(0, 8)) {
@@ -642,7 +663,7 @@ export async function persistResearchAnalysis(
       .prepare(
         `INSERT INTO import_runs
          (id, source_name, source_version, checked_period, fetched_at, outcome, import_version, usage_restriction, notes)
-         VALUES (?, 'Offene Quellen & Gemini-Auswertung', ?, 'Stichtag', ?, 'success', ?, 'Freigegebene offene Quellen (Wikidata CC0/GLEIF CC0/Bundestag) + lokale Abgleiche (Yale CELI/Lobbyregister)', ?)`
+         VALUES (?, 'Offene Quellen & Gemini-Auswertung', ?, 'Stichtag', ?, 'success', ?, 'Freigegebene offene Quellen (Wikidata CC0/GLEIF CC0/Bundestag/Wikipedia nur Verweis) + lokale Abgleiche (Yale CELI/Lobbyregister)', ?)`
       )
       .bind(
         importRunId,

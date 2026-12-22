@@ -3,6 +3,7 @@ import type { ScanJobResponse } from '@impact-scan/shared';
 import { createApp } from '../src/app.js';
 import {
   VertexCompanyAnalyzer,
+  type AnalyzedFinding,
   type CompanyAnalysisOutput,
   type CompanyResearchDossier,
 } from '../src/ai/vertexCompanyAnalyzer.js';
@@ -10,6 +11,8 @@ import {
   clearBundestagDonationsCacheForTests,
   parseBundestagDonationsHtml,
 } from '../src/services/bundestagDonationsClient.js';
+import { mapFindingToEventColumns } from '../src/services/research/findingMapper.js';
+import { collectOpenDataDossier } from '../src/services/research/openDataCollector.js';
 import { selectRelevantWikipediaExcerpt } from '../src/services/wikidataClient.js';
 import { clearYaleCeliCacheForTests, parseYaleCeliHtml } from '../src/services/yaleCeliClient.js';
 import { createTestD1 } from './helpers/sqliteD1.js';
@@ -347,9 +350,9 @@ describe('Automated open-data + Gemini product research (Way A + Way B)', () => 
 
     expect(receivedDossiers).toHaveLength(1);
     expect(receivedDossiers[0]!.dossierText).toContain('KY37LUS27QQX7BB93L28');
-    // Unapproved third-party web prose (Wikipedia / Yale CELI) must NOT be sent to Vertex AI
-    expect(receivedDossiers[0]!.dossierText).not.toContain('Yale CELI Russia Corporate List');
-    expect(receivedDossiers[0]!.dossierText).not.toContain('Aktivitäten in Russland');
+    // Wikipedia excerpts are passed on as hints, Yale CELI must NOT be sent to Vertex AI
+    expect(receivedDossiers[0]!.dossierText).toContain('Aktivitäten in Russland');
+    expect(receivedDossiers[0]!.dossierText).not.toContain('Yale CELI');
 
     // Before primary confirmation, AI link is a candidate and triggers zero warnings
     expect(scan1.evaluation?.effectiveStatus).toBe('unknown');
@@ -368,7 +371,7 @@ describe('Automated open-data + Gemini product research (Way A + Way B)', () => 
       .first<{ completed_count: number; prompt_tokens: number }>();
     expect(usageRow).toMatchObject({ completed_count: 1, prompt_tokens: 800 });
 
-    // Confirm candidate link via /api/review (GLEIF LEI-Register primary evidence is already attached!)
+    // The attached GLEIF record proves the company, not the brand link, so confirming needs a document
     const linkRow = await db
       .prepare(
         "SELECT id FROM product_actor_links WHERE product_id = 'prod-3800020411957' AND evidence_status = 'candidate'"
@@ -376,6 +379,20 @@ describe('Automated open-data + Gemini product research (Way A + Way B)', () => 
       .first<{ id: string }>();
     expect(linkRow?.id).toBeTruthy();
 
+    const unproven = await app.request(
+      '/api/review/statements',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          statementType: 'product_actor_link',
+          statementId: linkRow!.id,
+          action: 'confirm',
+        }),
+      },
+      env
+    );
+    expect(unproven.status).toBe(422);
     const confirmRes = await app.request(
       '/api/review/statements',
       {
@@ -385,6 +402,11 @@ describe('Automated open-data + Gemini product research (Way A + Way B)', () => 
           statementType: 'product_actor_link',
           statementId: linkRow!.id,
           action: 'confirm',
+          evidence: {
+            sourceName: 'Geschäftsbericht',
+            citationLocator: 'S. 12',
+            retrievedAt: FIXED_NOW.toISOString(),
+          },
         }),
       },
       env
@@ -526,6 +548,20 @@ describe('Automated open-data + Gemini product research (Way A + Way B)', () => 
     const linkRow = await db
       .prepare("SELECT id FROM product_actor_links WHERE product_id = 'prod-3800020411957'")
       .first<{ id: string }>();
+    const unproven = await app.request(
+      '/api/review/statements',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          statementType: 'product_actor_link',
+          statementId: linkRow!.id,
+          action: 'confirm',
+        }),
+      },
+      env
+    );
+    expect(unproven.status).toBe(422);
     const confirmRes = await app.request(
       '/api/review/statements',
       {
@@ -535,6 +571,11 @@ describe('Automated open-data + Gemini product research (Way A + Way B)', () => 
           statementType: 'product_actor_link',
           statementId: linkRow!.id,
           action: 'confirm',
+          evidence: {
+            sourceName: 'Geschäftsbericht',
+            citationLocator: 'S. 12',
+            retrievedAt: FIXED_NOW.toISOString(),
+          },
         }),
       },
       env
@@ -561,6 +602,7 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
   const wikiUrl = 'https://de.wikipedia.org/w/index.php?curid=12345&oldid=272661480';
   const yaleUrl = 'https://yale.example.test/russia';
   const gtin = '3800020411957';
+  const ARTICLE = 'Lidl ist weiterhin in Russland tätig.';
 
   const baseOwner = {
     name: 'Lidl',
@@ -757,7 +799,11 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
     expect(sentBody).not.toContain('LEGACY_UNFILTERED_TEXT');
   });
 
-  async function buildFixture(analysisRef: { current: CompanyAnalysisOutput }) {
+  async function buildFixture(
+    analysisRef: { current: CompanyAnalysisOutput },
+    clock = { now: FIXED_NOW },
+    analyzer = createMockAnalyzer(() => analysisRef.current)
+  ) {
     const db = createTestD1([...MIGRATIONS]);
     const env = makeEnv(db, {
       AI_DOC_DAILY_LIMIT: '10',
@@ -799,15 +845,22 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
               id: 'Q160746',
               labels: { de: { value: 'Lidl' } },
               lastrevid: 123,
+              sitelinks: { dewiki: { title: 'Lidl' } },
             },
+          },
+        });
+      }
+      if (u.includes('prop=extracts')) {
+        return Response.json({
+          query: {
+            pages: [{ pageid: 5, title: 'Lidl', revisions: [{ revid: 77 }], extract: ARTICLE }],
           },
         });
       }
       return new Response(null, { status: 404 });
     });
 
-    const analyzer = createMockAnalyzer(() => analysisRef.current);
-    const app = createApp({ fetchFn, now: () => FIXED_NOW, vertexCompanyAnalyzer: analyzer });
+    const app = createApp({ fetchFn, now: () => clock.now, vertexCompanyAnalyzer: analyzer });
 
     async function postJson(path: string, body: unknown) {
       const res = await app.request(
@@ -1024,7 +1077,7 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
     expect(events.some((e) => e.title === 'Orphan parent finding')).toBe(false);
   });
 
-  it('retracts obsolete auto-generated events and replaces stale candidate owner links on refresh', async () => {
+  it('removes obsolete auto-generated events and replaces stale candidate owner links on refresh', async () => {
     const analysisRef: { current: CompanyAnalysisOutput } = {
       current: {
         brandOwner: baseOwner,
@@ -1186,5 +1239,176 @@ describe('PR #6 review regressions — grounding, evidence integrity, caching, d
       .bind(evt!.id)
       .first<{ retracted_at: string | null }>();
     expect(reviewedEvt?.retracted_at).toBeNull();
+  });
+
+  const analysis = (overrides: Partial<CompanyAnalysisOutput> = {}): CompanyAnalysisOutput => ({
+    brandOwner: baseOwner,
+    parentGroup: null,
+    findings: [baseFinding],
+    checkedCriteria: [],
+    ...overrides,
+  });
+
+  it('uses Wikipedia as a hint only: never a hit, never stored as text', async () => {
+    const { postJson, db } = await buildFixture({
+      current: analysis({
+        findings: [
+          { ...baseFinding, sourceUrl: 'https://de.wikipedia.org/w/index.php?title=Lidl&oldid=77' },
+        ],
+      }),
+    });
+    await postJson(`/api/research/products/${gtin}`, { forceRefresh: true });
+    const link = await db.prepare('SELECT id FROM product_actor_links').first<{ id: string }>();
+    const confirm = await postJson('/api/review/statements', {
+      statementType: 'product_actor_link',
+      statementId: link!.id,
+      action: 'confirm',
+      evidence: {
+        sourceName: 'Handelsregister',
+        citationLocator: 'HRB 123',
+        retrievedAt: FIXED_NOW.toISOString(),
+      },
+    });
+    expect(confirm.status).toBe(200);
+
+    const event = await db
+      .prepare('SELECT procedural_status FROM events')
+      .first<{ procedural_status: string }>();
+    expect(event?.procedural_status).toBe('allegation');
+    const res = await postJson(`/api/research/products/${gtin}`, {});
+    expect(res.json.evaluation).toMatchObject({ effectiveStatus: 'unknown', hits: [] });
+
+    const evidence = await db
+      .prepare("SELECT * FROM evidence WHERE source_name = 'Wikipedia'")
+      .all<Record<string, unknown>>();
+    expect(evidence.results.length).toBeGreaterThan(0);
+    expect(JSON.stringify(evidence.results)).not.toContain(ARTICLE);
+  });
+
+  it('brings automatic links and events back when a later run finds them again, but respects a manual revoke', async () => {
+    const ref = { current: analysis() };
+    const { postJson, db } = await buildFixture(ref);
+    const refresh = () => postJson(`/api/research/products/${gtin}`, { forceRefresh: true });
+    const state = async () => ({
+      links: (
+        await db
+          .prepare('SELECT evidence_status FROM product_actor_links')
+          .all<{ evidence_status: string }>()
+      ).results.map((r) => r.evidence_status),
+      events: (
+        await db.prepare('SELECT retracted_at FROM events').all<{ retracted_at: string | null }>()
+      ).results.map((r) => r.retracted_at),
+    });
+
+    await refresh();
+    ref.current = analysis({ findings: [] });
+    await refresh();
+    expect(await state()).toEqual({ links: ['candidate'], events: [] });
+    ref.current = analysis({ brandOwner: null, findings: [] });
+    await refresh();
+    expect(await state()).toEqual({ links: [], events: [] });
+    const orphans = await db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM statement_evidence WHERE statement_type IN ('product_actor_link', 'event')"
+      )
+      .first<{ n: number }>();
+    expect(orphans?.n).toBe(0);
+
+    ref.current = analysis();
+    await refresh();
+    expect(await state()).toEqual({ links: ['candidate'], events: [null] });
+
+    const link = await db.prepare('SELECT id FROM product_actor_links').first<{ id: string }>();
+    await postJson('/api/review/statements', {
+      statementType: 'product_actor_link',
+      statementId: link!.id,
+      action: 'revoke',
+    });
+    await refresh();
+    expect((await state()).links).toEqual(['revoked']);
+  });
+
+  const scanBody = {
+    id: '44444444-4444-4444-8444-444444444444',
+    gtin,
+    scannedAt: FIXED_NOW.toISOString(),
+    readMethod: 'barcode_only',
+  };
+
+  it('records billed tokens of an unusable answer and allows new research the next day', async () => {
+    const truncated = vi.fn(async () =>
+      Response.json({
+        candidates: [{ content: { parts: [{ text: '{"brandOwner": {"name": "Li' }] } }],
+        usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 4096 },
+      })
+    );
+    const { analyzer } = makeRealAnalyzer({}, truncated);
+    const { postJson, db } = await buildFixture({ current: analysis() }, undefined, analyzer);
+    expect((await postJson('/api/scans', scanBody)).status).toBe(200);
+
+    const usage = await db
+      .prepare('SELECT status, prompt_tokens, output_tokens FROM ai_usage_log')
+      .first();
+    expect(usage).toMatchObject({ status: 'failed', prompt_tokens: 900, output_tokens: 4096 });
+    const check = await db
+      .prepare('SELECT next_check_at FROM catalog_checks WHERE found = 1')
+      .first<{ next_check_at: string }>();
+    expect(check?.next_check_at).toBe('2026-12-21T12:00:00.000Z');
+  });
+
+  it('does not start a second paid research while the first one still runs', async () => {
+    const clock = { now: FIXED_NOW };
+    let calls = 0;
+    let repeated: { status: number } | null = null;
+    const analyzer = createMockAnalyzer(async () => {
+      if (++calls === 1) {
+        clock.now = new Date(FIXED_NOW.getTime() + 60_000);
+        repeated = await fixture.postJson('/api/scans', scanBody);
+      }
+      return analysis();
+    });
+    const fixture = await buildFixture({ current: analysis() }, clock, analyzer);
+    expect((await fixture.postJson('/api/scans', scanBody)).status).toBe(200);
+    expect(repeated).toMatchObject({ status: 202 });
+    expect(calls).toBe(1);
+  });
+
+  it('keeps every donation of one printed paper and ignores private donors who share the brand name', async () => {
+    const row = (party: string, donor: string) =>
+      `<tr><td>${party}</td><td>50.000 Euro</td><td>${donor}</td><td>09.12.2026</td><td>10.12.2026 <a href="https://dserver.bundestag.de/x.pdf">21/4050</a></td></tr>`;
+    const html = `<table><tbody>${row('CDU', 'Müller Holding GmbH')}${row('FDP', 'Müller Holding GmbH')}${row('SPD', 'Dr. Erika Müller')}</tbody></table>`;
+    const { dossier } = await collectOpenDataDossier({
+      env: makeEnv(createTestD1(), { BUNDESTAG_DONATIONS_BASE_URL: 'https://bt.example.test' }),
+      fetchFn: async (input) =>
+        String(input) === 'https://bt.example.test/2026'
+          ? new Response(html)
+          : new Response(null, { status: 404 }),
+      now: () => FIXED_NOW,
+      product: {
+        id: 'p',
+        gtin,
+        name: 'Joghurt',
+        brandText: 'Müller',
+        source: 'manual',
+        sourceUpdatedAt: null,
+      },
+      brandTerms: ['Müller'],
+      brandOwnerHint: null,
+      storesHint: null,
+    });
+    expect(dossier.sources).toHaveLength(1);
+    expect(dossier.dossierText).toContain('Partei: CDU');
+    expect(dossier.dossierText).toContain('Partei: FDP');
+    expect(dossier.dossierText).not.toContain('Erika');
+  });
+
+  it('never upgrades remediated or neutral topic findings to proof', () => {
+    const status = (finding: Partial<AnalyzedFinding>) =>
+      mapFindingToEventColumns({ ...baseFinding, ...finding }, 'key').proceduralStatus;
+    for (const kind of ['topic_russia_war', 'topic_petro', 'topic_far_right'] as const) {
+      expect(status({ kind, proceduralStatus: 'remediated' })).toBe('remediated');
+      expect(status({ kind, proceduralStatus: 'neutral_registry' })).toBe('neutral_registry');
+      expect(status({ kind, proceduralStatus: 'final_ruling' })).toBe('official_disclosure');
+    }
   });
 });

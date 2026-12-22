@@ -372,6 +372,14 @@ describe('Phase 3 per-category coverage visibility', () => {
         citationLocator: 'LEI KY37LUS27QQX7BB93L28 — Nestlé S.A.',
         url: 'https://api.gleif.org/api/v1/lei-records/KY37LUS27QQX7BB93L28',
       })
+    ).toBe(false);
+
+    expect(
+      isPrimaryLinkEvidence({
+        sourceName: 'Handelsregister',
+        citationLocator: 'HRB 12345',
+        url: null,
+      })
     ).toBe(true);
   });
 });

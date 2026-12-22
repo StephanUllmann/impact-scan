@@ -1,7 +1,7 @@
 import type { Product } from '@impact-scan/shared';
 import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexCompanyAnalyzer } from '../ai/vertexCompanyAnalyzer.js';
-import { AiUsageRepository } from '../db/aiUsage.js';
+import { AiUsageRepository, dailyAiLimit, failedUsage } from '../db/aiUsage.js';
 import type { Env, WorkerDeps } from '../types.js';
 import { buildDeterministicLocalFindings } from './research/findingMapper.js';
 import { collectOpenDataDossier, splitBrandTerms } from './research/openDataCollector.js';
@@ -22,12 +22,6 @@ export interface ProductResearchOutcome {
   status: 'completed' | 'reused' | 'skipped' | 'quota_exceeded' | 'failed';
   message: string;
   errorCode: string | null;
-}
-
-function parseLimit(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 /**
@@ -144,14 +138,14 @@ export class ProductResearchService {
         sourcesChecked: collected.allSources.length,
         status: 'completed',
         message:
-          'Keine für die KI-Auswertung freigegebenen offenen Quellen (Wikidata/GLEIF/Bundestag) gefunden.',
+          'Keine für die KI-Auswertung freigegebenen offenen Quellen (Wikidata/Wikipedia/GLEIF/Bundestag) gefunden.',
         errorCode: null,
       };
     }
 
     // Reserve daily AI quota atomically BEFORE calling Vertex AI
     const aiUsage = new AiUsageRepository(this.env.DB);
-    const dailyLimit = parseLimit(this.env.AI_DOC_DAILY_LIMIT, 100);
+    const dailyLimit = dailyAiLimit(this.env, 'document_extraction');
     const slot = await aiUsage.reserveDailySlot('document_extraction', dailyLimit, nowDate);
     const requestId = `auto-research-${params.product.gtin}-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -201,10 +195,7 @@ export class ProductResearchService {
         location: analyzer.config.location,
         status: aiRes.errorCode === 'vertex_timeout' ? 'timeout' : 'failed',
         attempt: 1,
-        promptTokens: 0,
-        outputTokens: 0,
-        thoughtsTokens: 0,
-        estimatedCostMicroUsd: 0,
+        ...failedUsage(aiRes.usage),
         latencyMs: aiRes.latencyMs,
         errorCode: aiRes.errorCode,
         nowIso: doneIso,

@@ -28,6 +28,11 @@ export function createTestD1(sqlFiles: string[] = []): D1Database {
         return row as T;
       },
       async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+        return stmtObj.execute<T>();
+      },
+      // Synchronous, so a batch never interleaves with another request on this connection.
+      execute<T = Record<string, unknown>>(): D1Result<T> {
+        if (sqlite.prepare(query).columns().length === 0) return stmtObj.write<T>();
         const prepared = sqlite.prepare(query);
         const rows = prepared.all(...(boundValues as never[])) as T[];
         return {
@@ -45,6 +50,9 @@ export function createTestD1(sqlFiles: string[] = []): D1Database {
         };
       },
       async run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+        return stmtObj.execute<T>();
+      },
+      write<T = Record<string, unknown>>(): D1Result<T> {
         const prepared = sqlite.prepare(query);
         const info = prepared.run(...(boundValues as never[]));
         return {
@@ -79,7 +87,7 @@ export function createTestD1(sqlFiles: string[] = []): D1Database {
       try {
         const results: D1Result<T>[] = [];
         for (const s of statements) {
-          results.push(await s.run<T>());
+          results.push((s as unknown as { execute<R>(): D1Result<R> }).execute<T>());
         }
         sqlite.exec('COMMIT');
         return results;
