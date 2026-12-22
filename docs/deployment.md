@@ -82,12 +82,14 @@ Die Befehle nutzen die Wrangler-Anmeldung aus Schritt 1. Mit `--local` statt `--
 
 Dieser Abschnitt gilt nur für Installationen, die bisher durch Cloudflare Access geschützt sind. Lass Access eingeschaltet, bis Schritt 4 erledigt ist.
 
+> **Kein Zurück zum alten Worker nach der Migration.** Stelle nach `0008_users.sql` keine frühere Worker-Version wieder her, auch nicht über das Cloudflare-Dashboard. Der alte Worker kann dann keine Entscheidungen mehr speichern. Außerdem zeigt und löscht er Entscheidungen ohne Rücksicht darauf, welcher Person sie gehören. Behebe Fehler stattdessen mit einer neuen Version.
+
 1. Schließe alle geöffneten Instanzen der alten App. Führe `pnpm run deploy` aus. Die Ausgabe muss das vorgeschaltete Cloudflare Access bestätigen. Schlägt die Prüfung nach der Veröffentlichung fehl, bleibt der neue Worker aktiv. Lass Access eingeschaltet, behebe die Ursache und wiederhole `pnpm deploy:check`. Die Migration ordnet alle vorhandenen Entscheidungen der Person `Admin` zu. Zwischen Migration und Veröffentlichung kann der bisherige Worker kurz keine Entscheidungen speichern. Die App behält sie und überträgt sie später.
 2. Erzeuge deinen Code mit `pnpm codes create Admin --remote`.
 3. Öffne die App auf deinen Geräten und gib den Code ein. Ist die Access-Sitzung abgelaufen, öffne vorher `/api/login` auf der Worker-URL im Browser und melde dich noch einmal per PIN an. Lokale Daten bleiben beim ersten Login erhalten und gehören danach der Person, die sich anmeldet. Melde dich deshalb auf jedem Gerät mit bisherigen Daten zuerst selbst an.
 4. Öffne im selben angemeldeten Browser auf der Worker-URL `/api/me`. Die Antwort muss für `id` und `role` jeweils `admin` zeigen. Prüfe zusätzlich unter **Themen**, dass deine Ausschlüsse vorhanden sind. Die App kann diese auch offline anzeigen, deshalb belegen sie allein keine erfolgreiche Anmeldung.
 5. Schalte Access im Cloudflare-Dashboard unter **Workers & Pages → impact-scan → Access** ab und lösche die zugehörige Anwendung unter **Zero Trust → Access controls → Applications**.
-6. Führe `pnpm deploy:check` aus. Die Ausgabe muss jetzt den Login der App nennen. Ein neues privates Browserfenster muss das Code-Formular zeigen. Vergib erst danach Codes an Freunde. Kehre nach dem Anlegen persönlicher Entscheidungen für Freunde nicht zum alten Worker zurück. Er liest und löscht Entscheidungen ohne Personenzuordnung.
+6. Führe `pnpm deploy:check` aus. Die Ausgabe muss jetzt den Login der App nennen. Ein neues privates Browserfenster muss das Code-Formular zeigen. Vergib erst danach Codes an Freunde.
 
 `CF_ACCESS_TEAM_DOMAIN` und `CF_ACCESS_AUD` in `packages/worker/production.local.json` haben keine Wirkung mehr und können entfallen.
 
@@ -116,4 +118,4 @@ pnpm run deploy
 pnpm deploy:check
 ```
 
-Auf einem neuen Rechner erzeugt `pnpm setup:production` die lokale Konfiguration erneut. Bei einer abweichenden D1-ID prüfe zuerst das Konto und die Datenbank im Dashboard. Falls die Veröffentlichung nach den Migrationen scheitert, bleiben erfolgreich angewandte Migrationen bestehen. Behebe den gemeldeten Fehler und wiederhole das Deployment ohne erneuten Datenimport.
+Auf einem neuen Rechner erzeugt `pnpm setup:production` die lokale Konfiguration erneut. Bei einer abweichenden D1-ID prüfe zuerst das Konto und die Datenbank im Dashboard. Falls die Veröffentlichung nach den Migrationen scheitert, bleiben erfolgreich angewandte Migrationen bestehen. Behebe den gemeldeten Fehler und wiederhole das Deployment ohne erneuten Datenimport. Eine Rückkehr zu einer Worker-Version ohne persönliche Zugangscodes ist nicht möglich, siehe [Umstellung von Cloudflare Access](#umstellung-von-cloudflare-access).

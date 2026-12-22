@@ -5,22 +5,31 @@ export function LoginForm({
   login,
   online,
 }: {
-  /** Resolves to false if the device holds data of another person that must be deleted first. */
-  login: (code: string, replacePerson: boolean) => Promise<boolean>;
+  /**
+   * Resolves to null after signing in, or to the person whose data must be deleted first.
+   * Pass that person as `replaceOwner` once the user has confirmed.
+   */
+  login: (code: string, replaceOwner: string | null) => Promise<string | null>;
   online: boolean;
 }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [otherPerson, setOtherPerson] = useState(false);
+  const [otherPerson, setOtherPerson] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  async function submit(replacePerson: boolean) {
+  async function submit(replaceOwner: string | null) {
     setBusy(true);
     setError('');
     try {
-      if (await login(code, replacePerson)) return;
-      setOtherPerson(true);
+      const owner = await login(code, replaceOwner);
+      if (!owner) return;
+      setOtherPerson(owner);
+      if (replaceOwner) {
+        setError(
+          'Inzwischen gehören die Daten auf diesem Gerät einer anderen Person. Sie wurden nicht gelöscht. Bitte neu entscheiden.'
+        );
+      }
       input.current?.focus(); // The focused button is replaced by the question.
     } catch (err) {
       setError(
@@ -40,7 +49,7 @@ export function LoginForm({
       onSubmit={(e) => {
         e.preventDefault();
         // Deleting needs its own click, not a second Enter.
-        if (!otherPerson) void submit(false);
+        if (!otherPerson) void submit(null);
       }}
     >
       <div className="stack" style={{ flex: 1 }}>
@@ -68,7 +77,7 @@ export function LoginForm({
             autoComplete="current-password"
             required
             maxLength={128}
-            readOnly={otherPerson}
+            readOnly={otherPerson !== null}
             aria-invalid={error !== ''}
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -82,7 +91,8 @@ export function LoginForm({
                 className="btn btn--sm"
                 disabled={busy}
                 onClick={() => {
-                  setOtherPerson(false);
+                  setOtherPerson(null);
+                  setError('');
                   input.current?.focus();
                 }}
               >
@@ -92,7 +102,7 @@ export function LoginForm({
                 type="button"
                 className="btn btn--sm"
                 disabled={!online || busy}
-                onClick={() => void submit(true)}
+                onClick={() => void submit(otherPerson)}
               >
                 Daten löschen und anmelden
               </button>

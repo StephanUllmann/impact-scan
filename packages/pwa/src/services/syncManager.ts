@@ -44,6 +44,8 @@ export async function performScan(params: {
   gtin: string;
   rawMark?: string | null;
   readMethod?: ReadMethod;
+  /** The person whose data the calling tab shows. */
+  owner: string | null;
   apiClient: ImpactScanApiClient;
   isOnline: boolean;
   /** Called when a stored answer can be shown while the server still checks. */
@@ -90,11 +92,11 @@ export async function performScan(params: {
   };
 
   if (resolved) {
-    await saveScanEntry(pendingDraft);
+    await saveScanEntry(pendingDraft, params.owner);
     return { entry: pendingDraft, reused: false, authRequired: false };
   }
 
-  const { entry, reused } = await createOrReusePendingScan(pendingDraft);
+  const { entry, reused } = await createOrReusePendingScan(pendingDraft, params.owner);
   if (!params.isOnline || reused) {
     return { entry, reused, authRequired: entry.syncState === 'auth_required' };
   }

@@ -17,6 +17,7 @@ import {
 } from '../src/services/syncManager.js';
 import {
   clearAllLocalData,
+  getDeviceUserId,
   getPendingOcrImage,
   getScanEntry,
   installVerifiedSnapshot,
@@ -92,7 +93,7 @@ async function makePhase2Snapshot(): Promise<SnapshotPayload> {
 describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-pack correction', () => {
   beforeEach(async () => {
     resetDbHandleForTests();
-    await clearAllLocalData();
+    await clearAllLocalData(await getDeviceUserId());
     await installVerifiedSnapshot(await makePhase2Snapshot(), NOW.toISOString());
   });
 
@@ -239,12 +240,14 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
 
     // Scan two separate packs of the same GTIN
     const pack1 = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '2000000000084',
       apiClient,
       isOnline: false,
       now: () => NOW,
     });
     const pack2 = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '2000000000084',
       apiClient,
       isOnline: false,
@@ -301,6 +304,7 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
       fetchFn: async () => new Response('offline', { status: 503 }),
     });
     const scan = await performScan({
+      owner: await getDeviceUserId(),
       gtin: '2000000000084',
       apiClient,
       isOnline: false,
@@ -360,7 +364,13 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
     'ignores stale OCR writes after %s',
     async (action) => {
       const apiClient = makeClient();
-      const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+      const { entry } = await performScan({
+        owner: await getDeviceUserId(),
+        gtin,
+        apiClient,
+        isOnline: false,
+        now,
+      });
       const scanId = entry.id;
       let finish!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -388,7 +398,7 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
       } else if (action === 'replace') {
         await submitLabelPhotoForScan({ ...photo, isOnline: false });
       } else if (action === 'clear') {
-        await clearAllLocalData();
+        await clearAllLocalData(await getDeviceUserId());
       } else {
         await dismissOcrProposalForScan({ scanId, now });
       }
@@ -402,7 +412,13 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
 
   it('A03: polls a live job, retries an expired one and recovers a completed response without resending', async () => {
     const apiClient = makeClient();
-    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const { entry } = await performScan({
+      owner: await getDeviceUserId(),
+      gtin,
+      apiClient,
+      isOnline: false,
+      now,
+    });
     const post = vi.spyOn(apiClient, 'submitScanOcr').mockRejectedValue(new Error('response lost'));
     const { entry: pending } = await submitLabelPhotoForScan({
       scanId: entry.id,
@@ -430,7 +446,13 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
 
   it('A04: retries the original barcode request before syncing a correction made while deferred', async () => {
     const apiClient = makeClient();
-    const { entry } = await performScan({ gtin: '4006381333931', apiClient, isOnline: false, now });
+    const { entry } = await performScan({
+      owner: await getDeviceUserId(),
+      gtin: '4006381333931',
+      apiClient,
+      isOnline: false,
+      now,
+    });
     const scan = {
       id: entry.id,
       gtin: entry.gtin,
@@ -485,7 +507,13 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
 
   it('orders two confirmations on the same scan even when they share a timestamp', async () => {
     const apiClient = makeClient();
-    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const { entry } = await performScan({
+      owner: await getDeviceUserId(),
+      gtin,
+      apiClient,
+      isOnline: false,
+      now,
+    });
     let finish!: () => void;
     const gate = new Promise<void>((resolve) => {
       finish = resolve;
@@ -539,7 +567,13 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
 
   it('releases the local photo when recovery finds a terminal OCR failure', async () => {
     const apiClient = makeClient();
-    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const { entry } = await performScan({
+      owner: await getDeviceUserId(),
+      gtin,
+      apiClient,
+      isOnline: false,
+      now,
+    });
     const post = vi.spyOn(apiClient, 'submitScanOcr').mockRejectedValue(new Error('response lost'));
     const { entry: pending } = await submitLabelPhotoForScan({
       scanId: entry.id,
@@ -560,7 +594,13 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
 
   it('does not attach a manual correction to an unsent image or accept a superseded proposal', async () => {
     const apiClient = makeClient();
-    const { entry } = await performScan({ gtin, apiClient, isOnline: false, now });
+    const { entry } = await performScan({
+      owner: await getDeviceUserId(),
+      gtin,
+      apiClient,
+      isOnline: false,
+      now,
+    });
     const photo = { scanId: entry.id, imageBlob: SAMPLE_BLOB, apiClient, isOnline: false, now };
     const first = await submitLabelPhotoForScan(photo);
     const second = await submitLabelPhotoForScan(photo);

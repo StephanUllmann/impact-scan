@@ -114,11 +114,13 @@ export async function syncSnapshotFromServer(
  * active rule profile, and personal decisions (A11, A12, A17).
  */
 export async function reevaluateHistoryLocally(now: () => Date = () => new Date()): Promise<void> {
-  const [snapshot, ruleProfile, decisions, history] = await Promise.all([
+  // Read the history first. If the person changes before the rules are read, these entries are
+  // gone and the updates below do nothing, so one person's rules never rate another's scans.
+  const history = await listScanHistory();
+  const [snapshot, ruleProfile, decisions] = await Promise.all([
     getActiveSnapshot(),
     getRuleProfile(),
     listLocalDecisions(),
-    listScanHistory(),
   ]);
 
   const evalDate = now().toISOString();
