@@ -90,7 +90,7 @@ export class ImpactScanApiClient {
 
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.includes('application/json') && response.status !== 304) {
-      if (contentType.includes('text/html')) {
+      if (response.status !== 403 && contentType.includes('text/html')) {
         throw new AccessExpiredError();
       }
       throw new ApiError(response.status, 'unexpected_content_type', 'Unerwartete Serverantwort.');

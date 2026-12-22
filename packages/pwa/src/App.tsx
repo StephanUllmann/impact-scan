@@ -76,6 +76,8 @@ export function App() {
   const scanCounter = useRef(0);
   const profileQueue = useRef(Promise.resolve());
   const profileVersion = useRef(0);
+  // Reset form drafts and camera input along with the data in IndexedDB.
+  const [deviceReset, setDeviceReset] = useState(0);
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
 
   const refreshLocalState = useCallback(async () => {
@@ -411,13 +413,17 @@ export function App() {
     [refreshLocalState]
   );
 
-  const handleClearDevice = useCallback(async () => {
-    await clearAllLocalData();
-    setLatestScanId(null);
-    setDetailEntryId(null);
-    setBannerError(null);
-    await refreshLocalState();
-  }, [refreshLocalState]);
+  const handleClearDevice = useCallback(
+    async (nextUserId?: string) => {
+      await clearAllLocalData(nextUserId);
+      setDeviceReset((value) => value + 1);
+      setLatestScanId(null);
+      setDetailEntryId(null);
+      setBannerError(null);
+      await refreshLocalState();
+    },
+    [refreshLocalState]
+  );
 
   /** Returns false if the device holds data of another person and `replacePerson` is not set. */
   const handleLogin = useCallback(
@@ -426,10 +432,7 @@ export function App() {
       if (!login.signedIn) {
         if (!replacePerson) return false;
         // Clear first: the new login must never meet the old data, even if this is interrupted.
-        await clearAllLocalData(login.user.id);
-        setLatestScanId(null);
-        setDetailEntryId(null);
-        await refreshLocalState();
+        await handleClearDevice(login.user.id);
         await apiClient.login({ code, deviceUserId: login.user.id });
       }
       await claimDevice(login.user.id);
@@ -437,7 +440,7 @@ export function App() {
       await triggerSync(false);
       return true;
     },
-    [apiClient, refreshLocalState, triggerSync]
+    [apiClient, handleClearDevice, triggerSync]
   );
 
   const pendingCount = history.filter(hasPendingWork).length;
@@ -477,6 +480,7 @@ export function App() {
 
         {tab === 'scan' && (
           <ScannerView
+            key={deviceReset}
             latestScan={latestScan}
             checkingGtin={checkingGtin}
             paused={detailEntry !== null}
@@ -489,6 +493,7 @@ export function App() {
 
         {tab === 'history' && (
           <HistoryView
+            key={deviceReset}
             entries={history}
             topics={ruleProfile.topics}
             isOnline={isOnline}
@@ -500,6 +505,7 @@ export function App() {
 
         {tab === 'rules' && (
           <RulesView
+            key={deviceReset}
             ruleProfile={ruleProfile}
             actors={snapshot?.data.actors ?? []}
             events={snapshot?.data.events}
@@ -513,6 +519,7 @@ export function App() {
 
         {tab === 'data' && (
           <DataSyncView
+            key={deviceReset}
             coverageOptions={coverageOptions}
             snapshot={snapshot}
             lastSyncAt={lastSyncAt}

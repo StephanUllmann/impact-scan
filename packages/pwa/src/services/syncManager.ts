@@ -161,7 +161,9 @@ async function uploadCurrentScan(
   now: () => Date
 ): Promise<ScanUpload> {
   // The caller's copy may be older than an upload that has finished since.
-  const entry = (await getScanEntry(listed.id)) ?? listed;
+  const entry = await getScanEntry(listed.id);
+  // A person switch may have cleared the queue while another scan was uploading.
+  if (!entry) return { entry: listed, authRequired: false, needSnapshotRefresh: false };
   if (!hasOpenScan(entry)) return { entry, authRequired: false, needSnapshotRefresh: false };
   const nowDate = now();
   const nowIso = nowDate.toISOString();

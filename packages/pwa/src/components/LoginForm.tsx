@@ -48,8 +48,9 @@ export function LoginForm({
           {otherPerson ? (
             <>
               <strong>Auf diesem Gerät liegen Daten einer anderen Person.</strong> Wenn du
-              fortfährst, werden Verlauf, Themen, Entscheidungen und noch nicht übertragene
-              Änderungen auf diesem Gerät endgültig gelöscht.
+              fortfährst, werden alle lokalen Daten endgültig gelöscht. Dazu gehören Verlauf,
+              Themen, Entscheidungen, offene Scans, Etikettenfotos und noch nicht übertragene
+              Änderungen.
             </>
           ) : (
             <>

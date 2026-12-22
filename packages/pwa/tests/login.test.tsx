@@ -20,7 +20,7 @@ import {
   listScanHistory,
   saveLocalDecision,
 } from '../src/storage/db.js';
-import { performScan } from '../src/services/syncManager.js';
+import { performScan, runFullSync } from '../src/services/syncManager.js';
 
 const decision = (note: string): PersonalDecision => ({
   id: 'override-product-2000000000107',
@@ -141,6 +141,21 @@ it('asks for the code, reports a wrong one and keeps local data on the first log
   );
 });
 
+it('opens saved data offline without contacting the server', async () => {
+  const server = await startServer();
+  await claimDevice('admin');
+  await saveLocalDecision(decision('offline gespeichert'));
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  try {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Themen/ }));
+    expect(await screen.findByText('offline gespeichert')).toBeTruthy();
+    expect(server.calls).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 it('keeps local changes when the same person signs in with a new code', async () => {
   const server = await startServer();
   await claimDevice('admin');
@@ -162,21 +177,42 @@ it('deletes the data of the previous person only after confirmation and never up
 
   await signIn('friend-code');
   expect(await screen.findByText(/Daten einer anderen Person/)).toBeTruthy();
+  expect(screen.getByText(/offene Scans/)).toBeTruthy();
   fireEvent.submit(screen.getByRole('form', { name: 'Anmelden' }));
   fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
   expect(await listLocalDecisions()).toMatchObject([{ note: 'privat' }]);
   expect(server.cookie).toBeNull();
 
+  fireEvent.click(screen.getByRole('button', { name: /Themen/ }));
+  fireEvent.change(screen.getByLabelText('Eigenes Thema'), { target: { value: 'alter Entwurf' } });
   await signIn('friend-code');
   fireEvent.click(await screen.findByRole('button', { name: 'Daten löschen und anmelden' }));
   await loginGone();
   await waitFor(async () =>
     expect(await listLocalDecisions()).toMatchObject([{ note: 'vom Freund' }])
   );
+  expect(screen.queryByDisplayValue('alter Entwurf')).toBeNull();
   expect(await getDeviceUserId()).toBe('friend');
   expect(await listScanHistory()).toEqual([]);
   expect(server.decisions).toMatchObject({ admin: [], friend: [{ note: 'vom Freund' }] });
   expect(server.calls.some((c) => c.startsWith('PUT'))).toBe(false);
+});
+
+it('skips scans cleared by a person switch while another upload is running', async () => {
+  const server = await startServer();
+  server.cookie = 'admin';
+  const apiClient = new ImpactScanApiClient();
+  for (const gtin of ['4006381333931', '2000000000107']) {
+    await performScan({ gtin, apiClient, isOnline: false });
+  }
+  server.intercept = async (call) => {
+    if (call !== 'POST /api/scans') return;
+    await clearAllLocalData('friend');
+    server.cookie = 'friend';
+  };
+  await runFullSync({ apiClient });
+  expect(server.calls.filter((call) => call === 'POST /api/scans')).toHaveLength(1);
+  expect(await listScanHistory()).toEqual([]);
 });
 
 it.each([
@@ -227,6 +263,12 @@ it('hides admin areas from friends and does not treat a 403 as an expired login'
   const refused = new ImpactScanApiClient().listPendingReviews();
   await expect(refused).rejects.toThrow(ApiError);
   await expect(refused).rejects.toMatchObject({ status: 403, message: 'Nur für Admins.' });
+
+  const htmlDenied = new ImpactScanApiClient({
+    fetchFn: async () =>
+      new Response('', { status: 403, headers: { 'Content-Type': 'text/html' } }),
+  });
+  await expect(htmlDenied.listPendingReviews()).rejects.toMatchObject({ status: 403 });
 
   server.calls = [];
   const view = render(<App />);
