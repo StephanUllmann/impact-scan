@@ -135,8 +135,8 @@ export function selectRelevantWikipediaExcerpt(fullText: string, maxChars = 10_0
 }
 
 /**
- * Queries Wikidata (CC0 structured claims) and German Wikipedia revision metadata.
- * Strictly stores ONLY pageId + revisionId + URL for Wikipedia (never copies article text or images).
+ * Queries Wikidata (CC0 structured claims) and Wikipedia.
+ * D1 stores ONLY pageId + revisionId + URL for Wikipedia. Article excerpts stay in memory for the model.
  */
 export class WikidataClient {
   constructor(
@@ -224,25 +224,12 @@ export class WikidataClient {
     };
   }
 
-  async fetchEntity(qid: string): Promise<WikidataLookupResult> {
-    const cleanQid = qid.trim().toUpperCase();
-    const url = `${this.wikidataApiBase}?action=wbgetentities&ids=${encodeURIComponent(
-      cleanQid
-    )}&languages=de|en&props=labels|aliases|claims|sitelinks|info&format=json`;
-
-    const res = await this.fetchJson(url);
-    if (!res.ok) {
-      return res.rateLimited
-        ? { status: 'rate_limited', retryAfterSeconds: res.retryAfterSeconds }
-        : { status: 'transient_error', errorCode: res.errorCode, retryAfterSeconds: 60 };
-    }
-
-    const body = res.data as { entities?: Record<string, RawWikidataEntity> };
-    const entity = body.entities?.[cleanQid];
-    if (!entity || entity.missing !== undefined) {
-      return { status: 'not_found', qid: cleanQid };
-    }
-
+  /** Reads names and ownership claims, then resolves the labels of all referenced items. */
+  private async resolveEntity(
+    cleanQid: string,
+    entity: RawWikidataEntity,
+    extraQids: string[] = []
+  ): Promise<{ candidate: WikidataEntityCandidate; labels: Map<string, string> }> {
     const nowIso = this.now().toISOString();
     const label = entity.labels?.de?.value || entity.labels?.en?.value || cleanQid;
     const aliases = Array.from(
@@ -282,7 +269,9 @@ export class WikidataClient {
     // Batch-resolve target labels if any claims exist
     const labelMap = new Map<string, string>();
     const people = new Set<string>();
-    const targetQids = Array.from(new Set(rawClaims.map((c) => c.targetQid))).slice(0, 50);
+    const targetQids = Array.from(
+      new Set([...rawClaims.map((c) => c.targetQid), ...extraQids])
+    ).slice(0, 50);
     if (targetQids.length > 0) {
       const labelsUrl = `${this.wikidataApiBase}?action=wbgetentities&ids=${encodeURIComponent(
         targetQids.join('|')
@@ -315,11 +304,6 @@ export class WikidataClient {
       nowIso
     );
 
-    const dewikiTitle = entity.sitelinks?.dewiki?.title ?? null;
-    const wikipediaDe = dewikiTitle
-      ? await this.fetchDeWikipediaRevision(dewikiTitle, nowIso)
-      : null;
-
     const revId =
       typeof entity.lastrevid === 'number' && entity.lastrevid > 0 ? entity.lastrevid : 0;
     const sourceUrl =
@@ -328,18 +312,48 @@ export class WikidataClient {
         : `https://www.wikidata.org/wiki/${encodeURIComponent(cleanQid)}`;
 
     return {
-      status: 'found',
-      entity: {
+      candidate: {
         qid: cleanQid,
         revisionId: revId,
         label,
         aliases,
         claims: evaluatedClaims,
-        wikipediaDe,
+        wikipediaDe: null,
         sourceUrl,
         retrievedAt: nowIso,
       },
+      labels: labelMap,
     };
+  }
+
+  async fetchEntity(qid: string): Promise<WikidataLookupResult> {
+    const cleanQid = qid.trim().toUpperCase();
+    const url = `${this.wikidataApiBase}?action=wbgetentities&ids=${encodeURIComponent(
+      cleanQid
+    )}&languages=de|en&props=labels|aliases|claims|sitelinks|info&format=json`;
+
+    const res = await this.fetchJson(url);
+    if (!res.ok) {
+      return res.rateLimited
+        ? { status: 'rate_limited', retryAfterSeconds: res.retryAfterSeconds }
+        : { status: 'transient_error', errorCode: res.errorCode, retryAfterSeconds: 60 };
+    }
+
+    const body = res.data as { entities?: Record<string, RawWikidataEntity> };
+    const entity = body.entities?.[cleanQid];
+    if (!entity || entity.missing !== undefined) {
+      return { status: 'not_found', qid: cleanQid };
+    }
+
+    const { candidate } = await this.resolveEntity(cleanQid, entity);
+    const dewikiTitle = entity.sitelinks?.dewiki?.title;
+    if (dewikiTitle) {
+      candidate.wikipediaDe = await this.fetchDeWikipediaRevision(
+        dewikiTitle,
+        candidate.retrievedAt
+      );
+    }
+    return { status: 'found', entity: candidate };
   }
 
   async searchEntities(
@@ -423,43 +437,6 @@ export class WikidataClient {
     const entity = body.entities?.[cleanQid];
     if (!entity || entity.missing !== undefined) return null;
 
-    const nowIso = this.now().toISOString();
-    const label = entity.labels?.de?.value || entity.labels?.en?.value || cleanQid;
-    const description = entity.descriptions?.de?.value || entity.descriptions?.en?.value || null;
-    const aliases = Array.from(
-      new Set(
-        [
-          ...(entity.aliases?.de ?? []).map((a) => a.value ?? ''),
-          ...(entity.aliases?.en ?? []).map((a) => a.value ?? ''),
-        ].filter(Boolean)
-      )
-    );
-
-    const rawClaims: Array<{
-      property: WikidataProperty;
-      targetQid: string;
-      rank: WikidataClaimRank;
-      validFrom: string | null;
-      validTo: string | null;
-      referenceUrls: string[];
-    }> = [];
-
-    for (const prop of TARGET_PROPERTIES) {
-      const list = entity.claims?.[prop] ?? [];
-      for (const claim of list) {
-        const val = claim.mainsnak?.datavalue?.value as { id?: unknown } | undefined;
-        if (!val || typeof val.id !== 'string' || !/^Q\d+$/.test(val.id)) continue;
-        rawClaims.push({
-          property: prop,
-          targetQid: val.id,
-          rank: normalizeRank(claim.rank),
-          validFrom: extractWikidataTime(claim.qualifiers?.P580),
-          validTo: extractWikidataTime(claim.qualifiers?.P582),
-          referenceUrls: extractReferenceUrls(claim.references),
-        });
-      }
-    }
-
     const leiVal = entity.claims?.P1278?.[0]?.mainsnak?.datavalue?.value;
     const lei =
       typeof leiVal === 'string' && /^[A-Z0-9]{20}$/i.test(leiVal.trim())
@@ -480,79 +457,24 @@ export class WikidataClient {
       entity.claims?.P159?.[0]?.mainsnak?.datavalue?.value as { id?: unknown } | undefined
     )?.id;
 
-    const qidsToResolve = Array.from(
-      new Set([
-        ...rawClaims.map((c) => c.targetQid),
-        ...industryQids,
-        ...(typeof hqQid === 'string' && /^Q\d+$/.test(hqQid) ? [hqQid] : []),
-      ])
-    ).slice(0, 50);
-
-    const labelMap = new Map<string, string>();
-    const people = new Set<string>();
-    if (qidsToResolve.length > 0) {
-      const labelsUrl = `${this.wikidataApiBase}?action=wbgetentities&ids=${encodeURIComponent(
-        qidsToResolve.join('|')
-      )}&languages=de|en&props=labels|claims&format=json`;
-      const labelsRes = await this.fetchJson(labelsUrl);
-      if (labelsRes.ok) {
-        const entities =
-          (labelsRes.data as { entities?: Record<string, RawWikidataEntity> }).entities ?? {};
-        for (const [id, ent] of Object.entries(entities)) {
-          const l = ent.labels?.de?.value || ent.labels?.en?.value;
-          if (l) labelMap.set(id, l);
-          if (
-            ent.claims?.P31?.some(
-              (row) =>
-                row.rank !== 'deprecated' &&
-                (row.mainsnak?.datavalue?.value as { id?: string })?.id === 'Q5'
-            )
-          )
-            people.add(id);
-        }
-      }
-    }
-
-    const evaluatedClaims = evaluateWikidataClaims(
-      rawClaims.map((c) => ({
-        ...c,
-        targetLabel: labelMap.get(c.targetQid) ?? c.targetQid,
-        targetIsPerson: people.has(c.targetQid),
-      })),
-      nowIso
-    );
-
-    const dewikiTitle = entity.sitelinks?.dewiki?.title ?? null;
-    const enwikiTitle = entity.sitelinks?.enwiki?.title ?? null;
-    const revId =
-      typeof entity.lastrevid === 'number' && entity.lastrevid > 0 ? entity.lastrevid : 0;
-    const sourceUrl =
-      revId > 0
-        ? `https://www.wikidata.org/w/index.php?title=${encodeURIComponent(cleanQid)}&oldid=${revId}`
-        : `https://www.wikidata.org/wiki/${encodeURIComponent(cleanQid)}`;
+    const { candidate, labels } = await this.resolveEntity(cleanQid, entity, [
+      ...industryQids,
+      ...(typeof hqQid === 'string' && /^Q\d+$/.test(hqQid) ? [hqQid] : []),
+    ]);
 
     return {
       qid: cleanQid,
-      revisionId: revId,
-      label,
-      description,
-      aliases,
+      revisionId: candidate.revisionId,
+      label: candidate.label,
+      description: entity.descriptions?.de?.value || entity.descriptions?.en?.value || null,
+      aliases: candidate.aliases,
       lei,
       inceptionYear,
-      industryLabels: industryQids.map((id) => labelMap.get(id) ?? id),
-      headquartersLabel: typeof hqQid === 'string' ? (labelMap.get(hqQid) ?? null) : null,
-      dewikiTitle,
-      enwikiTitle,
-      entity: {
-        qid: cleanQid,
-        revisionId: revId,
-        label,
-        aliases,
-        claims: evaluatedClaims,
-        wikipediaDe: null,
-        sourceUrl,
-        retrievedAt: nowIso,
-      },
+      industryLabels: industryQids.map((id) => labels.get(id) ?? id),
+      headquartersLabel: typeof hqQid === 'string' ? (labels.get(hqQid) ?? null) : null,
+      dewikiTitle: entity.sitelinks?.dewiki?.title ?? null,
+      enwikiTitle: entity.sitelinks?.enwiki?.title ?? null,
+      entity: candidate,
     };
   }
 

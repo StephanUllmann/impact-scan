@@ -7,6 +7,15 @@ export function slugId(raw: string): string {
     .slice(0, 64);
 }
 
+export function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export function addDaysIso(iso: string, days: number): string {
   const ms = Date.parse(iso);
   return new Date((Number.isFinite(ms) ? ms : Date.now()) + days * 86_400_000).toISOString();

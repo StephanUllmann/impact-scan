@@ -364,8 +364,8 @@ export function DataSyncView({
             <div>
               <strong>Alle lokalen Daten löschen?</strong>
               <div style={{ marginTop: '0.25rem' }}>
-                Entfernt Offline-Stand, Verlauf, offene Aufträge, lokale Regeln und Cache auf diesem
-                Gerät unwiderruflich.
+                Entfernt Offline-Stand, Verlauf, offene Aufträge und lokale Regeln auf diesem Gerät
+                unwiderruflich.
               </div>
               <div className="input-row" style={{ marginTop: '0.625rem' }}>
                 <button

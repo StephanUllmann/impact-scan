@@ -1,5 +1,5 @@
 import type { Actor, ResearchJob, ResearchScope } from '@impact-scan/shared';
-import { slugId } from './researchUtils.js';
+import { parseJsonSafe, slugId } from './researchUtils.js';
 
 export interface ResearchJobRow {
   id: string;
@@ -15,15 +15,6 @@ export interface ResearchJobRow {
   retry_after_seconds: number | null;
   created_at: string;
   updated_at: string;
-}
-
-function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
 }
 
 function toResearchJob(row: ResearchJobRow): ResearchJob {

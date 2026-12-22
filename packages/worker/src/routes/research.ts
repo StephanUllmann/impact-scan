@@ -14,7 +14,7 @@ import {
 } from '@impact-scan/shared';
 import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexDocumentExtractor } from '../ai/vertexDocumentExtractor.js';
-import { AiUsageRepository } from '../db/aiUsage.js';
+import { AiUsageRepository, dailyAiLimit, failedUsage } from '../db/aiUsage.js';
 import { DocumentJobs } from '../db/documentJobs.js';
 import { ReviewRepository } from '../db/reviewRepository.js';
 import { SourceRepository } from '../db/sourceRepository.js';
@@ -27,21 +27,8 @@ import { LobbyregisterClient } from '../services/lobbyregisterClient.js';
 import { lookupCatalog } from '../services/catalog.js';
 import { ProductResearchService } from '../services/productResearch.js';
 import { WikidataClient } from '../services/wikidataClient.js';
+import { sha256Hex } from '../services/research/findingMapper.js';
 import type { Env, WorkerDeps } from '../types.js';
-
-function parseLimit(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
-
-async function sha256Text(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
 
 export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps = {}) {
   const fetchFn: typeof fetch = deps.fetchFn ?? ((input, init) => fetch(input, init));
@@ -673,8 +660,9 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     const req = parsed.data;
-    const contentSha256 = await sha256Text(
-      `${req.documentType}|${req.sourceName}|${req.documentReference}|${req.textExcerpt}`
+    const contentSha256 = await sha256Hex(
+      `${req.documentType}|${req.sourceName}|${req.documentReference}|${req.textExcerpt}`,
+      64
     );
     const repo = new DocumentJobs(c.env.DB);
     const aiUsage = new AiUsageRepository(c.env.DB);
@@ -730,7 +718,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
     }
 
     // Reserve separate `document_extraction` daily quota atomically BEFORE calling Vertex AI
-    const docDailyLimit = parseLimit(c.env.AI_DOC_DAILY_LIMIT, 20);
+    const docDailyLimit = dailyAiLimit(c.env, 'document_extraction');
     const slot = await aiUsage.reserveDailySlot('document_extraction', docDailyLimit, nowDate);
     if (!slot.allowed) {
       await aiUsage.recordAttempt({
@@ -794,10 +782,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
         location: extractor.config.location,
         status: extRes.errorCode === 'vertex_timeout' ? 'timeout' : 'failed',
         attempt: lock.row.attempts,
-        promptTokens: 0,
-        outputTokens: 0,
-        thoughtsTokens: 0,
-        estimatedCostMicroUsd: 0,
+        ...failedUsage(extRes.usage),
         latencyMs: extRes.latencyMs,
         errorCode: extRes.errorCode,
         nowIso: finishedIso,

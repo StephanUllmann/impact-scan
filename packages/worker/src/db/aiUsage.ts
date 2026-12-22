@@ -1,10 +1,29 @@
-import type { AiUsageFeatureSummary, AiUsageSummary } from '@impact-scan/shared';
+import type { AiUsageFeatureSummary, AiUsageSummary, OcrTokenUsage } from '@impact-scan/shared';
+import type { Env } from '../types.js';
 
 export type AiFeature = 'ocr' | 'document_extraction';
 
 export type ReserveSlotResult =
   | { allowed: true; usageDate: string; reservedCount: number }
   | { allowed: false; usageDate: string; retryAfterSeconds: number };
+
+/** Daily limit per feature. Every caller and the usage view must read it here. */
+export function dailyAiLimit(env: Env, feature: AiFeature): number {
+  const [raw, fallback] =
+    feature === 'ocr' ? [env.AI_OCR_DAILY_LIMIT, 50] : [env.AI_DOC_DAILY_LIMIT, 100];
+  const n = Number.parseInt(raw ?? '', 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/** Token and cost columns for a failed call. Zero when Vertex never answered. */
+export function failedUsage(usage: OcrTokenUsage | undefined) {
+  return {
+    promptTokens: usage?.promptTokens ?? 0,
+    outputTokens: usage?.outputTokens ?? 0,
+    thoughtsTokens: usage?.thoughtsTokens ?? 0,
+    estimatedCostMicroUsd: usage?.estimatedCostMicroUsd ?? 0,
+  };
+}
 
 function utcDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);

@@ -52,6 +52,34 @@ export interface MappedEventColumns {
   donationJson: string | null;
 }
 
+/** Keeps statuses that must not count as proof. */
+function topicStatus(
+  status: AnalyzedFinding['proceduralStatus']
+): MappedEventColumns['proceduralStatus'] {
+  return status === 'allegation' || status === 'remediated' || status === 'neutral_registry'
+    ? status
+    : 'official_disclosure';
+}
+
+/**
+ * What a source can prove on its own, whatever status the model reports.
+ * 'remediated' and 'neutral_registry' are capped too: later steps can count them as proof.
+ */
+function capStatusBySource(finding: AnalyzedFinding, sourceName: string): AnalyzedFinding {
+  if (finding.kind === 'info' || finding.kind === 'lobbying') return finding;
+
+  const provable =
+    sourceName === 'Wikipedia'
+      ? false
+      : sourceName === 'Wikidata' || sourceName === 'GLEIF LEI-Register'
+        ? finding.kind === 'topic_petro'
+        : sourceName === 'Deutscher Bundestag – Großspenden'
+          ? (finding.kind === 'political_donation' || finding.kind === 'topic_far_right') &&
+            finding.donationRecipient !== null
+          : true;
+  return provable ? finding : { ...finding, proceduralStatus: 'allegation' };
+}
+
 /**
  * Maps a validated finding to D1 event columns without ever fabricating unknown dates.
  */
@@ -68,8 +96,7 @@ export function mapFindingToEventColumns(
     return {
       category: 'other',
       eventType: `${ownerPrefix}support:russia_war`,
-      proceduralStatus:
-        finding.proceduralStatus === 'allegation' ? 'allegation' : 'official_disclosure',
+      proceduralStatus: topicStatus(finding.proceduralStatus),
       occurredOn: null,
       periodStart: start ?? occurred,
       periodEnd: end,
@@ -80,8 +107,7 @@ export function mapFindingToEventColumns(
     return {
       category: 'other',
       eventType: `${ownerPrefix}support:petro`,
-      proceduralStatus:
-        finding.proceduralStatus === 'allegation' ? 'allegation' : 'official_disclosure',
+      proceduralStatus: topicStatus(finding.proceduralStatus),
       occurredOn: null,
       periodStart: start ?? occurred,
       periodEnd: end,
@@ -110,7 +136,9 @@ export function mapFindingToEventColumns(
         category: 'political_donation',
         eventType: finding.isOwnerAct ? 'owner_donation' : 'corporate_donation',
         proceduralStatus:
-          finding.proceduralStatus === 'allegation' ? 'allegation' : 'official_disclosure',
+          finding.proceduralStatus === 'allegation' || finding.proceduralStatus === 'remediated'
+            ? finding.proceduralStatus
+            : 'official_disclosure',
         occurredOn: occurred ?? start,
         periodStart: null,
         periodEnd: null,
@@ -122,8 +150,7 @@ export function mapFindingToEventColumns(
     return {
       category: 'other',
       eventType: `${ownerPrefix}support:far_right`,
-      proceduralStatus:
-        finding.proceduralStatus === 'allegation' ? 'allegation' : 'official_disclosure',
+      proceduralStatus: topicStatus(finding.proceduralStatus),
       occurredOn: null,
       periodStart: start ?? occurred,
       periodEnd: end,
@@ -299,14 +326,17 @@ export async function prepareFindingsForPersistence(params: {
   const prepared: PreparedFinding[] = [];
   const seenEventIds = new Set<string>();
 
-  for (const finding of params.findings) {
-    if (finding.actorTarget === 'parent_group' && !params.parentActorId) {
+  for (const rawFinding of params.findings) {
+    if (rawFinding.actorTarget === 'parent_group' && !params.parentActorId) {
       continue;
     }
-    const srcMeta = params.sourcesByUrl.get(finding.sourceUrl);
+    const srcMeta = params.sourcesByUrl.get(rawFinding.sourceUrl);
     if (!srcMeta) {
       continue;
     }
+    // Wikipedia is used for companies only, never for claims about private owners.
+    if (srcMeta.sourceName === 'Wikipedia' && rawFinding.isOwnerAct) continue;
+    const finding = capStatusBySource(rawFinding, srcMeta.sourceName);
 
     const targetActorId =
       finding.actorTarget === 'parent_group' ? params.parentActorId! : params.brandActorId;

@@ -16,6 +16,9 @@ export interface BundestagDonationRow {
 export const DEFAULT_BUNDESTAG_DONATIONS_BASE_URL =
   'https://www.bundestag.de/parlament/praesidium/parteienfinanzierung/fundstellen50000';
 
+const LEGAL_FORM_RE =
+  /\b(?:\w*mbH|\w*[Gg]esellschaft|AG|SE|KG|KGaA|OHG|UG|GbR|eG|Ltd|Inc|Stiftung|Verband)\b|\be\.\s?[VK]\.|\bS\.\s?A\.|\bB\.\s?V\./;
+
 function decodeHtml(raw: string): string {
   return raw
     .replace(/&shy;/gi, '')
@@ -196,6 +199,8 @@ export class BundestagDonationsClient {
       for (const row of rows) {
         const hit = targets.some((t) => {
           if (row.normalizedDonor === t) return true;
+          // A shared surname must not link a private donor to a brand such as "Müller".
+          if (!LEGAL_FORM_RE.test(row.donorName)) return false;
           const donorTokens = row.normalizedDonor.split(' ');
           const targetTokens = t.split(' ');
           if (targetTokens.length === 1 && targetTokens[0]!.length >= 5) {
