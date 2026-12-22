@@ -160,7 +160,7 @@ export async function uploadSingleOcrJob(
     if (err instanceof AccessExpiredError) {
       return finish({
         state: 'auth_required',
-        errorCode: 'access_session_expired',
+        errorCode: 'login_required',
         message: err.message,
       });
     }

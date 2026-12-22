@@ -8,11 +8,11 @@ import {
 } from '@impact-scan/shared';
 import { insertManualEvidence } from '../db/manualEvidence.js';
 import { publishVersion } from '../db/repository.js';
-import type { Env } from '../types.js';
+import type { AppEnv } from '../types.js';
 
 type Proof = OwnershipReport['publisher']['evidence'];
 
-export function registerOwnershipRoutes(app: Hono<{ Bindings: Env }>, now: () => Date) {
+export function registerOwnershipRoutes(app: Hono<AppEnv>, now: () => Date) {
   app.post('/api/imports/ownership', async (c) => {
     const parsed = OwnershipReportSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)

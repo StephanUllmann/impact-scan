@@ -26,114 +26,13 @@ function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
   return {
     DB: db,
     ALLOW_DEV_AUTH: 'true',
-    CF_ACCESS_TEAM_DOMAIN: '',
-    CF_ACCESS_AUD: '',
     OFF_USER_AGENT: 'impact-scan-test/0.1',
     OFF_API_BASE_URL: 'https://off.example.test',
     ...overrides,
   };
 }
 
-function base64UrlEncode(data: Uint8Array | string): string {
-  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-describe('Worker API & Cloudflare Access integration', () => {
-  it('enforces Cloudflare Access JWT verification in production mode and verifies RS256 tokens', async () => {
-    const db = createTestD1([...MIGRATIONS, ...LOCAL_SEEDS]);
-
-    // Generate real ephemeral RSA keypair for Access JWKS test
-    const keyPair = await crypto.subtle.generateKey(
-      {
-        name: 'RSASSA-PKCS1-v1_5',
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: 'SHA-256',
-      },
-      true,
-      ['sign', 'verify']
-    );
-    const pubJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
-    const jwksFetch: typeof fetch = async (input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/cdn-cgi/access/certs')) {
-        return new Response(JSON.stringify({ keys: [{ ...pubJwk, kid: 'k1', alg: 'RS256' }] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response('not found', { status: 404 });
-    };
-
-    const app = createApp({ fetchFn: jwksFetch, now: () => FIXED_NOW });
-    const prodEnv = makeEnv(db, {
-      ALLOW_DEV_AUTH: 'false',
-      CF_ACCESS_TEAM_DOMAIN: 'myteam.cloudflareaccess.com',
-      CF_ACCESS_AUD: 'aud-impact-scan-123',
-    });
-
-    const nowSec = Math.floor(FIXED_NOW.getTime() / 1000);
-    const claims = { aud: ['aud-impact-scan-123'], exp: nowSec + 3600, email: 'user@example.com' };
-    const sign = async (
-      payload: object,
-      key = keyPair.privateKey,
-      header: object = { alg: 'RS256', kid: 'k1' }
-    ) => {
-      const input = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
-      const signature = await crypto.subtle.sign(
-        'RSASSA-PKCS1-v1_5',
-        key,
-        new TextEncoder().encode(input)
-      );
-      return `${input}.${base64UrlEncode(new Uint8Array(signature))}`;
-    };
-    const request = (headers: Record<string, string>) =>
-      app.request('/api/snapshot/meta', { headers }, prodEnv);
-
-    // Missing JWT -> 401 access_session_expired
-    const unauth = await request({});
-    expect(unauth.status).toBe(401);
-    expect(await unauth.json()).toMatchObject({ error: 'access_session_expired' });
-
-    // Valid RS256 JWT -> 200, from the header or the Access cookie
-    const jwt = await sign(claims);
-    expect((await request({ 'Cf-Access-Jwt-Assertion': jwt })).status).toBe(200);
-    expect((await request({ Cookie: `other=1; CF_Authorization=${jwt}` })).status).toBe(200);
-
-    const attacker = await crypto.subtle.generateKey(
-      {
-        name: 'RSASSA-PKCS1-v1_5',
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: 'SHA-256',
-      },
-      true,
-      ['sign', 'verify']
-    );
-    const [header, , signature] = jwt.split('.');
-    const tampered = base64UrlEncode(JSON.stringify({ ...claims, email: 'other@example.com' }));
-    const rejected: Array<[reason: string, token: string]> = [
-      ['invalid_signature', await sign(claims, attacker.privateKey)],
-      ['invalid_signature', `${header}.${tampered}.${signature}`],
-      ['unsupported_alg', await sign(claims, undefined, { alg: 'none', kid: 'k1' })],
-      ['unknown_kid', await sign(claims, undefined, { alg: 'RS256', kid: 'k2' })],
-      ['invalid_audience', await sign({ ...claims, aud: ['aud-other-app'] })],
-      ['invalid_audience', await sign({ ...claims, aud: undefined })],
-      ['token_expired', await sign({ ...claims, exp: nowSec })],
-      ['token_expired', await sign({ ...claims, exp: undefined })],
-      ['token_not_yet_valid', await sign({ ...claims, nbf: nowSec + 61 })],
-      ['malformed_jwt', 'not-a-jwt'],
-    ];
-    for (const [reason, token] of rejected) {
-      const response = await request({ 'Cf-Access-Jwt-Assertion': token });
-      expect(response.status, reason).toBe(401);
-      expect(await response.json()).toMatchObject({ error: 'access_session_expired', reason });
-    }
-  });
-
+describe('Worker API', () => {
   it('publishes only the four real products in production and refuses to overwrite a live snapshot', async () => {
     const db = createTestD1([...MIGRATIONS, PRODUCTS_PATH]);
     const app = createApp({ now: () => FIXED_NOW });
@@ -507,12 +406,6 @@ describe('Catalog freshness and durable scan claims', () => {
       const result = (await (await api.get('/api/lookup?gtin=' + gtin)).json()) as LookupResponse;
       expect(result.evidence.some((e) => e.datasetId === gtin)).toBe(true);
     }
-  });
-
-  it('routes a successful Access login back to the app', async () => {
-    const res = await setupCatalog().get('/api/login');
-    expect(res.status).toBe(302);
-    expect(res.headers.get('Location')).toBe('/');
   });
 
   it('reuses the published digest without reading the whole catalog, invalidates on change', async () => {

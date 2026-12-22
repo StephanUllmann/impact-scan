@@ -6,7 +6,7 @@ web
 
 ## Users
 
-Eine Privatperson in Deutschland, die im Supermarkt vor dem Regal steht: Telefon in einer Hand, Produkt in der anderen, wenig Zeit, oft schlechtes Netz. Deutschsprachig. Die App ist privat und durch Cloudflare Access geschützt.
+Eine Privatperson in Deutschland, die im Supermarkt vor dem Regal steht: Telefon in einer Hand, Produkt in der anderen, wenig Zeit, oft schlechtes Netz. Deutschsprachig. Die App ist privat. Der Betreiber und wenige Freunde melden sich mit einem persönlichen Zugangscode an, der ein Jahr gilt. Themen und Entscheidungen sind persönlich, Produkte und Belege gemeinsam.
 
 ## Product Purpose
 

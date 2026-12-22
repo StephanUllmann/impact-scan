@@ -22,7 +22,6 @@ import {
   type ProductType,
   type CatalogScope,
   type ProductActorLink,
-  type ScanJobResponse,
   type SnapshotData,
   type StatementEvidenceLink,
 } from '@impact-scan/shared';
@@ -44,7 +43,6 @@ export interface ScanJobRow {
   scanned_at: string;
   status: 'queued' | 'processing' | 'completed' | 'failed';
   catalog_lookup_status: 'local_hit' | 'off_hit' | 'off_not_found' | 'off_deferred' | 'skipped';
-  result_json: string | null;
   error_code: string | null;
   retry_after_seconds: number | null;
   attempts: number;
@@ -328,11 +326,12 @@ export class ImpactScanRepository {
     };
   }
 
-  async listPersonalDecisions(): Promise<PersonalDecision[]> {
+  async listPersonalDecisions(userId: string): Promise<PersonalDecision[]> {
     const res = await this.db
       .prepare(
-        'SELECT id, target_type, target_id, decision_kind, override_status, donation_rule_json, note, created_at, updated_at FROM personal_decisions ORDER BY updated_at DESC'
+        'SELECT id, target_type, target_id, decision_kind, override_status, donation_rule_json, note, created_at, updated_at FROM personal_decisions WHERE user_id = ? ORDER BY updated_at DESC'
       )
+      .bind(userId)
       .all<Record<string, unknown>>();
 
     return (res.results ?? []).map((r) => ({
@@ -351,13 +350,16 @@ export class ImpactScanRepository {
     }));
   }
 
-  async upsertPersonalDecision(decision: PersonalDecision): Promise<PersonalDecision> {
+  async upsertPersonalDecision(
+    userId: string,
+    decision: PersonalDecision
+  ): Promise<PersonalDecision> {
     await this.db
       .prepare(
         `INSERT INTO personal_decisions
-         (id, target_type, target_id, decision_kind, override_status, donation_rule_json, note, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
+         (user_id, id, target_type, target_id, decision_kind, override_status, donation_rule_json, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, id) DO UPDATE SET
            target_type = excluded.target_type,
            target_id = excluded.target_id,
            decision_kind = excluded.decision_kind,
@@ -367,6 +369,7 @@ export class ImpactScanRepository {
            updated_at = excluded.updated_at`
       )
       .bind(
+        userId,
         decision.id,
         decision.targetType,
         decision.targetId,
@@ -381,8 +384,11 @@ export class ImpactScanRepository {
     return decision;
   }
 
-  async deletePersonalDecision(id: string): Promise<boolean> {
-    const res = await this.db.prepare('DELETE FROM personal_decisions WHERE id = ?').bind(id).run();
+  async deletePersonalDecision(userId: string, id: string): Promise<boolean> {
+    const res = await this.db
+      .prepare('DELETE FROM personal_decisions WHERE user_id = ? AND id = ?')
+      .bind(userId, id)
+      .run();
     return (res.meta?.changes ?? 0) > 0;
   }
 
@@ -437,7 +443,6 @@ export class ImpactScanRepository {
     attempt: number;
     status: ScanJobRow['status'];
     catalogLookupStatus: ScanJobRow['catalog_lookup_status'];
-    result: ScanJobResponse | null;
     errorCode: string | null;
     retryAfterSeconds: number | null;
     nowIso: string;
@@ -447,7 +452,6 @@ export class ImpactScanRepository {
         `UPDATE scan_jobs
          SET status = ?,
              catalog_lookup_status = ?,
-             result_json = ?,
              error_code = ?,
              retry_after_seconds = ?,
              lock_expires_at = ?,
@@ -457,7 +461,6 @@ export class ImpactScanRepository {
       .bind(
         params.status,
         params.catalogLookupStatus,
-        params.result ? JSON.stringify(params.result) : null,
         params.errorCode,
         params.retryAfterSeconds,
         params.retryAfterSeconds
@@ -793,22 +796,14 @@ export class ImpactScanRepository {
     gtin: string;
     rawMark: string | null;
     readMethod: 'barcode_only' | 'manual_mark' | 'ocr';
-    result: ScanJobResponse;
     nowIso: string;
   }): Promise<void> {
     await this.db
       .prepare(
-        `UPDATE scan_jobs SET raw_mark = ?, read_method = ?, result_json = ?, updated_at = ?
+        `UPDATE scan_jobs SET raw_mark = ?, read_method = ?, result_json = NULL, updated_at = ?
        WHERE id = ? AND gtin = ? AND status = 'completed'`
       )
-      .bind(
-        params.rawMark,
-        params.readMethod,
-        JSON.stringify(params.result),
-        params.nowIso,
-        params.scanId,
-        params.gtin
-      )
+      .bind(params.rawMark, params.readMethod, params.nowIso, params.scanId, params.gtin)
       .run();
   }
 

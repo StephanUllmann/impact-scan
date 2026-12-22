@@ -13,13 +13,14 @@
     "lint:css": "stylelint \"packages/**/*.css\"",
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
-    "test": "node --test scripts/production.test.mjs && pnpm --filter @impact-scan/shared build && pnpm -r test",
+    "test": "node --test \"scripts/*.test.mjs\" && pnpm --filter @impact-scan/shared build && pnpm -r test",
     "db:migrate:local": "pnpm --filter @impact-scan/worker db:migrate:local",
     "db:seed:local": "pnpm --filter @impact-scan/worker db:seed:local",
     "setup:production": "node scripts/production.mjs setup:production",
     "db:seed:remote": "node scripts/production.mjs db:seed:remote",
     "deploy": "node scripts/production.mjs deploy",
-    "deploy:check": "node scripts/production.mjs deploy:check"
+    "deploy:check": "node scripts/production.mjs deploy:check",
+    "codes": "node scripts/access-codes.mjs"
   },
   "devDependencies": {
     "oxfmt": "^0.83.0",

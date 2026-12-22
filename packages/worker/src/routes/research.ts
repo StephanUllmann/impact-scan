@@ -28,9 +28,9 @@ import { lookupCatalog } from '../services/catalog.js';
 import { ProductResearchService } from '../services/productResearch.js';
 import { WikidataClient } from '../services/wikidataClient.js';
 import { sha256Hex } from '../services/research/findingMapper.js';
-import type { Env, WorkerDeps } from '../types.js';
+import type { AppEnv, Env, WorkerDeps } from '../types.js';
 
-export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps = {}) {
+export function registerResearchRoutes(app: Hono<AppEnv>, deps: WorkerDeps = {}) {
   const fetchFn: typeof fetch = deps.fetchFn ?? ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => new Date());
 
@@ -118,7 +118,7 @@ export function registerResearchRoutes(app: Hono<{ Bindings: Env }>, deps: Worke
 
     const [updatedData, decisions, meta] = await Promise.all([
       repo.loadFullSnapshotData(),
-      repo.listPersonalDecisions(),
+      repo.listPersonalDecisions(c.get('user').id),
       repo.getSnapshotMetaRow(),
     ]);
     const updatedProduct = updatedData.products.find((p) => p.gtin === gtinCheck.gtin) ?? product;

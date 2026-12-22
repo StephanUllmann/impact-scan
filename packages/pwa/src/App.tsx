@@ -10,10 +10,12 @@ import {
   type RuleProfile,
   type SnapshotPayload,
   type StatementReviewRequest,
+  type User,
 } from '@impact-scan/shared';
 import { DataSyncView } from './components/DataSyncView.js';
 import { DetailSheet } from './components/DetailSheet.js';
 import { HistoryView } from './components/HistoryView.js';
+import { LoginForm } from './components/LoginForm.js';
 import { RulesView } from './components/RulesView.js';
 import { ScannerView } from './components/ScannerView.js';
 import { syncDecisions } from './services/decisionSync.js';
@@ -28,7 +30,9 @@ import {
   syncSnapshotFromServer,
 } from './services/syncManager.js';
 import {
+  claimDevice,
   clearAllLocalData,
+  getDeviceUserId,
   hasPendingWork,
   deleteLocalDecision,
   getActiveSnapshot,
@@ -52,6 +56,8 @@ export function App() {
   );
   const [isSyncing, setIsSyncing] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const isAdmin = user?.role === 'admin';
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<SnapshotPayload | null>(null);
@@ -93,13 +99,19 @@ export function App() {
       setIsSyncing(true);
       try {
         const report = await runFullSync({ apiClient, forceRetry });
-        setAuthRequired(report.authRequired);
+        // An unreachable server says nothing about the login. Keep the form and typed code.
+        if (report.authRequired || report.user) {
+          setAuthRequired(report.authRequired);
+          setUser(report.user);
+        }
         setBannerError(report.errorMessage);
         if (!report.authRequired) {
           apiClient
             .getAiUsage()
             .then(setAiUsage)
             .catch(() => {});
+        }
+        if (report.user?.role === 'admin') {
           apiClient
             .listPendingReviews()
             .then(setPendingReviews)
@@ -173,7 +185,7 @@ export function App() {
               .catch(() => {});
           },
         });
-        setAuthRequired(res.authRequired);
+        if (res.authRequired) setAuthRequired(true);
         await refreshLocalState();
         if (scanNo === scanCounter.current) setLatestScanId(res.entry.id);
       } catch (err) {
@@ -203,7 +215,7 @@ export function App() {
           apiClient,
           isOnline,
         });
-        setAuthRequired(res.authRequired);
+        if (res.authRequired) setAuthRequired(true);
         if (isOnline && !res.authRequired) {
           apiClient
             .getAiUsage()
@@ -231,7 +243,7 @@ export function App() {
           apiClient,
           isOnline,
         });
-        setAuthRequired(res.authRequired);
+        if (res.authRequired) setAuthRequired(true);
         if (isOnline && !res.authRequired) {
           apiClient
             .getAiUsage()
@@ -404,9 +416,29 @@ export function App() {
     setLatestScanId(null);
     setDetailEntryId(null);
     setBannerError(null);
-    setAuthRequired(false);
     await refreshLocalState();
   }, [refreshLocalState]);
+
+  /** Returns false if the device holds data of another person and `replacePerson` is not set. */
+  const handleLogin = useCallback(
+    async (code: string, replacePerson: boolean): Promise<boolean> => {
+      const login = await apiClient.login({ code, deviceUserId: await getDeviceUserId() });
+      if (!login.signedIn) {
+        if (!replacePerson) return false;
+        // Clear first: the new login must never meet the old data, even if this is interrupted.
+        await clearAllLocalData(login.user.id);
+        setLatestScanId(null);
+        setDetailEntryId(null);
+        await refreshLocalState();
+        await apiClient.login({ code, deviceUserId: login.user.id });
+      }
+      await claimDevice(login.user.id);
+      setAuthRequired(false);
+      await triggerSync(false);
+      return true;
+    },
+    [apiClient, refreshLocalState, triggerSync]
+  );
 
   const pendingCount = history.filter(hasPendingWork).length;
 
@@ -432,17 +464,7 @@ export function App() {
             Kein Netz. Gespeicherte Produkte werden trotzdem geprüft.
           </p>
         )}
-        {authRequired && (
-          <div className="banner" role="alert">
-            <div>
-              <strong>Anmeldung abgelaufen.</strong> Offene Scans bleiben auf diesem Gerät
-              gespeichert und werden nach erneuter Anmeldung fortgesetzt.
-            </div>
-            <a className="btn btn--sm" href="/api/login">
-              Anmelden
-            </a>
-          </div>
-        )}
+        {authRequired && <LoginForm login={handleLogin} online={isOnline} />}
 
         {bannerError && !authRequired && (
           <div className="banner" role="alert">
@@ -499,12 +521,16 @@ export function App() {
             pendingCount={pendingCount}
             lastError={bannerError}
             aiUsage={aiUsage}
-            pendingReviews={pendingReviews}
+            pendingReviews={isAdmin ? pendingReviews : []}
             onSyncNow={() => triggerSync(true)}
-            onImportOwnership={async (report) => {
-              await apiClient.importOwnership(report);
-              await triggerSync(false);
-            }}
+            onImportOwnership={
+              isAdmin
+                ? async (report) => {
+                    await apiClient.importOwnership(report);
+                    await triggerSync(false);
+                  }
+                : undefined
+            }
             onReviewStatement={handleReviewStatement}
             onClearDevice={handleClearDevice}
           />

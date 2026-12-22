@@ -1,4 +1,4 @@
-import { catalogState, type ReadMethod } from '@impact-scan/shared';
+import { catalogState, type ReadMethod, type User } from '@impact-scan/shared';
 import {
   createOrReusePendingScan,
   getActiveSnapshot,
@@ -35,6 +35,8 @@ export interface SyncReport {
   flushedCount: number;
   pendingCount: number;
   authRequired: boolean;
+  /** Null if the server could not confirm who is signed in. */
+  user: User | null;
   errorMessage: string | null;
 }
 
@@ -281,6 +283,7 @@ export async function runFullSync(params: {
   let snapshotVersion: string | null = (await getActiveSnapshot())?.meta.version ?? null;
   let flushedCount = 0;
   let authRequired = false;
+  let user: User | null = null;
   let errorMessage: string | null = null;
 
   try {
@@ -299,7 +302,7 @@ export async function runFullSync(params: {
   // Decision changes are independent of whether the catalog changed or passed validation.
   if (!authRequired) {
     try {
-      await syncDecisions(params.apiClient);
+      user = await syncDecisions(params.apiClient);
     } catch (err) {
       authRequired = err instanceof AccessExpiredError;
       errorMessage ??= err instanceof Error ? err.message : 'Regelabgleich fehlgeschlagen.';
@@ -413,6 +416,7 @@ export async function runFullSync(params: {
     flushedCount,
     pendingCount,
     authRequired,
+    user,
     errorMessage,
   };
 }

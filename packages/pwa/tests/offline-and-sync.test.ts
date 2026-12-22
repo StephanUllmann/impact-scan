@@ -174,6 +174,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const apiClient = new ImpactScanApiClient({
       fetchFn: async (input, init) => {
         const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
         if (url.endsWith('/api/snapshot/meta')) {
           return new Response(JSON.stringify(snap.meta), {
@@ -269,6 +270,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const apiClient = new ImpactScanApiClient({
       fetchFn: async (input, init) => {
         const url = String(input);
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
         if (url.endsWith('/api/snapshot/meta')) return Response.json(snap.meta);
         if (!url.endsWith('/api/scans')) return Response.json({}, { status: 404 });
@@ -338,7 +340,7 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     await scan;
   });
 
-  it('A03: preserves pending scan across Access 401 expiry and resumes with identical scan ID after re-login', async () => {
+  it('A03: preserves pending scan across a 401 and resumes with identical scan ID after re-login', async () => {
     const snap = await makeValidSnapshot('v1');
     await installVerifiedSnapshot(snap, FIXED_NOW.toISOString());
 
@@ -348,12 +350,13 @@ describe('PWA offline storage, atomic snapshot swap, and queue resumption (A01â€
     const apiClient = new ImpactScanApiClient({
       fetchFn: async (input, init) => {
         if (!authenticated) {
-          return new Response(JSON.stringify({ error: 'access_session_expired' }), {
+          return new Response(JSON.stringify({ error: 'login_required' }), {
             status: 401,
             headers: { 'Content-Type': 'application/json' },
           });
         }
         const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
         if (url.endsWith('/api/snapshot/meta')) {
           return new Response(JSON.stringify(snap.meta), {
@@ -563,6 +566,7 @@ describe('Durable personal decision sync', () => {
       fetchFn: async (url, init) => {
         if (String(url).endsWith('/meta')) return Response.json(snap.meta);
         if (String(url).endsWith('/snapshot')) return Response.json(snap);
+        if (String(url).endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (String(url).endsWith('/decisions')) return Response.json({ decisions: server });
         methods.push(init!.method!);
         if (fail) return Response.json({}, { status: 503 });
@@ -609,6 +613,7 @@ it('retains a newer local edit made while the previous write was in flight', asy
   const apiClient = new ImpactScanApiClient({
     fetchFn: async (url, init) => {
       if (String(url).endsWith('/meta')) return Response.json(snap.meta);
+      if (String(url).endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
       if (init?.method === 'PUT') {
         server = { ...override, ...JSON.parse(String(init.body)) };
         writes.push(server.note!);
@@ -634,6 +639,7 @@ it('A03 recovers the completed job after a lost response using GET without anoth
     fetchFn: async (url, init) => {
       const path = String(url);
       if (path.endsWith('/meta')) return Response.json(snap.meta);
+      if (path.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
       if (path.endsWith('/decisions')) return Response.json({ decisions: [] });
       requests.push(path);
       if (init?.method === 'POST') throw new TypeError('Response lost');
@@ -709,7 +715,7 @@ it('migrates pending rules from the original IndexedDB schema and clears the out
   const migrated = await getLocalDb(name);
   expect(await migrated.get('personal_decisions', override.id)).toEqual(override);
   expect(await migrated.get('decision_changes', override.id)).toMatchObject({ decision: override });
-  await clearAllLocalData(migrated);
+  await clearAllLocalData(null, migrated);
   expect(await migrated.count('decision_changes')).toBe(0);
   migrated.close();
 });
@@ -767,6 +773,7 @@ it('replays a migrated catalog miss into the same local entry and reopens the bo
   const apiClient = new ImpactScanApiClient({
     fetchFn: async (input) => {
       const url = String(input);
+      if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
       if (url.endsWith('/api/decisions')) return Response.json({ decisions: [] });
       if (url.endsWith('/api/snapshot/meta')) return Response.json(snapshot.meta);
       if (url.endsWith('/api/snapshot')) return Response.json(snapshot);

@@ -10,7 +10,7 @@ const base = JSON.parse(readFileSync(join(worker, 'wrangler.json'), 'utf8'));
 const [db] = base.d1_databases;
 const settingsFile = 'production.local.json';
 
-function run(args, accountId) {
+export function run(args, accountId) {
   const wrangler = args[0] === 'wrangler';
   const json = args.includes('--json');
   const result = spawnSync('pnpm', wrangler ? ['exec', ...args] : args, {
@@ -86,39 +86,25 @@ function setup(path, command) {
     database = findDb();
   }
   checkDatabase(database?.uuid);
-  const settings = {
-    accountId,
-    databaseId: database.uuid,
-    CF_ACCESS_TEAM_DOMAIN: '',
-    CF_ACCESS_AUD: '',
-  };
+  const settings = { accountId, databaseId: database.uuid };
   writeFileSync(path, JSON.stringify(settings, null, 2) + '\n', { flag: 'wx' });
-  console.log(
-    `Bitte CF_ACCESS_TEAM_DOMAIN und CF_ACCESS_AUD in packages/worker/${settingsFile} ergänzen.`
-  );
+  console.log(`packages/worker/${settingsFile} angelegt.`);
 }
 
-function productionConfig({ accountId, databaseId, CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD }) {
+function productionConfig({ accountId, databaseId }) {
   checkAccount(accountId);
   checkDatabase(databaseId);
-  if (
-    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/.test(CF_ACCESS_TEAM_DOMAIN) ||
-    !/^[a-f0-9]{64}$/.test(CF_ACCESS_AUD) ||
-    /^0+$/.test(CF_ACCESS_AUD)
-  ) {
-    throw new Error(`CF_ACCESS_TEAM_DOMAIN und CF_ACCESS_AUD in ${settingsFile} prüfen.`);
-  }
   return {
     ...base,
     account_id: accountId,
     workers_dev: true,
     preview_urls: false,
     d1_databases: [{ ...db, database_id: databaseId }],
-    vars: { ...base.vars, ALLOW_DEV_AUTH: 'false', CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD },
+    vars: { ...base.vars, ALLOW_DEV_AUTH: 'false' },
   };
 }
 
-async function checkAccess(config, command, request) {
+async function checkLogin(config, command, request) {
   // Resolve the target from the same account used for migrations and deployment.
   const { token } = command(['wrangler', 'auth', 'token', '--json'], config.account_id);
   if (!token) throw new Error('Bitte mit Wrangler anmelden.');
@@ -134,24 +120,49 @@ async function checkAccess(config, command, request) {
   if (!subdomain || !/^[a-z0-9-]+$/.test(subdomain))
     throw new Error('workers.dev-Subdomain im Cloudflare-Konto prüfen.');
   const origin = `https://${config.name}.${subdomain}.workers.dev`;
-  for (const path of ['/', '/api/health', '/api/snapshot/meta']) {
+  let guard;
+  for (const path of ['/api/snapshot/meta', '/api/decisions']) {
     const result = await request(origin + path, {
       headers: { Accept: 'text/html' },
       redirect: 'manual',
       signal: AbortSignal.timeout(15000),
     });
     const location = new URL(result.headers.get('location') || '/', origin);
-    if (
-      ![302, 303, 307].includes(result.status) ||
-      location.origin !== `https://${config.vars.CF_ACCESS_TEAM_DOMAIN}` ||
-      !location.pathname.startsWith('/cdn-cgi/access/login/')
-    ) {
+    const access =
+      [302, 303, 307].includes(result.status) &&
+      location.hostname.endsWith('.cloudflareaccess.com') &&
+      location.pathname.startsWith('/cdn-cgi/access/login/');
+    if (!access && result.status !== 401) {
       throw new Error(
-        `Keine Weiterleitung zum erwarteten Access-Login für ${origin}${path} (HTTP ${result.status}).`
+        `Anonyme Anfrage an ${origin}${path} wurde nicht abgewiesen (HTTP ${result.status}).`
       );
     }
+    guard = access ? 'das vorgeschaltete Cloudflare Access' : 'den Login der App';
   }
-  console.log(`Access-Login unter ${origin} erreichbar. Angemeldeten Zugriff im Browser prüfen.`);
+  console.log(`${origin} weist anonyme Anfragen durch ${guard} ab.`);
+}
+
+/** Runs `work` with a Wrangler that is bound to the checked production account and database. */
+export async function withProduction({ dir = worker, command = run }, work) {
+  const path = join(dir, settingsFile);
+  if (!existsSync(path)) throw new Error('Bitte zuerst pnpm setup:production ausführen.');
+  const config = productionConfig(JSON.parse(readFileSync(path, 'utf8')));
+  const file = join(dir, `wrangler.production-${randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(config), { flag: 'wx' });
+  try {
+    const wrangler = (...args) =>
+      command(['wrangler', ...args, '--config', file], config.account_id);
+    const checkRemote = () => {
+      const database = wrangler('d1', 'list', '--json').find(
+        (row) => row.name === db.database_name
+      );
+      if (database?.uuid !== config.d1_databases[0].database_id)
+        throw new Error('D1-ID oder Konto stimmt nicht.');
+    };
+    return await work({ config, wrangler, checkRemote });
+  } finally {
+    unlinkSync(file);
+  }
 }
 
 export async function production(args, { dir = worker, command = run, request = fetch } = {}) {
@@ -162,28 +173,20 @@ export async function production(args, { dir = worker, command = run, request = 
     args.length > (dryRun ? 2 : 1)
   )
     throw new Error('Unbekannter Produktionsbefehl oder Option.');
-  const path = join(dir, settingsFile);
-  if (action === 'setup:production') return setup(path, command);
-  if (!existsSync(path)) throw new Error('Bitte zuerst pnpm setup:production ausführen.');
-  const config = productionConfig(JSON.parse(readFileSync(path, 'utf8')));
-  if (action === 'deploy') {
-    for (const script of ['test', 'typecheck', 'build']) command(['run', script]);
-  }
-  const file = join(dir, `wrangler.production-${randomUUID()}.json`);
-  writeFileSync(file, JSON.stringify(config), { flag: 'wx' });
-  try {
-    const wrangler = (...wranglerArgs) =>
-      command(['wrangler', ...wranglerArgs, '--config', file], config.account_id);
+  if (action === 'setup:production') return setup(join(dir, settingsFile), command);
+  await withProduction({ dir, command }, async ({ config, wrangler, checkRemote }) => {
+    if (action === 'deploy') {
+      for (const script of ['test', 'typecheck', 'build']) command(['run', script]);
+    }
     if (dryRun) return wrangler('deploy', '--dry-run');
-    const database = wrangler('d1', 'list', '--json').find((row) => row.name === db.database_name);
-    if (database?.uuid !== config.d1_databases[0].database_id)
-      throw new Error('D1-ID oder Konto stimmt nicht.');
-    await checkAccess(config, command, request);
+    checkRemote();
     if (action === 'deploy') {
       wrangler('d1', 'migrations', 'apply', db.binding, '--remote', '-y');
       wrangler('deploy');
-      return;
+      // The published version has to refuse anonymous requests, not the one it replaced.
+      return checkLogin(config, command, request);
     }
+    await checkLogin(config, command, request);
     const [result] = wrangler(
       'd1',
       'execute',
@@ -201,9 +204,7 @@ export async function production(args, { dir = worker, command = run, request = 
     if (products !== 0 || checks !== 0 || snapshots !== 0)
       throw new Error('Import nur bei leerem Katalog möglich.');
     wrangler('d1', 'execute', db.binding, '--remote', '--file=./seeds/0001_products.sql', '-y');
-  } finally {
-    unlinkSync(file);
-  }
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

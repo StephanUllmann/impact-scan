@@ -1,4 +1,6 @@
 import {
+  LoginResponseSchema,
+  UserSchema,
   AiUsageSummarySchema,
   ConfirmScanObservationResponseSchema,
   OcrJobResponseSchema,
@@ -8,6 +10,9 @@ import {
   SnapshotMetaSchema,
 } from '@impact-scan/shared';
 import type {
+  LoginRequest,
+  LoginResponse,
+  User,
   OwnershipReport,
   ManualProduct,
   AiUsageSummary,
@@ -25,7 +30,7 @@ import type {
 } from '@impact-scan/shared';
 
 export class AccessExpiredError extends Error {
-  constructor(message = 'Access-Sitzung abgelaufen. Bitte erneut anmelden.') {
+  constructor(message = 'Anmeldung fehlt oder ist abgelaufen. Bitte erneut anmelden.') {
     super(message);
     this.name = 'AccessExpiredError';
   }
@@ -74,13 +79,12 @@ export class ImpactScanApiClient {
       },
     });
 
-    // Cloudflare Access redirects unauthenticated requests with 302 -> opaqueredirect
-    if (
-      response.type === 'opaqueredirect' ||
-      response.status === 302 ||
-      response.status === 401 ||
-      response.status === 403
-    ) {
+    if (response.status === 401) {
+      const body = (await response.json().catch(() => null)) as { message?: string } | null;
+      throw new AccessExpiredError(body?.message);
+    }
+    // A login service in front of the app redirects instead (302 -> opaqueredirect).
+    if (response.type === 'opaqueredirect' || response.status === 302) {
       throw new AccessExpiredError();
     }
 
@@ -112,6 +116,19 @@ export class ImpactScanApiClient {
     };
   }
 
+  async login(req: LoginRequest): Promise<LoginResponse> {
+    const res = await this.requestJson<LoginResponse>('/api/login', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+    return LoginResponseSchema.parse(res.data);
+  }
+
+  async getMe(): Promise<User> {
+    const res = await this.requestJson<User>('/api/me');
+    return UserSchema.parse(res.data);
+  }
+
   async getSnapshotMeta(): Promise<SnapshotMeta> {
     const res = await this.requestJson<SnapshotMeta>('/api/snapshot/meta');
     return SnapshotMetaSchema.parse(res.data);
@@ -135,25 +152,34 @@ export class ImpactScanApiClient {
     return ScanJobResponseSchema.parse(res.data);
   }
 
-  async listDecisions(): Promise<PersonalDecision[]> {
-    const res = await this.requestJson<{ decisions: PersonalDecision[] }>('/api/decisions');
+  // Decisions name their owner. The server refuses them once somebody else is signed in.
+  async listDecisions(userId: string): Promise<PersonalDecision[]> {
+    const res = await this.requestJson<{ decisions: PersonalDecision[] }>('/api/decisions', {
+      headers: { 'X-Impact-Scan-User': userId },
+    });
     return PersonalDecisionSchema.array().parse(res.data.decisions);
   }
 
-  async upsertDecision(id: string, body: DecisionUpsertRequest): Promise<PersonalDecision> {
+  async upsertDecision(
+    userId: string,
+    id: string,
+    body: DecisionUpsertRequest
+  ): Promise<PersonalDecision> {
     const res = await this.requestJson<{ decision: PersonalDecision }>(
       `/api/decisions/${encodeURIComponent(id)}`,
       {
         method: 'PUT',
+        headers: { 'X-Impact-Scan-User': userId },
         body: JSON.stringify(body),
       }
     );
     return res.data.decision;
   }
 
-  async deleteDecision(id: string): Promise<void> {
+  async deleteDecision(userId: string, id: string): Promise<void> {
     await this.requestJson<{ ok: boolean }>(`/api/decisions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      headers: { 'X-Impact-Scan-User': userId },
     });
   }
 

@@ -18,8 +18,6 @@
   ],
   "vars": {
     "ALLOW_DEV_AUTH": "false",
-    "CF_ACCESS_TEAM_DOMAIN": "",
-    "CF_ACCESS_AUD": "",
     "OFF_USER_AGENT": "impact-scan/0.1 (private grocery lookup; +https://github.com/impact-scan)",
     "OFF_API_BASE_URL": "https://world.openfoodfacts.org",
     "VERTEX_LOCATION": "global",

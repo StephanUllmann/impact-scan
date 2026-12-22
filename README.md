@@ -9,7 +9,7 @@ Private, offline-fähige PWA für den Supermarkt. Ein Scan beantwortet die Frage
 ## Struktur
 
 - `packages/shared` – GTIN-Prüfung, EU-Identitätskennzeichen-Parser (alte/neue Formate & `EG`/`EU`), deterministische OCR-Kandidaten- & Verwechslungsprüfung, Phase-3-Quellenverträge (DIP-Deduplizierung A15/A16, Wikidata-Kandidatenprüfung, Import-Validierung & Quellenabdeckung je Kategorie), Zod-Verträge, SHA-256-Snapshot-Prüfung und Regel-Engine (identisch für Worker und PWA)
-- `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Cloudflare Access JWT-Prüfung + Open-Food-Facts-API-v3-Client + Phase-3-Clients für Wikidata/Wikipedia, GLEIF Level 2, Bundestag DIP & Lobbyregister + versionierte Import-/Prüf-APIs für DIP, PRTR & Einzelnachweise + optionaler Vertex-AI-OCR- & Dokumentextraktions-Client mit `gemini-helium`, OAuth-Token-Cache und getrennten atomaren Tageskontingenten)
+- `packages/worker` – Cloudflare Worker (Hono + Zod + D1 + Login mit persönlichen Zugangscodes + Open-Food-Facts-API-v3-Client + Phase-3-Clients für Wikidata/Wikipedia, GLEIF Level 2, Bundestag DIP & Lobbyregister + versionierte Import-/Prüf-APIs für DIP, PRTR & Einzelnachweise + optionaler Vertex-AI-OCR- & Dokumentextraktions-Client mit `gemini-helium`, OAuth-Token-Cache und getrennten atomaren Tageskontingenten)
 - `packages/pwa` – Installierbare Offline-PWA (React + Vite + Service Worker + IndexedDB + lokaler Barcode-Scanner + optionaler Etikettenfoto-Zuschnitt mit sofortiger Bildlöschung, nicht blockierender Vorschlagskorrektur, Spenden-Ausschlussregeln, Quellenabdeckung je Kategorie & Kandidaten-/Konfliktprüfung)
 
 ## Wie oft wird recherchiert?
@@ -35,6 +35,8 @@ pnpm dev:worker
 pnpm dev:pwa
 ```
 
+`ALLOW_DEV_AUTH=true` in `.dev.vars` meldet lokal ohne Code als Admin an. Um den Login selbst zu testen, setze den Wert auf `false` und erzeuge mit `pnpm codes create <Name> --local` einen Code für die lokale Datenbank.
+
 ## Prüfen & Bauen
 
 ```bash
@@ -45,7 +47,9 @@ pnpm build
 
 ## Auf Cloudflare veröffentlichen
 
-Nach dem Merge erfolgt das Deployment manuell. Die [Anleitung für Deployment und ersten Login](docs/deployment.md) führt durch die Anmeldung bei Wrangler, die D1-Einrichtung und den Schutz des gesamten Workers mit Cloudflare Access.
+Nach dem Merge erfolgt das Deployment manuell. Die [Anleitung für Deployment und ersten Login](docs/deployment.md) führt durch die Anmeldung bei Wrangler, die D1-Einrichtung, den ersten Zugangscode und die Umstellung von Cloudflare Access.
+
+Jede Person meldet sich mit einem eigenen Zugangscode an, der ein Jahr gilt. Ausschlüsse, eigene Bewertungen und Notizen sieht nur sie selbst. Die [Codeverwaltung](docs/deployment.md#4-zugangscodes-verwalten) läuft über die Kommandozeile.
 
 | Befehl                      | Wirkung                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------- |
@@ -53,7 +57,8 @@ Nach dem Merge erfolgt das Deployment manuell. Die [Anleitung für Deployment un
 | `pnpm run deploy --dry-run` | Tests, Typprüfung und Build mit Produktionskonfiguration ohne Veröffentlichung  |
 | `pnpm run deploy`           | Prüfen, Remote-Migrationen anwenden und Worker mit PWA veröffentlichen          |
 | `pnpm db:seed:remote`       | Optional vier echte Produkte in den leeren Katalog importieren                  |
-| `pnpm deploy:check`         | Access-Weiterleitungen und D1 prüfen, URL für den ersten Login anzeigen         |
+| `pnpm deploy:check`         | Zugriffsschutz und D1 prüfen, URL für den ersten Login anzeigen                 |
+| `pnpm codes`                | Zugangscodes erzeugen, auflisten und sperren                                    |
 
 ## Dokumentation
 

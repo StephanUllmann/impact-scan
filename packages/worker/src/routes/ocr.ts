@@ -4,7 +4,7 @@ import { parseVertexConfig } from '../ai/vertexAuth.js';
 import { VertexOcrClient } from '../ai/vertexClient.js';
 import { AiUsageRepository, dailyAiLimit, failedUsage } from '../db/aiUsage.js';
 import { ImpactScanRepository } from '../db/repository.js';
-import type { Env, WorkerDeps } from '../types.js';
+import type { AppEnv, Env, WorkerDeps } from '../types.js';
 
 const MAX_IMAGE_BYTES = 1024 * 1024; // 1 MiB max compressed crop
 
@@ -53,7 +53,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
-export function registerOcrRoutes(app: Hono<{ Bindings: Env }>, deps: WorkerDeps = {}) {
+export function registerOcrRoutes(app: Hono<AppEnv>, deps: WorkerDeps = {}) {
   const fetchFn: typeof fetch = deps.fetchFn ?? ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => new Date());
 

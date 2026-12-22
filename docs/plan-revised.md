@@ -32,7 +32,7 @@ Die frühere Planung in diesem Dokument ist ersetzt. Der [erste Entwurf](plan-in
 
 ## 3. Architektur und Datenfluss
 
-**Cloudflare Workers, D1, Access und Vertex AI** bilden die Basis. Access schützt App und API. Ein Worker mit TypeScript, Hono und Zod liest und validiert die Daten. D1 genügt für Beziehungen und Ereignisse. Eine PWA mit Service Worker und IndexedDB hält den relevanten Datenbestand und die persönliche Warteschlange auf dem Gerät.
+**Cloudflare Workers, D1 und Vertex AI** bilden die Basis. Persönliche Zugangscodes schützen die API. Ein Worker mit TypeScript, Hono und Zod liest und validiert die Daten. D1 genügt für Beziehungen und Ereignisse. Eine PWA mit Service Worker und IndexedDB hält den relevanten Datenbestand und die persönliche Warteschlange auf dem Gerät.
 
 ### Der schnelle Weg beim Scan
 
@@ -53,7 +53,7 @@ Die frühere Planung in diesem Dokument ist ersetzt. Der [erste Entwurf](plan-in
 
 Für den privaten Datenumfang genügt zunächst ein versionierter, komprimierter Gesamtexport der benötigten Einträge mit Belegverweisen, Rollen, Zuordnungen, Prüfumfang, Regelversion und Ablaufdaten. Große Referenzbestände nur bei geklärter Nutzung separat versionieren. Keine Roharchive aufs Smartphone kopieren. Erst nach vollständiger Prüfung atomar umschalten. Dadurch verschwinden gelöschte Verknüpfungen. Verlauf, Korrekturen und offene Aufträge überleben einen Austausch. Das Gerät synchronisiert Änderungen und Löschungen persönlicher Regeln unabhängig von der Katalogversion. Der Worker speichert Prüfsumme und Anzahl der Einträge beim ersten Abruf je veröffentlichter Version. Jede Veröffentlichung ersetzt die Metadaten zusammen mit den Quelldaten in einem D1-Batch.
 
-Die App versucht die Übertragung beim Öffnen, bei Rückkehr in den Vordergrund und nach Wiederverbindung. Hintergrundbetrieb bei geschlossener PWA wird nicht vorausgesetzt. Ein fehlender Serverkontakt, eine abgelaufene Access-Sitzung oder ein vorübergehender Fehler behalten den Auftrag lokal. Bei ausgeschöpftem Budget auf den nächsten Zeitraum verschieben. Mit Abstand erneut versuchen. Gleiche Auftrags-ID erzeugt serverseitig maximal einen Auftrag. Nach verlorener Antwort den Status abrufen. Erst nach bestätigter Übernahme lokale Nutzdaten löschen.
+Die App versucht die Übertragung beim Öffnen, bei Rückkehr in den Vordergrund und nach Wiederverbindung. Hintergrundbetrieb bei geschlossener PWA wird nicht vorausgesetzt. Ein fehlender Serverkontakt, eine abgelaufene Anmeldung oder ein vorübergehender Fehler behalten den Auftrag lokal. Bei ausgeschöpftem Budget auf den nächsten Zeitraum verschieben. Mit Abstand erneut versuchen. Gleiche Auftrags-ID erzeugt serverseitig maximal einen Auftrag. Nach verlorener Antwort den Status abrufen. Erst nach bestätigter Übernahme lokale Nutzdaten löschen.
 
 Pro offenem Scan nur ID, Zeit, GTIN und optional eingegebene Kennzeichen oder ein bewusst aufgenommenes Etikett speichern. Bilder nach abgeschlossener Extraktion oder Verwerfen löschen. Kein Fotoarchiv, kein Standort, keine Bildinhalte in Logs. Bei fehlendem Speicher „Speichern fehlgeschlagen“ anzeigen. Lokale Daten sind gerätegebunden und können beim Löschen der Browserdaten verloren gehen. Offline-Zugriff auf bereits synchronisierte Daten setzt ein vertrauenswürdiges Privatgerät voraus. „Gerät leeren“ entfernt auch lokale Daten nach Bestätigung.
 

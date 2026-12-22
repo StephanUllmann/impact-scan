@@ -1,3 +1,4 @@
+import type { User } from '@impact-scan/shared';
 import type { VertexCompanyAnalyzer } from './ai/vertexCompanyAnalyzer.js';
 import type { VertexDocumentExtractor } from './ai/vertexDocumentExtractor.js';
 import type { VertexOcrClient } from './ai/vertexClient.js';
@@ -6,8 +7,6 @@ export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
   ALLOW_DEV_AUTH?: string;
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  CF_ACCESS_AUD?: string;
   OFF_USER_AGENT?: string;
   OFF_API_BASE_URL?: string;
   // Optional Phase 2 Vertex AI OCR configuration (separate project/credentials; app works without Vertex)
@@ -36,6 +35,8 @@ export interface Env {
   YALE_CELI_URL?: string;
   BUNDESTAG_DONATIONS_BASE_URL?: string;
 }
+
+export type AppEnv = { Bindings: Env; Variables: { user: User } };
 
 export interface WorkerDeps {
   fetchFn?: typeof fetch;

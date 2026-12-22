@@ -342,9 +342,36 @@ export function deleteLocalDecision(id: string, db?: IDBPDatabase<ImpactScanDbSc
   return changeDecision(id, null, db);
 }
 
-export async function reconcileDecisions(remote: PersonalDecision[], sent: Map<string, string>) {
+/** The person whose decisions and scans are stored on this device. */
+export async function getDeviceUserId(): Promise<string | null> {
+  const rec = await (await getLocalDb()).get('meta', 'userId');
+  return typeof rec?.value === 'string' ? rec.value : null;
+}
+
+/** Assigns unowned local data to this person. Returns false if it belongs to somebody else. */
+export async function claimDevice(userId: string): Promise<boolean> {
+  const tx = (await getLocalDb()).transaction('meta', 'readwrite');
+  const owner = (await tx.store.get('userId'))?.value;
+  if (!owner) await tx.store.put({ key: 'userId', value: userId });
+  await tx.done;
+  return !owner || owner === userId;
+}
+
+export async function listDecisionChanges(userId: string) {
+  const tx = (await getLocalDb()).transaction(['meta', 'decision_changes']);
+  const owner = (await tx.objectStore('meta').get('userId'))?.value;
+  return owner === userId ? tx.objectStore('decision_changes').getAll() : [];
+}
+
+export async function reconcileDecisions(
+  userId: string,
+  remote: PersonalDecision[],
+  sent: Map<string, string>
+) {
   const conn = await getLocalDb();
-  const tx = conn.transaction(['personal_decisions', 'decision_changes'], 'readwrite');
+  const tx = conn.transaction(['meta', 'personal_decisions', 'decision_changes'], 'readwrite');
+  // The device can be cleared for another person while the request is running.
+  if ((await tx.objectStore('meta').get('userId'))?.value !== userId) return;
   const changes = tx.objectStore('decision_changes');
   const local = tx.objectStore('personal_decisions');
   const pending = new Set<string>();
@@ -486,8 +513,12 @@ export async function listPendingOcrImages(
 
 /**
  * Clears all local IndexedDB data ("Gerät leeren"). The cached app shell stays, it is needed to start offline.
+ * On a change of person, the empty device is assigned to the next one in the same transaction.
  */
-export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): Promise<void> {
+export async function clearAllLocalData(
+  nextUserId?: string | null,
+  db?: IDBPDatabase<ImpactScanDbSchema>
+): Promise<void> {
   const conn = db ?? (await getLocalDb());
   const tx = conn.transaction(
     [
@@ -502,6 +533,7 @@ export async function clearAllLocalData(db?: IDBPDatabase<ImpactScanDbSchema>): 
   );
   await Promise.all([
     tx.objectStore('meta').clear(),
+    nextUserId && tx.objectStore('meta').put({ key: 'userId', value: nextUserId }),
     tx.objectStore('snapshots').clear(),
     tx.objectStore('scan_history').clear(),
     tx.objectStore('personal_decisions').clear(),

@@ -195,6 +195,7 @@ describe('Phase 2 PWA image crop math, offline OCR queue, image deletion & per-p
         if (url.endsWith('/api/snapshot')) {
           return Response.json(snap);
         }
+        if (url.endsWith('/api/me')) return Response.json({ id: 'admin', role: 'admin' });
         if (url.endsWith('/api/decisions')) {
           return Response.json({ decisions: [] });
         }

@@ -1,10 +1,10 @@
 # Impact Scan auf Cloudflare veröffentlichen
 
-Ein Merge nach `main` löst in diesem Repository kein Deployment aus. Alle Befehle laufen im Projektverzeichnis. Die Anleitung gilt für einen einzelnen privaten Nutzer und den Host `impact-scan.<deine-subdomain>.workers.dev`. Für Phase 1 brauchst du weder einen eigenen Domainnamen noch einen KI-Schlüssel.
+Ein Merge nach `main` löst in diesem Repository kein Deployment aus. Alle Befehle laufen im Projektverzeichnis. Die Anleitung gilt für eine private Installation für dich und wenige Freunde und den Host `impact-scan.<deine-subdomain>.workers.dev`. Für Phase 1 brauchst du weder einen eigenen Domainnamen noch einen KI-Schlüssel.
 
 ## 1. Cloudflare-Konto und Datenbank vorbereiten
 
-Verwende Node.js 26 und pnpm 12 wie im geprüften Aufbau. Wrangler wird aus dem Workspace gestartet. Du brauchst im Zielkonto Zugriff auf Workers, D1 und die Einrichtung von Zero Trust.
+Verwende Node.js 26 und pnpm 12 wie im geprüften Aufbau. Wrangler wird aus dem Workspace gestartet. Du brauchst im Zielkonto Zugriff auf Workers und D1 und eine registrierte Subdomain für `workers.dev`.
 
 ```bash
 git switch main
@@ -23,18 +23,7 @@ Das Setup sucht die D1-Datenbank `impact-scan-db` im ausgewählten Konto. Wenn s
 
 Das Skript schreibt Konto-ID und D1-ID in `packages/worker/production.local.json`. Git ignoriert die Datei. Ein erneuter Aufruf prüft die Zuordnung und erhält deine Einträge. Das Setup veröffentlicht noch keinen Anwendungscode.
 
-## 2. Den ersten Login einrichten
-
-1. Erstelle im [Cloudflare-Dashboard](https://dash.cloudflare.com/) unter **Workers & Pages** einen einfachen Hello-World-Worker namens **impact-scan**. Registriere bei Bedarf die Subdomain für `workers.dev`. Wenn der Worker bereits zu dieser Installation gehört, verwende ihn weiter.
-2. Richte **Zero Trust** ein und notiere die [Team-Domain](https://developers.cloudflare.com/cloudflare-one/faq/getting-started-faq/) im Format `dein-team.cloudflareaccess.com`. Aktiviere unter **Integrations → Identity providers** die Anmeldung per [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/).
-3. Öffne **Workers & Pages → impact-scan → Access → Protect this Worker behind Access**. Wähle [All traffic](https://developers.cloudflare.com/workers/configuration/cloudflare-access/). Erstelle eine **Allow**-Richtlinie mit **Include → Emails** und ausschließlich deiner E-Mail-Adresse. Entferne weiter gefasste Freigaben und Bypass-Regeln. Alle zugelassenen Nutzer teilen denselben Datenbestand einschließlich persönlicher Entscheidungen.
-4. Öffne unter **Zero Trust → Access controls → Applications** die zugehörige Anwendung. Prüfe, dass One-time PIN als Anmeldemethode zugelassen ist. Kopiere unter **Additional settings** den [Application Audience (AUD) Tag](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
-5. Ergänze in `packages/worker/production.local.json` die beiden leeren Felder. Trage bei `CF_ACCESS_TEAM_DOMAIN` die Team-Domain ohne `https://` oder Pfad ein. In `CF_ACCESS_AUD` gehört der 64-stellige hexadezimale AUD-Tag der Anwendung. Konto-ID und D1-ID bleiben stehen. Zugangstoken und PIN gehören niemals in diese Datei.
-6. Öffne die Worker-URL in einem privaten Browserfenster. Du solltest den Cloudflare-Login sehen. Falls direkt „Hello World“ erscheint, kontrolliere **All traffic** und die Richtlinien, bevor du fortfährst.
-
-Die Anmeldung bei Wrangler berechtigt dich zur Verwaltung des Kontos. Die Anmeldung an der PWA erfolgt separat über Cloudflare Access.
-
-## 3. Veröffentlichen und prüfen
+## 2. Veröffentlichen und prüfen
 
 ```bash
 pnpm run deploy --dry-run
@@ -45,8 +34,10 @@ pnpm deploy:check
 **Verwende das Wort `run` beim Deployment.** `pnpm deploy` ist ein eingebauter pnpm-Befehl zum Kopieren eines Workspace-Pakets.
 
 - Der Probelauf prüft die lokale Konfiguration, führt Tests, Typprüfung und Build aus und bündelt den Worker mit den Produktionswerten. Er überspringt Cloudflare-Abfragen, Remote-Migrationen und Veröffentlichung.
-- Das Deployment wiederholt die lokalen Prüfungen, gleicht die D1-ID ab und ermittelt die [workers.dev-Subdomain](https://developers.cloudflare.com/api/resources/workers/subresources/subdomains/methods/get/) mit der bestehenden Wrangler-Anmeldung. Es erwartet auf `/`, `/api/health` und `/api/snapshot/meta` eine Weiterleitung zum Login deines Teams. Erst dann spielt es offene D1-Migrationen ein und veröffentlicht Worker und PWA. Die Produktionskonfiguration setzt `ALLOW_DEV_AUTH` fest auf `false` und deaktiviert Vorschau-URLs. Die lokale `.dev.vars` bleibt für die Entwicklung reserviert.
-- `pnpm deploy:check` wiederholt die anonymen Zugriffsprüfungen, liest die Anzahl der Produkte und Katalogprüfungen direkt aus D1 und zeigt die URL an. Die Gültigkeit des AUD-Tags für diese App und den angemeldeten Zugriff prüfst du beim ersten Login.
+- Das Deployment wiederholt die lokalen Prüfungen, gleicht die D1-ID ab, spielt offene D1-Migrationen ein und veröffentlicht Worker und PWA. Danach ermittelt es die [workers.dev-Subdomain](https://developers.cloudflare.com/api/resources/workers/subresources/subdomains/methods/get/) mit der bestehenden Wrangler-Anmeldung und prüft, dass anonyme Anfragen an `/api/snapshot/meta` und `/api/decisions` abgewiesen werden. Beim allerersten Deployment kann die Adresse einige Sekunden lang noch nicht antworten. Wiederhole dann `pnpm deploy:check`. Die Produktionskonfiguration setzt `ALLOW_DEV_AUTH` fest auf `false` und deaktiviert Vorschau-URLs. Die lokale `.dev.vars` bleibt für die Entwicklung reserviert.
+- `pnpm deploy:check` wiederholt die anonymen Zugriffsprüfungen, liest die Anzahl der Produkte und Katalogprüfungen direkt aus D1 und zeigt die URL an. Die Ausgabe nennt, ob der Login der App oder ein vorgeschaltetes Cloudflare Access die Anfragen abweist.
+
+Öffentlich erreichbar sind nur `/api/health`, der Login und die Dateien der PWA. Alle anderen Anfragen lehnt der Worker ohne gültigen Zugangscode ab.
 
 **Optional** kannst du vor dem ersten Scan vier reale Produktstichproben vom 20.12.2026 importieren.
 
@@ -57,12 +48,48 @@ pnpm deploy:check
 
 Der Import setzt die Migrationen und einen leeren Katalog voraus. Er behält das ursprüngliche Recherchedatum bei. Die sechs synthetischen Testfälle kommen ausschließlich über `pnpm db:seed:local` in die lokale Datenbank. Du kannst direkt mit einem leeren Katalog starten.
 
-## 4. Zum ersten Mal anmelden
+## 3. Zum ersten Mal anmelden
 
-1. Öffne die ausgegebene HTTPS-Adresse auf deinem eigenen Gerät. Gib die freigegebene E-Mail-Adresse ein und bestätige die PIN aus der E-Mail. Ein eigenes App-Passwort entfällt.
-2. Wähle in der PWA **Daten → Aktualisieren**. Prüfe den Datenstand. Vor dem ersten Scan sind ohne Import null, mit Import vier Produkte zu erwarten.
-3. Öffne bei Bedarf im selben angemeldeten Browser `/api/health` und `/api/snapshot/meta` auf der Worker-URL. Die erste Antwort sollte `"ok": true` enthalten, die zweite die Snapshot-Version und `counts.products`. Bei `invalid_audience` prüfe den AUD-Tag, korrigiere die lokale Konfiguration und führe `pnpm run deploy` erneut aus.
-4. Installiere die PWA bei Bedarf auf dem Startbildschirm. Der Offline-Datenbestand bleibt lokal auch nach Ablauf der Access-Sitzung verfügbar. Verwende daher ein vertrauenswürdiges Gerät.
+1. Erzeuge deinen eigenen Zugangscode. Die Person `Admin` legt die Migration an.
+
+```bash
+pnpm codes create Admin --remote
+```
+
+2. Öffne die ausgegebene HTTPS-Adresse auf deinem eigenen Gerät und gib den Code im Formular ein. Speichere ihn am besten im Passwortmanager, denn er wird nur einmal angezeigt.
+3. Wähle in der PWA **Daten → Aktualisieren**. Prüfe den Datenstand. Vor dem ersten Scan sind ohne Import null, mit Import vier Produkte zu erwarten.
+4. Installiere die PWA bei Bedarf auf dem Startbildschirm. Eine installierte App teilt ihre Anmeldung nicht auf jedem Gerät mit dem Browser. Gib den Code dort bei Bedarf noch einmal ein.
+
+Der Offline-Datenbestand bleibt lokal auch nach Ablauf des Codes verfügbar. Verwende daher ein vertrauenswürdiges Gerät.
+
+## 4. Zugangscodes verwalten
+
+Die Befehle nutzen die Wrangler-Anmeldung aus Schritt 1. Mit `--local` statt `--remote` arbeiten sie auf der lokalen Entwicklungsdatenbank.
+
+| Befehl                                 | Wirkung                                                       |
+| -------------------------------------- | ------------------------------------------------------------- |
+| `pnpm codes create "<Name>" --remote`  | Neuen Code für ein Jahr erzeugen und einmal anzeigen          |
+| `pnpm codes list --remote`             | Personen, Kennungen, Ablaufdatum und Status anzeigen          |
+| `pnpm codes revoke <Kennung> --remote` | Einen Code sperren, ab der nächsten Anfrage auf allen Geräten |
+
+- Einen unbekannten Namen legt `create` als neue Person mit der Rolle `friend` an. Bei einem vorhandenen Namen bekommt dieselbe Person einen weiteren Code, und ihre Entscheidungen bleiben erhalten. Achte auf dieselbe Schreibweise. Die Ausgabe nennt, ob die Person neu ist.
+- Ein neuer Code sperrt frühere Codes nicht. Sperre sie einzeln, zum Beispiel nach dem Verlust eines Geräts.
+- Verschicke den Code selbst über einen vertraulichen Kanal, aber nie als Teil einer URL. Die Datenbank speichert nur seinen SHA-256-Hash. Einen verlorenen Code ersetzt du durch einen neuen.
+- Ausschlüsse, eigene Bewertungen und Notizen sieht nur die jeweilige Person. Produkte, Firmen, Belege, Recherchen und die KI-Tageslimits teilen sich alle. Importe, Belegprüfung, Dokumentextraktion und Firmenrecherche sind Admins vorbehalten.
+- Meldet sich auf einem Gerät eine andere Person an, fragt die App nach und löscht nach der Bestätigung alle lokalen Daten der vorherigen Person.
+
+## Umstellung von Cloudflare Access
+
+Dieser Abschnitt gilt nur für Installationen, die bisher durch Cloudflare Access geschützt sind. Lass Access eingeschaltet, bis Schritt 4 erledigt ist.
+
+1. Führe `pnpm run deploy` aus. Die Migration ordnet alle vorhandenen Entscheidungen der Person `Admin` zu. Zwischen Migration und Veröffentlichung kann der bisherige Worker kurz keine Entscheidungen speichern. Die App behält sie und überträgt sie später.
+2. Erzeuge deinen Code mit `pnpm codes create Admin --remote`.
+3. Öffne die App auf deinen Geräten und gib den Code ein. Ist die Access-Sitzung abgelaufen, öffne vorher `/api/login` auf der Worker-URL im Browser und melde dich noch einmal per PIN an. Lokale Daten bleiben beim ersten Login erhalten und gehören danach der Person, die sich anmeldet. Melde dich deshalb auf jedem Gerät mit bisherigen Daten zuerst selbst an.
+4. Prüfe unter **Themen**, dass deine Ausschlüsse vorhanden sind.
+5. Schalte Access im Cloudflare-Dashboard unter **Workers & Pages → impact-scan → Access** ab und lösche die zugehörige Anwendung unter **Zero Trust → Access controls → Applications**.
+6. Führe `pnpm deploy:check` aus. Die Ausgabe muss jetzt den Login der App nennen. Ein privates Browserfenster zeigt das Code-Formular.
+
+`CF_ACCESS_TEAM_DOMAIN` und `CF_ACCESS_AUD` in `packages/worker/production.local.json` haben keine Wirkung mehr und können entfallen.
 
 ## 5. Optional: Vertex AI für Etiketten-OCR (Phase 2) einrichten
 
@@ -89,4 +116,4 @@ pnpm run deploy
 pnpm deploy:check
 ```
 
-Auf einem neuen Rechner erzeugt `pnpm setup:production` die lokale Konfiguration erneut. Ergänze anschließend die beiden Access-Werte. Bei einer abweichenden D1-ID prüfe zuerst das Konto und die Datenbank im Dashboard. Falls die Veröffentlichung nach den Migrationen scheitert, bleiben erfolgreich angewandte Migrationen bestehen. Behebe den gemeldeten Fehler und wiederhole das Deployment ohne erneuten Datenimport.
+Auf einem neuen Rechner erzeugt `pnpm setup:production` die lokale Konfiguration erneut. Bei einer abweichenden D1-ID prüfe zuerst das Konto und die Datenbank im Dashboard. Falls die Veröffentlichung nach den Migrationen scheitert, bleiben erfolgreich angewandte Migrationen bestehen. Behebe den gemeldeten Fehler und wiederhole das Deployment ohne erneuten Datenimport.
