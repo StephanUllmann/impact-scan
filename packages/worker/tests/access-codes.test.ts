@@ -105,6 +105,18 @@ it('signs in with a valid code and rejects missing, wrong, expired and revoked c
   expect((await send('admin-code', '/api/me')).status).toBe(200);
 });
 
+it('limits the development login to loopback hosts even if the flag is misconfigured', async () => {
+  const { db } = await setup();
+  const app = createApp();
+  const env = makeEnv(db, { ALLOW_DEV_AUTH: 'true' });
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    const response = await app.request(`http://${host}:8787/api/me`, {}, env);
+    expect(await response.json()).toEqual({ id: 'admin', role: 'admin' });
+  }
+  const remote = await app.request('https://impact-scan.example.test/api/me', {}, env);
+  expect(remote.status).toBe(401);
+});
+
 it('keeps only health and login public, and refuses a login form posted by another site', async () => {
   const { send } = await setup();
   expect((await send(null, '/api/health')).status).toBe(200);
@@ -157,6 +169,13 @@ it('refuses every admin route to friends', async () => {
     expect(refused.status, path).toBe(403);
     expect(await refused.json()).toMatchObject({ error: 'forbidden' });
     expect([401, 403], path).not.toContain((await send('admin-code', path, method, body)).status);
+  }
+});
+
+it('never runs an admin handler for a friend on alternate paths', async () => {
+  const { send } = await setup();
+  for (const path of ['/api/Imports', '/api/imports/', '/api/%69mports', '/api//imports']) {
+    expect([403, 404], path).toContain((await send('friend-code', path)).status);
   }
 });
 
@@ -219,7 +238,21 @@ it('never returns an evaluation stored before decisions had an owner', async () 
   const { db, send } = await setup();
   await db.exec(`INSERT INTO scan_jobs(id, gtin, scanned_at, status, result_json, created_at, updated_at)
     VALUES ('old-scan', '${GTIN}', '2026-12-01', 'completed', '{"evaluation":{"note":"privat"}}', '2026-12-01', '2026-12-01')`);
-  expect(await (await send('friend-code', '/api/scans/old-scan')).text()).not.toContain('privat');
+  await send('friend-code', DECISION, 'PUT', override('clear', 'meins'));
+  for (const response of [
+    await send('friend-code', '/api/scans/old-scan'),
+    await send('friend-code', '/api/scans', 'POST', {
+      id: 'old-scan',
+      gtin: GTIN,
+      scannedAt: FIXED_NOW.toISOString(),
+    }),
+  ]) {
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    const result = await response.json();
+    expect(result).toMatchObject({ status: 'completed', evaluation: { effectiveStatus: 'clear' } });
+    expect(JSON.stringify(result)).not.toContain('privat');
+  }
 });
 
 it('migrates existing decisions to the admin', async () => {

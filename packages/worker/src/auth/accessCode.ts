@@ -56,7 +56,10 @@ export function registerAuth(app: Hono<AppEnv>, now: () => Date) {
 
   app.use('/api/*', async (c, next) => {
     let user: User | undefined;
-    if (c.env.ALLOW_DEV_AUTH === 'true') {
+    if (
+      c.env.ALLOW_DEV_AUTH === 'true' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(new URL(c.req.url).hostname)
+    ) {
       user = { id: 'admin', role: 'admin' };
     } else {
       const code = getCookie(c, COOKIE, 'host');
@@ -70,6 +73,8 @@ export function registerAuth(app: Hono<AppEnv>, now: () => Date) {
         401
       );
     }
+    // A browser can change accounts without changing the URL of a personalized response.
+    c.header('Cache-Control', 'private, no-store');
     c.set('user', user);
     await next();
   });
